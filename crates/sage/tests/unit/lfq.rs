@@ -842,3 +842,52 @@ fn integration_includes_passing_bins_at_both_grid_edges() {
         );
     }
 }
+
+/// Quantify one PEPTIDE precursor (charge 2, file 0, RT 0.2) of mobility
+/// `precursor_ims` against MS1 spectra whose every peak has mobility 1.0.
+fn quantified_with_ms1_mobility(precursor_ims: f32) -> bool {
+    let builder: Builder =
+        serde_json::from_value(serde_json::json!({"generate_decoys": false})).unwrap();
+    let parameters = builder.make_parameters().expect("valid test configuration");
+    let peptides = parameters.peptides_from_tsv("sequence\nPEPTIDE\n");
+    let db = parameters.build_from_peptides(peptides);
+    let features = [Feature {
+        peptide_idx: PeptideIx(0),
+        peptide_q: 0.0,
+        spectrum_q: 0.0,
+        label: 1,
+        file_id: 0,
+        aligned_rt: 0.2,
+        charge: 2,
+        ims: precursor_ims,
+        ..Feature::default()
+    }];
+    let settings = LfqSettings {
+        mbr: false,
+        ..LfqSettings::default()
+    };
+    let map = build_feature_map(settings, (2, 2), &features, &db);
+    let mut spectra = eluting_ms1_spectra(&map, &db, &[(0, 0.2)]);
+    for spectrum in &mut spectra {
+        spectrum.mobilities = vec![1.0; spectrum.masses.len()];
+    }
+    let quantified = map.quantify(&db, &spectra, &[identity_alignment(0)]);
+    quantified
+        .get(&(PrecursorId::Combined(PeptideIx(0)), false))
+        .is_some_and(|peak| peak.intensities[0].is_some_and(|area| area > 0.0))
+}
+
+/// msconvert timsTOF mzML: MS1 spectra carry mobility, but a precursor whose
+/// mobility was not read is 0. It must be traced by mass alone, not looked
+/// for at mobility 0 (which quantified nothing at all on a real file).
+#[test]
+fn a_precursor_of_unknown_mobility_is_quantified_from_ms1_spectra_with_mobility() {
+    assert!(quantified_with_ms1_mobility(0.0));
+}
+
+/// A known precursor mobility still selects MS1 peaks by mobility.
+#[test]
+fn a_known_precursor_mobility_selects_ms1_peaks_by_mobility() {
+    assert!(quantified_with_ms1_mobility(1.0));
+    assert!(!quantified_with_ms1_mobility(0.5));
+}

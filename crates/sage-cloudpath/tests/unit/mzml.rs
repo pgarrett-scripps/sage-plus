@@ -1319,3 +1319,38 @@ async fn ms1_mobility_is_not_read_when_ms1_arrays_are_skipped() -> Result<(), Mz
     assert!(spectra[0].mz.is_empty());
     Ok(())
 }
+
+/// An MS2 spectrum as msconvert writes a timsTOF PASEF spectrum: the
+/// precursor's mobility range as spectrum-level userParams, and MS:1002815 on
+/// the selected ion only when `selected_ion_mobility` is given.
+fn msconvert_tims_ms2(unit: &str, selected_ion_mobility: Option<f32>) -> String {
+    let selected = selected_ion_mobility
+        .map(|value| format!(r#"<cvParam accession="MS:1002815" value="{value}"/>"#))
+        .unwrap_or_default();
+    format!(
+        r#"<mzML><run><spectrumList count="1"><spectrum id="merged=1 frame=2">
+        <cvParam accession="MS:1000511" value="2"/><cvParam accession="MS:1000285" value="33"/>
+        <userParam name="ion mobility lower limit" value="1.20" type="xsd:double" unitAccession="{unit}"/>
+        <userParam name="ion mobility upper limit" value="1.24" type="xsd:double" unitAccession="{unit}"/>
+        <precursorList count="1"><precursor><selectedIonList count="1"><selectedIon>
+        <cvParam accession="MS:1000744" value="500.5"/><cvParam accession="MS:1000041" value="2"/>{selected}
+        </selectedIon></selectedIonList></precursor></precursorList>
+        </spectrum></spectrumList></run></mzML>"#
+    )
+}
+
+#[tokio::test]
+async fn precursor_mobility_falls_back_to_the_msconvert_mobility_limits() -> Result<(), MzMLError> {
+    let parse =
+        |xml: String| async move { MzMLReader::with_file_id(0).parse(xml.as_bytes()).await };
+    let spectra = parse(msconvert_tims_ms2("MS:1002814", None)).await?;
+    let mobility = spectra[0].precursors[0].inverse_ion_mobility.unwrap();
+    assert!((mobility - 1.22).abs() < 1e-6, "{mobility}");
+    // MS:1002815, when written, wins.
+    let spectra = parse(msconvert_tims_ms2("MS:1002814", Some(1.205))).await?;
+    assert_eq!(spectra[0].precursors[0].inverse_ion_mobility, Some(1.205));
+    // Limits in another unit are not read as 1/K0.
+    let spectra = parse(msconvert_tims_ms2("UO:0000028", None)).await?;
+    assert_eq!(spectra[0].precursors[0].inverse_ion_mobility, None);
+    Ok(())
+}

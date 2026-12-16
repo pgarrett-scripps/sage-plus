@@ -50,7 +50,10 @@ entries are retained below for provenance.
   It was dropped, so LFQ of such a file traced MS1 features without ion mobility, unlike the same
   run read from its `.d` folder. A mobility array of the wrong length or without V*s/cm^2 units
   is an error. MS2 mobility arrays are still not read, and files without the array are unchanged.
-  Ported from upstream Sage 3b403bb (lazear/sage#247, by tentrillion).
+  Ported from upstream Sage 3b403bb (lazear/sage#247, by tentrillion). Two additions the port
+  alone needs, or LFQ of such a file quantifies nothing: a precursor without `MS:1002815` takes
+  the middle of msconvert's `ion mobility lower/upper limit` userParams (V*s/cm^2) as its
+  mobility, and LFQ traces a precursor of unknown mobility by mass alone instead of at mobility 0.
 - `results.json` writes unnamed `static_mods` and `variable_mods` in site order. They are hash
   maps, so their keys came out in a different order from run to run, and two runs of the same
   configuration differed in `results.json` (for example `"^"` before `"M"` in one and after it in

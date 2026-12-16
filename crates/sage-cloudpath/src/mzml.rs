@@ -374,6 +374,9 @@ const INVERSE_ION_MOBILITY: &[u8] = b"MS:1002815";
 const INVERSE_ION_MOBILITY_ARRAY: &[u8] = b"MS:1003006";
 /// Volt-second per square centimeter.
 const UNIT_VOLT_SECOND_PER_SQUARE_CM: &[u8] = b"MS:1002814";
+/// msconvert's userParams for the mobility range of a timsTOF spectrum.
+const ION_MOBILITY_LOWER_LIMIT: &str = "ion mobility lower limit";
+const ION_MOBILITY_UPPER_LIMIT: &str = "ion mobility upper limit";
 
 const FILTER_STRING: &[u8] = b"MS:1000512";
 
@@ -486,6 +489,10 @@ impl MzMLReader {
         let mut spectrum = RawSpectrum::default_with_file_id(self.file_id);
         let mut precursor = Precursor::default();
         let mut iso_window_lo: Option<f32> = None;
+        // msconvert's spectrum-level `ion mobility lower/upper limit`
+        // userParams (V*s/cm^2): the precursor mobility of a timsTOF MS2
+        // spectrum when no MS:1002815 is written.
+        let mut mobility_limits: (Option<f32>, Option<f32>) = (None, None);
         let mut iso_window_hi: Option<f32> = None;
         let mut spectra = Vec::new();
         let mut undecoded_ms1 = 0usize;
@@ -704,6 +711,28 @@ impl MzMLReader {
                         } else {
                             apply_cv_param!(&param);
                         }
+                    } else if ev.name().into_inner() == "userParam"
+                        && matches!(state, Some(State::Spectrum))
+                    {
+                        let name = ev.try_get_attribute("name")?.map(|a| a.value.into_owned());
+                        let unit = ev
+                            .try_get_attribute("unitAccession")?
+                            .map(|a| a.value.into_owned());
+                        if unit.as_deref().map(str::as_bytes)
+                            == Some(UNIT_VOLT_SECOND_PER_SQUARE_CM)
+                        {
+                            let value = || -> Result<Option<f32>, MzMLError> {
+                                Ok(ev
+                                    .try_get_attribute("value")?
+                                    .map(|a| a.value.parse::<f32>())
+                                    .transpose()?)
+                            };
+                            match name.as_deref() {
+                                Some(ION_MOBILITY_LOWER_LIMIT) => mobility_limits.0 = value()?,
+                                Some(ION_MOBILITY_UPPER_LIMIT) => mobility_limits.1 = value()?,
+                                _ => {}
+                            }
+                        }
                     } else if ev.name().into_inner() == "referenceableParamGroupRef" {
                         let id = extract!(ev, "ref");
                         let id = &*id;
@@ -792,6 +821,17 @@ impl MzMLReader {
                                 activation,
                             );
                             activation = Activation::Unknown;
+                            // Precursors without MS:1002815 take the middle of
+                            // the spectrum's mobility range (msconvert writes
+                            // the precursor's isolation range there).
+                            if let (Some(lower), Some(upper)) = mobility_limits {
+                                for precursor in &mut spectrum.precursors {
+                                    precursor
+                                        .inverse_ion_mobility
+                                        .get_or_insert((lower + upper) / 2.0);
+                                }
+                            }
+                            mobility_limits = (None, None);
                             // A spectrum discarded mid-parse (zero TIC or a filtered
                             // MS level) leaves `state` empty; never emit its
                             // reset placeholder.

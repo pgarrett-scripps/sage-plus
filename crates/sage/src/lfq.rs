@@ -316,11 +316,17 @@ pub fn build_feature_map(
                 // } else {
                 //     feat.calcmass
                 // };
-                let (mobility_lo, mobility_hi) = Tolerance::Pct(
-                    -settings.mobility_pct_tolerance,
-                    settings.mobility_pct_tolerance,
-                )
-                .bounds(feat.ims);
+                // A precursor of unknown mobility (0: none was read) is traced
+                // by mass alone, even in MS1 spectra that carry mobility.
+                let (mobility_lo, mobility_hi) = if feat.ims > 0.0 {
+                    Tolerance::Pct(
+                        -settings.mobility_pct_tolerance,
+                        settings.mobility_pct_tolerance,
+                    )
+                    .bounds(feat.ims)
+                } else {
+                    (f32::NEG_INFINITY, f32::INFINITY)
+                };
                 map.insert(
                     (*peptide_idx, map_file_id),
                     PrecursorRange {
