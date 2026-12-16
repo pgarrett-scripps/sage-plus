@@ -1028,7 +1028,9 @@ impl Runner {
             .flat_map(|peptide| peptide.proteins.iter())
             .any(|protein| is_contaminant_entry(protein));
         Ok(crate::findings::Sources {
-            summary: serde_json::to_value(summary)?,
+            // Through the written bytes, so numbers are judged as
+            // `run-summary.json` records them and `sage diagnose` agrees.
+            summary: serde_json::from_slice(&serde_json::to_vec(summary)?)?,
             qc: table("qc.tsv")?,
             gradient: table("qc.gradient.tsv")?,
             composition: table("qc.composition.tsv")?,

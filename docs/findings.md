@@ -93,7 +93,8 @@ Sage cannot read stops the run before any output is written, so it never appears
 ### SP-IO-002
 
 **A stretch of the gradient has no signal.** A retention-time bin inside the file's MS2 range
-(between its first and last bin with MS2 spectra, never the file's first or last bin) with no MS2
+(between its first and last bin with at least 10% of the file's median MS2 spectra per bin, never
+the file's first or last bin) with no MS2
 spectra, or with MS1 total ion current below 10% of the file's median bin. Validated severity
 `warning`. Evidence: `qc.gradient.tsv` rows of the file (`bin`, `ms2_acquired`, `ms1_tic`). Fix:
 check the spray and the LC; not a configuration change.

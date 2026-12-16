@@ -618,9 +618,23 @@ impl Checker<'_> {
                     .total_cmp(&b.number("bin").unwrap_or(0.0))
             });
             let acquired = |row: &Row<'_>| row.number("ms2_acquired").unwrap_or(0.0) > 0.0;
+            // The MS2 range runs from the first to the last bin with real MS2
+            // acquisition (at least 10% of the file's median bin), so a few
+            // stray spectra during loading or wash do not stretch it over the
+            // gradient's ramp.
+            let ms2 = rows
+                .iter()
+                .filter_map(|row| row.number("ms2_acquired"))
+                .filter(|&count| count > 0.0)
+                .collect::<Vec<_>>();
+            let Some(median_ms2) = median(&ms2) else {
+                continue;
+            };
+            let in_range =
+                |row: &Row<'_>| row.number("ms2_acquired").unwrap_or(0.0) >= 0.1 * median_ms2;
             let (Some(first), Some(last)) = (
-                rows.iter().position(acquired),
-                rows.iter().rposition(acquired),
+                rows.iter().position(in_range),
+                rows.iter().rposition(in_range),
             ) else {
                 continue;
             };

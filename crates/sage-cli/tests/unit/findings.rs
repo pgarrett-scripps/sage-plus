@@ -156,10 +156,14 @@ fn a_dead_bin_inside_the_gradient_is_found_but_not_the_edges() {
          a.mzML\t0\t0\t5\na.mzML\t1\t100\t100\na.mzML\t2\t0\t90\na.mzML\t3\t110\t3\n\
          a.mzML\t4\t120\t100\na.mzML\t5\t0\t2\n\
          b.mzML\t0\t0\t5\nb.mzML\t1\t0\t5\nb.mzML\t2\t100\t100\nb.mzML\t3\t100\t100\n\
-         b.mzML\t4\t100\t100\nb.mzML\t5\t0\t5\nb.mzML\t6\t0\t5\n",
+         b.mzML\t4\t100\t100\nb.mzML\t5\t0\t5\nb.mzML\t6\t0\t5\n\
+         c.mzML\t0\t1\t5\nc.mzML\t1\t30\t3\nc.mzML\t2\t100\t100\nc.mzML\t3\t100\t100\n\
+         c.mzML\t4\t100\t100\nc.mzML\t5\t0\t5\n",
     ));
     let findings = codes(&run(&sources), "SP-IO-002");
     // b.mzML's empty bins are before and after its MS2 range: loading and wash.
+    // c.mzML's one stray spectrum in bin 0 does not put its ramp (bin 1,
+    // low MS1) inside the range.
     assert_eq!(findings.len(), 1, "{findings:#?}");
     assert_eq!(findings[0].measured.as_ref().unwrap().value, 2.0);
     assert!(
