@@ -40,23 +40,27 @@ Schema: [`schemas/findings.v1.schema.json`](../schemas/findings.v1.schema.json).
 | `scope` | `{"kind": "run"}` or `{"kind": "file", "file", "file_id"}`; `file_id` is the file's position in `qc.tsv` |
 | `measured` | `{name, value, unit}`: the number judged; `null` for a fact (a configuration, a run warning) |
 | `threshold` | `{op, value, basis}`; `basis` says where the cut came from |
-| `confidence` | The check's measured precision at this threshold; `null` until validated |
+| `confidence` | The check's precision measured in validation, (TP + 1) / (TP + FP + 2); `null` for facts and for checks with no detection |
 | `evidence` | Paths in the output directory, with a JSON pointer or a TSV row key and columns; never a copy of the data |
 | `suggested_change` | RFC 6902 JSON Patch against `/provenance/metadata/config`; empty when the fix is not a configuration change |
 | `requires_rerun` | Whether applying the change means searching again |
 
-### Validation status
+### Severity and confidence
 
-A check is validated once planted-problem searches give its detection rate and clean runs give
-its false-alarm rate and its threshold. Until then its threshold findings are reported as `info`
-with `confidence: null`, whatever severity it will have once validated (the "Validated severity"
-column below), and `threshold.basis` says the value is a starting value. Findings that are facts
-keep their severity: a file with no MS2 spectra is an `error`, and the three run
-warnings keep theirs. No check is validated yet.
+A threshold check ships at `warning` only once it is validated: planted-problem searches give its
+detection rate, clean runs its false-alarm rate and its threshold (see [Validation](#validation)).
+A check that caught at least 80% of its planted problems in at least two datasets with no false
+alarm reports `warning`; one that did not (too few datasets, a low detection rate, or no detection
+at all) reports `info`. `confidence` is the rule-of-succession estimate of the check's precision,
+(TP + 1) / (TP + FP + 2) over the validation units, so a handful of clean separations does not
+claim certainty; it is `null` for a check with no detection. Findings that are facts keep their
+severity and have no confidence: a file with no MS2 spectra is an `error`, the three run warnings
+keep theirs, and SP-DB-001 (a configuration fact) is `info`.
 
-Run-relative checks compare each file with the run's other files by a robust z-score (median and
-scaled median absolute deviation). They need at least 4 files with spread; with fewer, only the
-absolute part of the check applies.
+Run-relative checks compare each file with the run's other files by a robust z-score: the distance
+from the run's median in scaled median absolute deviations, with the spread floored at 10% of the
+median so that replicates that agree closely do not turn a trivial difference into a large score.
+They need at least 4 files; with fewer, only the absolute part of the check applies.
 
 ## Codes
 
@@ -82,84 +86,95 @@ configuration change.
 
 ### SP-IO-001
 
-**A file is empty or failed.** A file with no MS2 spectra is an `error` (a fact). A
+**A file is empty or failed.** A file with no MS2 spectra is an `error` (a fact, no confidence). A
 file whose MS2 spectra, MS1 total ion current or PSMs are more than 4 robust standard deviations
-below the run's other files, or whose PSMs are below 1% of the run's median, is reported as
-validated severity `error` (`info` until validated). Empty files are left out of the reference
-the others are compared with. Evidence: `qc.tsv` row of the file (`ms2_spectra`, `ms1_tic`,
-`psms`). Fix: check the acquisition (a blank, a failed injection) and leave the file out. A file
-Sage cannot read stops the run before any output is written, so it never appears here.
+below the run's other files, or whose PSMs are below 1% of the run's median, is `info`
+(confidence 0.88): it caught all 6 planted failed files, but only in one dataset. Empty files are
+left out of the reference the others are compared with; a file with MS2 spectra but no PSMs is
+judged here against the others and by SP-ID-002. Evidence: `qc.tsv` row of the file
+(`ms2_spectra`, `ms1_tic`, `psms`). Fix: check the acquisition (a blank, a failed injection) and
+leave the file out. A file Sage cannot read stops the run before any output is written, so it
+never appears here.
 
 ### SP-IO-002
 
-**A stretch of the gradient has no signal.** A retention-time bin inside the file's MS2 range
-(between its first and last bin with at least 10% of the file's median MS2 spectra per bin, never
-the file's first or last bin) with no MS2
-spectra, or with MS1 total ion current below 10% of the file's median bin. Validated severity
-`warning`. Evidence: `qc.gradient.tsv` rows of the file (`bin`, `ms2_acquired`, `ms1_tic`). Fix:
-check the spray and the LC; not a configuration change.
+**A stretch of the gradient lost its MS2 spectra.** A retention-time bin inside the file's MS2
+range (between its first and last bin with at least 10% of the file's median MS2 spectra per bin,
+never the file's first or last bin) holding under 0.25 of the file's typical (median) MS2 spectra
+per bin in that range. `info` (confidence 0.75): it catches an outage that covers most of a bin
+(2 of 4 planted, none falsely), not one split across two bins. Evidence: `qc.gradient.tsv` rows of
+the file (`bin`, `ms2_acquired`). Fix: check the spray and the LC; not a configuration change.
 
 ### SP-MASS-001
 
 **The precursor window clips real mass errors.** The precursor error the confident PSMs need
-(`recommended_tolerances.precursor.required_ppm`) reaches the configured `precursor_tol` on its
-narrower side, so real matches beyond the window are lost. Only for ppm tolerances; skipped for
-Da. Validated severity `warning`. Evidence: `/recommended_tolerances/precursor`,
-`/provenance/metadata/config/precursor_tol`. Fix: a symmetric window of the recommended width
-(patch given).
+(`recommended_tolerances.precursor.required_ppm`) reaches 1.25 times the configured
+`precursor_tol` on its narrower side, so real matches beyond the window are lost. Only for ppm
+tolerances; skipped for Da. `warning` (confidence 0.8). Evidence:
+`/recommended_tolerances/precursor`, `/provenance/metadata/config/precursor_tol`. Fix: a symmetric
+window of the recommended width (patch given).
 
 ### SP-MASS-002
 
 **Masses are systematically offset.** The precursor or fragment errors of the confident PSMs are
-centred more than max(2 ppm, half their spread) from zero. Validated severity `warning`, `info`
-when `mass_recalibration` is already on (it corrects the offset during the search). Evidence:
-`/recommended_tolerances/precursor` or `/fragment`. Fix: `mass_recalibration: "auto"` (patch
-given when it is off).
+centred more than 1.5 times max(2 ppm, half their spread) from zero. `warning` (confidence 0.75);
+`info` when `mass_recalibration` is already on, which corrects the offset during the search.
+Evidence: `/recommended_tolerances/precursor` or `/fragment`. Fix: `mass_recalibration: "auto"`
+(patch given when it is off).
 
 ### SP-DIG-001
 
-**Digestion looks incomplete.** More than 30% of a file's confident peptides have a missed
+**Digestion looks incomplete.** More than 50% of a file's confident peptides have a missed
 cleavage, or its share is more than 3 robust standard deviations above the run's other files.
-Files with fewer than 100 confident peptides are not judged. Validated severity `warning`.
-Evidence: `digestion.tsv` row, `/qc/digestion/files/<n>`. Fix: the digestion protocol; a
-configuration with more `missed_cleavages` recovers the peptides but not the quantification.
+Files with fewer than 100 confident peptides are not judged. `info`, confidence null: under-
+digestion cannot be planted in silico, so the check has a false-alarm rate (none in 53 clean files)
+but no measured detection; the clean ETD run reaches 44.5%. Evidence: `digestion.tsv` row,
+`/qc/digestion/files/<n>`. Fix: the digestion protocol; a configuration with more
+`missed_cleavages` recovers the peptides but not the quantification.
 
 ### SP-ID-001
 
 **The FDR estimate rests on few decoys.** Fewer than 20 rank-1 decoy PSMs at 1% spectrum
 q-value, or fewer than 50 decoy peptides passing 1% (`digestion` total). With so few decoys the
-q-values are coarse and the true error rate at 1% is uncertain. Skipped when no decoys were
-generated (that is SP-ID-000). Validated severity `warning`. Evidence: `results.sage.parquet`
-(`is_decoy`, `rank`, `spectrum_q`), `/qc/digestion/total`. Fix: more data, or report at a level
-the decoys support; not a configuration change.
+q-values move in coarse steps and the true error rate at 1% is uncertain. The cuts are a
+convention, not cut from data. Skipped when no decoys were generated (that is SP-ID-000).
+`warning` (confidence 0.83). Evidence: `results.sage.parquet` (`is_decoy`, `rank`, `spectrum_q`),
+`/qc/digestion/total`. Fix: more data, or report at a level the decoys support; not a
+configuration change.
 
 ### SP-DB-001
 
 **No contaminant proteins were searched.** No `database.contaminant_fasta` was set and the FASTA
 has no contaminant or keratin entries (accessions with `Cont_`, `CON__` or `contam`, or UniProt
 keratin entries `K1C*`/`K2C*`), so keratin, trypsin and serum proteins in the sample are matched
-to the sample's own proteins or left unexplained. `info`. Skipped when the FASTA cannot be read.
-Evidence: `/provenance/metadata/config/database`. Fix: add a contaminant FASTA (patch gives
-`assets/contaminants/universal-contaminants.fasta` from this repository).
+to the sample's own proteins or left unexplained. A configuration fact: `info`, no confidence.
+Skipped when the FASTA cannot be read. A human UniProt reference proteome of unreviewed entries
+has no `K1C`/`K2C` keratin names and fires it. Evidence: `/provenance/metadata/config/database`.
+Fix: add a contaminant FASTA (patch gives `assets/contaminants/universal-contaminants.fasta` from
+this repository).
 
 ### SP-MOD-001
 
 **Cysteine-containing peptides are depleted.** Cysteine is under-represented in a file's
 confident peptides by log2 ratio below -1 against the identified proteins, with at least 200
-expected cysteines. The message names the fixed cysteine modification searched and reagents that
-do not add +57.021 Da (acrylamide +71.037, N-ethylmaleimide +125.048, MMTS +45.988, iodoacetic
-acid +58.005, or no alkylation). Validated severity `warning`. Evidence: `qc.composition.tsv`
-row (`residue` C). Fix: search the alkylation that was used.
+cysteines expected among the residues the file identified (its expected fraction times its
+observed residues). The message names the fixed cysteine modification searched, incomplete
+alkylation, and reagents that do not add +57.021 Da (acrylamide +71.037, N-ethylmaleimide
++125.048, MMTS +45.988, iodoacetic acid +58.005, or none). `warning` (confidence 0.98). Evidence:
+`qc.composition.tsv` row (`residue` C; the run-level `total` rows are not judged). Fix: search C
++57.021 as a variable modification to see the share, then the alkylation that was used.
 
 ### SP-MOD-002
 
 **A residue is depleted; a modification is probably not searched.** A residue other than C is
-under-represented by log2 ratio below -0.8 with at least 500 expected residues. The message names
-a likely cause: M oxidation or iodine-reagent alkylation, K carbamylation or a label, N/Q
-deamidation, S/T/Y phosphorylation. A patch adds the variable modification (M +15.994915, K
-+43.005814, N and Q +0.984016) when that mass is not already searched on the residue. Validated
-severity `info` (`warning` for M and K). Evidence: `qc.composition.tsv` row. Fix: search the
-modification.
+under-represented by log2 ratio below -1.2 with at least 500 residues expected among those
+identified. The message names a likely cause: M oxidation or iodine-reagent alkylation, K
+carbamylation or a label, N/Q deamidation, S/T/Y phosphorylation. A patch adds the variable
+modification (M +15.994915, K +43.005814, N and Q +0.984016) when that mass is not already
+searched on the residue. `info`, confidence null: clean files reach -0.78 (W), and leaving M
+oxidation out of the search moved M only from -0.50 to -0.55 in these data, so no planted problem
+was detected; it is meant for heavy chemical artefacts (an iodine reagent can deplete M more than
+9-fold). Evidence: `qc.composition.tsv` row. Fix: search the modification.
 
 ### SP-ID-002
 
@@ -167,5 +182,40 @@ modification.
 more than 3 robust standard deviations below the run's other files. The message names the likely
 causes from the run's other findings (SP-MASS-001, SP-MASS-002, SP-MOD-001, SP-MOD-002,
 SP-IO-002), or, when none fired, the database (species), the enzyme and the instrument settings.
-Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. Validated
-severity `warning`. Evidence: `qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
+Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. `info`
+(confidence 0.94): it caught every file searched against the wrong species but not a wrong enzyme
+(tryptic data searched as Arg-C kept 13% identified; clean files go as low as 16.7%). Evidence:
+`qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
+
+## Validation
+
+33 searches with the run's correct configuration or one planted problem, on five datasets:
+PXD003881 (E. coli in human, Orbitrap Fusion, 20 files of 160 min), the timsTOF HYE 5-minute
+DDA-PASEF set (18 files, three conditions), the Orbitrap HYE LFQ pair, a Lumos dual HCD/ETD run
+(PXD018176) and an Arg-C Orbitrap file. 9 searches are clean, 20 carry a planted problem, and 4
+verify problems that the clean data turned out to have. Thresholds were cut between the clean
+maximum and the planted minimum; `threshold.basis` gives both numbers. Full tables, null
+distributions and the scripts: [benchmarks/FINDINGS_VALIDATION-2026-12.md](../benchmarks/FINDINGS_VALIDATION-2026-12.md).
+
+| Check | Planted problem | Detected | False alarms (clean units) | Severity | Confidence |
+| --- | --- | ---: | ---: | --- | ---: |
+| SP-IO-001 | file truncated at 25 or 50 min; intensities x0.001 | 6/6 | 0/53 files | info (one dataset) | 0.88 |
+| SP-IO-002 | MS2 removed, MS1 x0.01 for 16 min | 2/4 | 0/53 files | info | 0.75 |
+| SP-MASS-001 | precursor_tol +-3 ppm (Orbitrap), +-5 ppm (timsTOF) | 3/3 | 0/9 runs | warning | 0.8 |
+| SP-MASS-002 | precursor m/z +10 ppm, -8 ppm | 2/2 | 0/9 runs | warning | 0.75 |
+| SP-DIG-001 | none possible in silico | - | 0/53 files | info | null |
+| SP-ID-001 | FASTA cut to the 100 most-identified proteins | 3/3 | 0/8 runs | warning | 0.83 |
+| SP-DB-001 | no contaminant FASTA, non-human FASTA | 1/1 | 0/7 runs | info (fact) | null |
+| SP-MOD-001 | C searched as +71.037 | 18/18 | 0/22 files | warning | 0.98 |
+| SP-MOD-002 | M oxidation not searched | 0/18 | 0/53 files | info | null |
+| SP-ID-002 | wrong species (Arabidopsis); wrong enzyme | 16/27 | 0/53 files | info | 0.94 |
+
+The clean data held three real problems, each confirmed by a second search and counted as a
+detection, not a false alarm: PXD003881 is incompletely alkylated (SP-MOD-001 on all 20 files;
+searching C +57.021 as variable gains 9,700 PSMs, and 56% of cysteine sites carry it), the Arg-C
+file is not alkylated (searching C unmodified raises PSMs from 4,255 to 4,645), and its FASTA, a
+human reference proteome of unreviewed entries, has no keratins (SP-DB-001).
+
+Not yet validated, because no data here has the problem: SP-DIG-001, SP-MOD-002 against a real
+chemical artefact, and SP-CON-001, SP-ID-000 and SP-ID-003 beyond their unit tests (they repeat
+run warnings).

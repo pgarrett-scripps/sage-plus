@@ -623,7 +623,7 @@ impl Checker<'_> {
                     threshold(
                         "<",
                         -4.0,
-                        "clean files reach -0.34; planted failed files -5.4 or lower (docs/findings.md#validation)",
+                        "clean files reach -1.26; each planted failed file -7.2 or lower on its lowest measure (docs/findings.md#validation)",
                     ),
                 ),
                 (None, Some(percent)) => (
@@ -632,7 +632,7 @@ impl Checker<'_> {
                     threshold(
                         "<",
                         1.0,
-                        "clean files reach 97.8% of the median; planted failed files 0.9% (docs/findings.md#validation)",
+                        "clean files reach 97.8% of the median; files truncated 7 minutes in, 0.9% and 1.4% (docs/findings.md#validation)",
                     ),
                 ),
                 (None, None) => continue,

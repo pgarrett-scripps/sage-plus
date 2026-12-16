@@ -20,8 +20,11 @@ entries are retained below for provenance.
   (`SP-DIG-001`), an FDR resting on few decoys (`SP-ID-001`), no contaminants searched
   (`SP-DB-001`), depleted cysteine (`SP-MOD-001`), another depleted residue with the probably
   unsearched modification (`SP-MOD-002`), and a low identification rate with its likely cause
-  (`SP-ID-002`). Their thresholds are starting values until validated, so they report `info`
-  with `confidence: null`; a file with no MS2 spectra is an `error`. `run-summary.json` becomes
+  (`SP-ID-002`). Thresholds, severity and confidence come from 33 validation searches on five
+  datasets with planted problems and clean runs (`benchmarks/FINDINGS_VALIDATION-2026-12.md`):
+  SP-MASS-001, SP-MASS-002, SP-MOD-001 and SP-ID-001 report `warning`, the others `info`; a file
+  with no MS2 spectra is an `error`. The validation found PXD003881 incompletely alkylated (searching
+  C +57.021 as a variable modification gains 9,700 PSMs). `run-summary.json` becomes
   `schema_version` 10, version 9 plus a `findings` block with counts and codes
   (`schemas/run-summary.v10.schema.json`; version 9 when findings are off); every other output is
   unchanged. `sage diagnose <output_directory>` runs the same checks on any existing output
