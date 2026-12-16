@@ -348,11 +348,13 @@ fn depleted_cysteine_names_the_searched_modification() {
     sources.composition = Some(Table::parse(
         "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
          a.mzML\tC\t100\t1000000\t0.05\t-2.5\na.mzML\tL\t9900\t1000000\t0.95\t0.1\n\
-         b.mzML\tC\t10\t1000000\t0.05\t-3.0\nb.mzML\tL\t290\t1000000\t0.95\t0.1\n",
+         b.mzML\tC\t10\t1000000\t0.05\t-3.0\nb.mzML\tL\t290\t1000000\t0.95\t0.1\n\
+         total\tC\t110\t1000000\t0.05\t-2.6\ntotal\tL\t10190\t1000000\t0.95\t0.1\n",
     ));
     let findings = codes(&run(&sources), "SP-MOD-001");
     // b.mzML would hold 15 cysteines (5% of 300 residues): too few to judge,
     // however large the database's raw count.
+    // The run-level `total` row is not a file.
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].scope.file_id, Some(0));
     assert!(

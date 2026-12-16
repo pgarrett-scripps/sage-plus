@@ -1094,7 +1094,7 @@ impl Checker<'_> {
         let static_c = config(&self.sources.summary)
             .and_then(|config| config.pointer("/database/static_mods/C"))
             .and_then(Value::as_f64);
-        for row in composition.rows() {
+        for row in file_rows(&composition) {
             if row.text("residue") != Some("C") {
                 continue;
             }
@@ -1150,7 +1150,7 @@ impl Checker<'_> {
             .and_then(|config| config.pointer("/database/variable_mods"))
             .cloned()
             .unwrap_or(Value::Null);
-        for row in composition.rows() {
+        for row in file_rows(&composition) {
             let Some(residue) = row.text("residue").filter(|residue| *residue != "C") else {
                 continue;
             };
@@ -1419,6 +1419,16 @@ fn decoy_psms_from_results(directory: &std::path::Path) -> Option<usize> {
             .count(),
     )
 }
+
+/// The per-file rows of `qc.composition.tsv`, without its run-level `total`
+/// rows (which count each sequence once across the run and are not a file).
+fn file_rows<'t>(composition: &'t Table) -> impl Iterator<Item = Row<'t>> {
+    composition
+        .rows()
+        .filter(|row| row.text("file") != Some(COMPOSITION_TOTAL))
+}
+
+const COMPOSITION_TOTAL: &str = "total";
 
 /// Interior residues observed per file in `qc.composition.tsv`.
 fn observed_totals(composition: &Table) -> Vec<(String, f64)> {
