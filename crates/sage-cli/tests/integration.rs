@@ -1995,3 +1995,190 @@ fn sim_ms1_scans_are_left_out_and_counted() -> anyhow::Result<()> {
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+/// Standard base64 of little-endian bytes, for synthetic mzML arrays.
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= chunk.len() {
+                TABLE[(n >> shift & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// One synthetic MS1 scan carrying the fixture precursor's isotope envelope
+/// (643.0344, 3+) on a Gaussian elution centred on its MS2 scan.
+fn precursor_ms1(
+    id: usize,
+    rt: f64,
+    scale: f64,
+    spectrum_term: &str,
+    window: (f64, f64),
+) -> String {
+    let mzs = (0..4)
+        .map(|k| 643.034396630915 + k as f64 * 1.003355 / 3.0)
+        .collect::<Vec<_>>();
+    let apex = 1e6 * (-((rt - 108.28) / 0.1).powi(2)).exp() * scale;
+    let intensities = [1.0, 0.9, 0.5, 0.2].map(|ratio| (apex * ratio) as f32);
+    let mz = base64(&mzs.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+    let intensity = base64(
+        &intensities
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<_>>(),
+    );
+    format!(
+        r#"<spectrum index="0" id="scan={id}" defaultArrayLength="4">
+        <cvParam cvRef="MS" accession="MS:1000511" value="1"/>
+        <cvParam cvRef="MS" accession="MS:1000127" value=""/>{spectrum_term}
+        <scanList count="1"><scan>
+          <cvParam cvRef="MS" accession="MS:1000016" value="{rt}" unitCvRef="UO" unitAccession="UO:0000031"/>
+          <scanWindowList count="1"><scanWindow>
+            <cvParam cvRef="MS" accession="MS:1000501" value="{}"/>
+            <cvParam cvRef="MS" accession="MS:1000500" value="{}"/>
+          </scanWindow></scanWindowList>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray><cvParam cvRef="MS" accession="MS:1000514"/><cvParam cvRef="MS" accession="MS:1000523"/><cvParam cvRef="MS" accession="MS:1000576"/><binary>{mz}</binary></binaryDataArray>
+          <binaryDataArray><cvParam cvRef="MS" accession="MS:1000515"/><cvParam cvRef="MS" accession="MS:1000521"/><cvParam cvRef="MS" accession="MS:1000576"/><binary>{intensity}</binary></binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      "#,
+        window.0, window.1
+    )
+}
+
+/// Run the fixture with these MS1 scans and LFQ on; the precursor's LFQ
+/// intensity and the run summary.
+fn lfq_with_ms1(ms1: &str, tag: &str) -> anyhow::Result<(f64, serde_json::Value)> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::RowAccessor;
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!(
+        "sage-plus-narrow-lfq-{tag}-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir_all(&root)?;
+    let fixture = std::fs::read_to_string(workspace.join("tests/LQSRPAAPPAPGPGQLTLR.mzML"))?;
+    let at = fixture
+        .find("<spectrum ")
+        .expect("the fixture has a spectrum");
+    let spectra = root.join("ms1.mzML");
+    std::fs::write(
+        &spectra,
+        format!("{}{ms1}{}", &fixture[..at], &fixture[at..]),
+    )?;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(workspace.join("tests/config.json"))?)?;
+    config["mzml_paths"] = serde_json::json!([spectra.to_string_lossy()]);
+    // One PSM: no q-value can be estimated, so quantify it regardless.
+    config["quant"] =
+        serde_json::json!({ "lfq": true, "lfq_settings": { "peptide_q_value": 1.0 } });
+    std::fs::write(root.join("config.json"), serde_json::to_vec(&config)?)?;
+    let output = root.join("output");
+    let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+        .current_dir(&workspace)
+        .arg(root.join("config.json"))
+        .arg("--output_directory")
+        .arg(&output)
+        .arg("--disable-telemetry-i-dont-want-to-improve-sage")
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reader = SerializedFileReader::new(std::fs::File::open(output.join("lfq.parquet"))?)?;
+    let schema = reader.metadata().file_metadata().schema_descr();
+    let column = |name: &str| {
+        (0..schema.num_columns())
+            .find(|&i| schema.column(i).name() == name)
+            .unwrap()
+    };
+    let (peptide, decoy, intensity) = (column("peptide"), column("is_decoy"), column("intensity"));
+    let mut found = None;
+    for row in reader.get_row_iter(None)? {
+        let row = row?;
+        if row.get_string(peptide)? == "LQSRPAAPPAPGPGQLTLR" && !row.get_bool(decoy)? {
+            found = Some(row.get_double(intensity)?);
+        }
+    }
+    let summary = serde_json::from_slice(&std::fs::read(output.join("run-summary.json"))?)?;
+    std::fs::remove_dir_all(root)?;
+    Ok((found.expect("the precursor is quantified"), summary))
+}
+
+/// Narrow MS1 scans covering a quantified precursor leave its LFQ intensity
+/// unchanged, whether named SIM or recognized by their scan window; a file
+/// whose MS1 is all SIM (WiSIM-DIA) keeps it and quantifies from it.
+#[test]
+fn narrow_ms1_scans_do_not_change_lfq() -> anyhow::Result<()> {
+    let full = (0..20)
+        .map(|i| {
+            precursor_ms1(
+                900_000 + i,
+                107.9 + 0.04 * i as f64,
+                1.0,
+                "",
+                (350.0, 1650.0),
+            )
+        })
+        .collect::<String>();
+    let narrow = |term: &str| {
+        (0..20)
+            .map(|i| {
+                precursor_ms1(
+                    910_000 + i,
+                    107.92 + 0.04 * i as f64,
+                    3.0,
+                    term,
+                    (638.0, 648.0),
+                )
+            })
+            .collect::<String>()
+    };
+    let sim_term = r#"
+        <cvParam cvRef="MS" accession="MS:1000582" value=""/>"#;
+
+    let (base, summary) = lfq_with_ms1(&full, "base")?;
+    assert!(base > 0.0);
+    assert!(summary.get("excluded_ms1_scans").is_none());
+
+    let (with_sim, summary) = lfq_with_ms1(&format!("{full}{}", narrow(sim_term)), "sim")?;
+    assert_eq!(with_sim, base);
+    assert_eq!(summary["excluded_ms1_scans"]["selected_ion_monitoring"], 20);
+
+    let (with_window, summary) = lfq_with_ms1(&format!("{full}{}", narrow("")), "window")?;
+    assert_eq!(with_window, base);
+    assert_eq!(summary["excluded_ms1_scans"]["narrow_window"], 20);
+
+    // WiSIM-DIA: SIM tiles are the file's only MS1, so they are kept.
+    let tiles = (0..20)
+        .map(|i| {
+            precursor_ms1(
+                920_000 + i,
+                107.9 + 0.04 * i as f64,
+                1.0,
+                sim_term,
+                (600.0, 700.0),
+            )
+        })
+        .collect::<String>();
+    let (wisim, summary) = lfq_with_ms1(&tiles, "wisim")?;
+    assert_eq!(wisim, base);
+    assert!(summary.get("excluded_ms1_scans").is_none());
+    Ok(())
+}

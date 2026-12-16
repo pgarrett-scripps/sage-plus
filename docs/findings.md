@@ -115,7 +115,9 @@ the file (`bin`, `ms2_acquired`). Fix: check the spray and the LC; not a configu
 named by their spectrum type (`MS:1000582` SIM spectrum, `MS:1000497` zoom scan) or Thermo filter
 (`SIM`, `Z`), or, when neither names them, with a scan window under 0.25 of the file's widest
 full-scan MS1 window. Their peaks are not comparable with a full scan's (one narrow range, its own
-injection time), so they were left out of quantification, MS1 quality control and DIA. A fact:
+injection time), so they were left out of quantification, MS1 quality control and DIA. Only a file that also has
+full MS1 scans loses them: one whose MS1 is all SIM (WiSIM-DIA) or all zoom keeps them and gets no
+finding. BoxCar box scans (`SIM msx`) are left out; the interleaved full scans are kept. A fact:
 `info`, no confidence. Evidence: `run-summary.json` `/excluded_ms1_scans/files/<n>`. Fix: none
 needed; it says why the file's MS1 counts differ from its scan count.
 

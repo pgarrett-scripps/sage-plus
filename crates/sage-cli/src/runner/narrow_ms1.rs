@@ -81,7 +81,25 @@ impl ExcludedMs1Run {
 /// Remove one file's narrow MS1 scans and count them. Every other spectrum,
 /// MS2 and above included, is kept in order; a file without narrow scans is
 /// returned untouched.
+///
+/// Narrow scans are left out only next to full ones. A file whose MS1 is
+/// all SIM (WiSIM-DIA tiles its MS1 range with SIM scans, `SIM ms
+/// [400-640]`, `[640-880]`, `[880-1200]`) or all zoom has no full scan to
+/// prefer: its scans are its MS1 and are all kept, as before.
 pub fn exclude_narrow_ms1(spectra: &mut Vec<RawSpectrum>) -> ExcludedMs1 {
+    let ms1 = spectra
+        .iter()
+        .filter(|spectrum| spectrum.ms_level == 1)
+        .collect::<Vec<_>>();
+    if !ms1.is_empty() && ms1.iter().all(|spectrum| spectrum.ms1_scan.is_narrow()) {
+        log::info!(
+            "- file {}: all {} MS1 scans are selected ion monitoring or zoom scans; with no full \
+             scan to prefer, they are kept as the file's MS1",
+            ms1[0].file_id,
+            ms1.len()
+        );
+        return ExcludedMs1::default();
+    }
     let width = |(lo, hi): (f32, f32)| hi - lo;
     let widest = spectra
         .iter()

@@ -111,3 +111,40 @@ fn the_run_block_is_absent_without_exclusions_and_sums_files() {
     assert_eq!(json["files"][1]["file"], "c");
     assert_eq!(json["files"][1]["zoom"], 3);
 }
+
+#[test]
+fn a_file_whose_ms1_is_all_sim_keeps_it() {
+    // WiSIM-DIA: the MS1 range tiled with SIM scans, no full scan.
+    let tiles = [(400.0, 640.0), (640.0, 880.0), (880.0, 1200.0)];
+    let mut spectra = Vec::new();
+    for cycle in 0..3 {
+        for (tile, window) in tiles.iter().enumerate() {
+            spectra.push(ms1(
+                &format!("sim {cycle}.{tile}"),
+                Ms1Scan::SelectedIonMonitoring,
+                Some(*window),
+            ));
+        }
+        spectra.push(ms2(&format!("ms2 {cycle}")));
+    }
+    let original = ids(&spectra)
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    assert_eq!(exclude_narrow_ms1(&mut spectra), ExcludedMs1::default());
+    assert_eq!(ids(&spectra), original);
+    // All zoom, likewise.
+    let mut zoom = vec![
+        ms1("z1", Ms1Scan::Zoom, None),
+        ms1("z2", Ms1Scan::Zoom, None),
+    ];
+    assert_eq!(exclude_narrow_ms1(&mut zoom).total(), 0);
+    assert_eq!(zoom.len(), 2);
+    // One full scan among them: the SIM scans go.
+    let mut mixed = vec![
+        ms1("full", Ms1Scan::Full, Some((350.0, 1650.0))),
+        ms1("sim", Ms1Scan::SelectedIonMonitoring, Some((400.0, 640.0))),
+    ];
+    assert_eq!(exclude_narrow_ms1(&mut mixed).selected_ion_monitoring, 1);
+    assert_eq!(ids(&mixed), ["full"]);
+}

@@ -42,8 +42,11 @@ entries are retained below for provenance.
   widest full-scan MS1 window), left out of LFQ, MS1 QC (`ms1_spectra`, `ms1_tic`,
   `qc.gradient.tsv`, the polymer scan) and DIA, logged, and counted in `run-summary.json`
   (`excluded_ms1_scans`, absent when there are none) and findings (`SP-IO-005`). Files without
-  such scans give the same results as before. Thermo .raw SIM scans failed to decode and were
-  skipped until now; this keeps them out once the reader decodes them.
+  such scans give the same results as before. Narrow scans are left out only when the file also
+  has full MS1 scans: a file whose MS1 is all SIM (WiSIM-DIA tiles its range with SIM scans) or all
+  zoom keeps them as its MS1 and logs that it did. BoxCar runs lose their box scans (`SIM msx ms
+  [a-b, c-d, ...]`) and are quantified from their interleaved full scans. Thermo .raw SIM scans
+  failed to decode and were skipped until now; this keeps them out once the reader decodes them.
 
 ## [v0.1.0-beta.23] - 2026-12-16
 
