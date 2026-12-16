@@ -996,6 +996,7 @@ impl Checker<'_> {
     /// search assumed.
     fn cysteine_depleted(&mut self) -> Outcome {
         let composition = self.composition()?;
+        let totals = observed_totals(&composition);
         let static_c = config(&self.sources.summary)
             .and_then(|config| config.pointer("/database/static_mods/C"))
             .and_then(Value::as_f64);
@@ -1003,8 +1004,10 @@ impl Checker<'_> {
             if row.text("residue") != Some("C") {
                 continue;
             }
-            let (Some(ratio), Some(expected)) = (row.number("log2_ratio"), row.number("expected"))
-            else {
+            let (Some(ratio), Some(expected)) = (
+                row.number("log2_ratio"),
+                expected_among_observed(&totals, &row),
+            ) else {
                 continue;
             };
             if ratio >= -1.0 || expected < 200.0 {
@@ -1044,6 +1047,7 @@ impl Checker<'_> {
     /// changes it was probably not searched.
     fn residue_depleted(&mut self) -> Outcome {
         let composition = self.composition()?;
+        let totals = observed_totals(&composition);
         let variable = config(&self.sources.summary)
             .and_then(|config| config.pointer("/database/variable_mods"))
             .cloned()
@@ -1052,8 +1056,10 @@ impl Checker<'_> {
             let Some(residue) = row.text("residue").filter(|residue| *residue != "C") else {
                 continue;
             };
-            let (Some(ratio), Some(expected)) = (row.number("log2_ratio"), row.number("expected"))
-            else {
+            let (Some(ratio), Some(expected)) = (
+                row.number("log2_ratio"),
+                expected_among_observed(&totals, &row),
+            ) else {
                 continue;
             };
             if ratio >= -0.8 || expected < 500.0 {
@@ -1302,6 +1308,29 @@ fn decoy_psms_from_results(directory: &std::path::Path) -> Option<usize> {
             })
             .count(),
     )
+}
+
+/// Interior residues observed per file in `qc.composition.tsv`.
+fn observed_totals(composition: &Table) -> Vec<(String, f64)> {
+    let mut totals: Vec<(String, f64)> = Vec::new();
+    for row in composition.rows() {
+        let file = row.text("file").unwrap_or_default();
+        let observed = row.number("observed").unwrap_or(0.0);
+        match totals.iter_mut().find(|(name, _)| name == file) {
+            Some((_, total)) => *total += observed,
+            None => totals.push((file.to_string(), observed)),
+        }
+    }
+    totals
+}
+
+/// How many residues of this row's kind the file would hold if it matched
+/// the database: its expected fraction times the residues observed. The
+/// `expected` column is the database's raw count, not on this scale.
+fn expected_among_observed(totals: &[(String, f64)], row: &Row<'_>) -> Option<f64> {
+    let file = row.text("file")?;
+    let total = totals.iter().find(|(name, _)| name == file)?.1;
+    Some(row.number("expected_fraction")? * total)
 }
 
 #[cfg(test)]

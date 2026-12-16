@@ -75,7 +75,9 @@ fn a_clean_run_has_no_findings_and_runs_every_check_it_can() {
         "file\tbin\tms2_acquired\tms1_tic\na.mzML\t0\t0\t1\na.mzML\t1\t50\t100\na.mzML\t2\t60\t110\na.mzML\t3\t0\t1\n",
     ));
     sources.composition = Some(Table::parse(
-        "file\tresidue\tobserved\texpected\tlog2_ratio\na.mzML\tC\t900\t1000\t-0.15\na.mzML\tM\t900\t1000\t-0.2\n",
+        "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
+         a.mzML\tC\t900\t1000\t0.05\t-0.15\na.mzML\tM\t900\t1000\t0.05\t-0.2\n\
+         a.mzML\tL\t18200\t1000\t0.9\t0.0\n",
     ));
     let findings = run(&sources);
     assert!(findings.findings.is_empty(), "{:#?}", findings.findings);
@@ -326,11 +328,13 @@ fn contaminant_and_keratin_accessions_are_recognised() {
 fn depleted_cysteine_names_the_searched_modification() {
     let mut sources = sources();
     sources.composition = Some(Table::parse(
-        "file\tresidue\tobserved\texpected\tlog2_ratio\n\
-         a.mzML\tC\t100\t1000\t-2.5\nb.mzML\tC\t10\t150\t-3.0\n",
+        "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
+         a.mzML\tC\t100\t1000000\t0.05\t-2.5\na.mzML\tL\t9900\t1000000\t0.95\t0.1\n\
+         b.mzML\tC\t10\t1000000\t0.05\t-3.0\nb.mzML\tL\t290\t1000000\t0.95\t0.1\n",
     ));
     let findings = codes(&run(&sources), "SP-MOD-001");
-    // b.mzML has too few expected cysteines to judge.
+    // b.mzML would hold 15 cysteines (5% of 300 residues): too few to judge,
+    // however large the database's raw count.
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].scope.file_id, Some(0));
     assert!(
@@ -345,9 +349,10 @@ fn depleted_cysteine_names_the_searched_modification() {
 fn a_depleted_residue_suggests_the_unsearched_modification_once() {
     let mut sources = sources();
     sources.composition = Some(Table::parse(
-        "file\tresidue\tobserved\texpected\tlog2_ratio\n\
-         a.mzML\tM\t100\t1000\t-1.2\na.mzML\tK\t100\t5000\t-1.0\n\
-         a.mzML\tW\t100\t600\t-0.7\nb.mzML\tC\t10\t5000\t-3.0\n",
+        "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
+         a.mzML\tM\t100\t1000\t0.05\t-1.2\na.mzML\tK\t100\t5000\t0.04\t-1.0\n\
+         a.mzML\tW\t100\t600\t0.03\t-0.7\na.mzML\tY\t40\t90000\t0.01\t-1.5\n\
+         a.mzML\tL\t19660\t9000\t0.87\t0.1\nb.mzML\tC\t10\t5000\t0.5\t-3.0\n",
     ));
     let findings = codes(&run(&sources), "SP-MOD-002");
     assert_eq!(findings.len(), 2, "{findings:#?}");
