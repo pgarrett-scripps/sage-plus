@@ -1396,3 +1396,78 @@ fn feature_keeps_fragment_detail_boxed() {
     let feature = Feature::default();
     assert!(feature.fragments.is_none());
 }
+
+/// Whether the fragment-index lookup, the scoring matcher (hyperscore,
+/// chimera, matched peaks) and the PTM localization matcher accept one
+/// experimental fragment at `error_ppm` (experimental minus theoretical)
+/// from a theoretical y ion, under `fragment_tol`.
+fn fragment_accepted(fragment_tol: Tolerance, error_ppm: f32) -> (bool, bool, bool) {
+    let builder = Builder {
+        generate_decoys: Some(false),
+        ..Builder::default()
+    };
+    let parameters = builder.make_parameters().expect("valid test configuration");
+    let peptides = parameters.peptides_from_tsv("sequence\nPEPTIDEGAVLKR\n");
+    let peptide = peptides[0].clone();
+    let database = parameters.build_from_peptides(peptides);
+    let theoretical = IonSeries::new(&peptide, Kind::Y)
+        .map(|ion| ion.monoisotopic_mass)
+        .nth(5)
+        .unwrap();
+    let experimental = theoretical * (1.0 + error_ppm / 1e6);
+
+    let lookup = database
+        .query(peptide.monoisotopic, Tolerance::Da(-0.5, 0.5), fragment_tol)
+        .page_search(experimental)
+        .any(|fragment| (fragment.fragment_mz - theoretical).abs() < 1e-3);
+    let query = ProcessedSpectrum {
+        masses: vec![experimental],
+        intensities: vec![1.0],
+        charges: vec![1],
+        charge_is_known: vec![true],
+        ..ProcessedSpectrum::default()
+    };
+    let scoring = FragmentMatchIndex::new(&query, 2)
+        .select_peak(&query, theoretical, 1, fragment_tol)
+        .is_some();
+    let localization = crate::spectrum::select_most_intense_peak(
+        &query.masses,
+        &query.intensities,
+        theoretical,
+        fragment_tol,
+        None,
+    )
+    .is_some();
+    (lookup, scoring, localization)
+}
+
+/// Sage #256: an asymmetric `fragment_tol` must mean one window everywhere.
+/// The candidate lookup centres it on the experimental peak, scoring and PTM
+/// localization on the theoretical fragment, so [-5, +15] ppm accepts a
+/// fragment 12 ppm above its theoretical mass in scoring but not in lookup,
+/// and one 12 ppm below in lookup but not in scoring.
+#[test]
+fn an_asymmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
+    let tolerance = Tolerance::Ppm(-5.0, 15.0);
+    for error_ppm in [12.0, -12.0] {
+        let (lookup, scoring, localization) = fragment_accepted(tolerance, error_ppm);
+        assert!(
+            lookup == scoring && scoring == localization,
+            "fragment at {error_ppm:+} ppm, fragment_tol [-5, +15] ppm: \
+             lookup {lookup}, scoring {scoring}, localization {localization}"
+        );
+    }
+}
+
+/// With a symmetric tolerance the three agree, inside and outside it.
+#[test]
+fn a_symmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
+    let tolerance = Tolerance::Ppm(-15.0, 15.0);
+    for (error_ppm, inside) in [(12.0, true), (-12.0, true), (18.0, false), (-18.0, false)] {
+        assert_eq!(
+            fragment_accepted(tolerance, error_ppm),
+            (inside, inside, inside),
+            "fragment at {error_ppm:+} ppm, fragment_tol [-15, +15] ppm"
+        );
+    }
+}
