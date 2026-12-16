@@ -5,6 +5,65 @@
   "description": "Portable statistics of one completed search. Objects allow additional properties: new optional fields may be added without a schema_version bump, so readers must ignore unknown keys. Version 10 is version 9 plus the `findings` block.",
   "type": "object",
   "properties": {
+    "excluded_ms1_scans": {
+      "description": "Narrow MS1 scans (selected ion monitoring, zoom) left out of quantification, MS1 quality control and DIA. Absent when there were none.",
+      "type": "object",
+      "properties": {
+        "selected_ion_monitoring": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Named selected ion monitoring scans (MS:1000582, Thermo filter SIM)"
+        },
+        "zoom": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Named zoom scans (MS:1000497, Thermo filter Z)"
+        },
+        "narrow_window": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unnamed MS1 scans whose window is under 0.25 of the file's widest full-scan MS1 window"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "selected_ion_monitoring": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Named selected ion monitoring scans (MS:1000582, Thermo filter SIM)"
+              },
+              "zoom": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Named zoom scans (MS:1000497, Thermo filter Z)"
+              },
+              "narrow_window": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unnamed MS1 scans whose window is under 0.25 of the file's widest full-scan MS1 window"
+              }
+            },
+            "required": [
+              "file",
+              "selected_ion_monitoring",
+              "zoom",
+              "narrow_window"
+            ]
+          }
+        }
+      },
+      "required": [
+        "selected_ion_monitoring",
+        "zoom",
+        "narrow_window",
+        "files"
+      ]
+    },
     "schema_version": {
       "type": "integer",
       "description": "Run-summary schema version. Fields added without a version bump are optional.",

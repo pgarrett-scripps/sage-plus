@@ -31,6 +31,20 @@ entries are retained below for provenance.
   output directory and reproduces the run's own `findings.json`. Codes and the agent guide: `docs/findings.md`; schema:
   `schemas/findings.v1.schema.json`.
 
+### Fixed
+- Selected ion monitoring (SIM) and zoom MS1 scans are no longer treated as full MS1 scans. They
+  were added to label-free quantification like any MS1 scan, so a precursor a SIM or zoom scan
+  covered gained a second sample: on an Orbitrap run with SIM-like +-5 m/z scans inserted around
+  20 identified precursors, their LFQ intensity rose a median 1.89-fold and other precursors in
+  the same windows moved 0.26- to 3.4-fold. MS1 quality control counted them as full scans too.
+  They are now recognized when a file is read (mzML or mzMLb `SIM spectrum`/`zoom scan` terms or
+  Thermo filter `SIM`/`Z`; Thermo .raw filter; otherwise a scan window under 0.25 of the file's
+  widest full-scan MS1 window), left out of LFQ, MS1 QC (`ms1_spectra`, `ms1_tic`,
+  `qc.gradient.tsv`, the polymer scan) and DIA, logged, and counted in `run-summary.json`
+  (`excluded_ms1_scans`, absent when there are none) and findings (`SP-IO-005`). Files without
+  such scans give the same results as before. Thermo .raw SIM scans failed to decode and were
+  skipped until now; this keeps them out once the reader decodes them.
+
 ## [v0.1.0-beta.23] - 2026-12-16
 
 ### Added

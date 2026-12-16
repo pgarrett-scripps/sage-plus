@@ -341,6 +341,8 @@ fn census_counts_a_metadata_only_ms1_scan_for_the_span_alone() {
         ms_level: 1,
         scan_start_time: rt,
         total_ion_current: tic,
+        ms1_scan: Default::default(),
+        scan_window: None,
         metadata_only: true,
         ..Default::default()
     };
@@ -370,6 +372,8 @@ fn census_counts_a_metadata_only_ms1_scan_for_the_span_alone() {
     let decoded = spectra
         .into_iter()
         .map(|spectrum| RawSpectrum {
+            ms1_scan: Default::default(),
+            scan_window: None,
             metadata_only: false,
             ..spectrum
         })

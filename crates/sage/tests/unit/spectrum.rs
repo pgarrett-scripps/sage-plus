@@ -553,3 +553,45 @@ fn process_ms2_with_averagine_deisotoping_tracks_reassigned_charge() {
     assert_eq!(processed.charge_is_known, vec![true]);
     assert!((processed.masses[0] - neutral_mass).abs() < 0.001);
 }
+
+#[test]
+fn thermo_filters_name_the_ms1_scan_mode_and_window() {
+    use crate::spectrum::{thermo_filter_scan_window, Ms1Scan};
+    let cases = [
+        (
+            "FTMS + p NSI Full ms [350.00-1650.00]",
+            Ms1Scan::Full,
+            Some((350.0, 1650.0)),
+        ),
+        (
+            "FTMS + p NSI SIM ms [500.00-510.00]",
+            Ms1Scan::SelectedIonMonitoring,
+            Some((500.0, 510.0)),
+        ),
+        // Multiplexed SIM: the span of its ranges.
+        (
+            "FTMS + p NSI SIM msx ms [500.00-510.00, 700.00-710.00]",
+            Ms1Scan::SelectedIonMonitoring,
+            Some((500.0, 710.0)),
+        ),
+        (
+            "ITMS + p NSI d Z ms [447.00-457.00]",
+            Ms1Scan::Zoom,
+            Some((447.0, 457.0)),
+        ),
+        (
+            "ITMS + c NSI d Full ms2 433.19@cid35.00 [105.00-880.00]",
+            Ms1Scan::Full,
+            Some((105.0, 880.0)),
+        ),
+        // `SIM` or `Z` inside the bracket or an m/z means nothing.
+        ("FTMS + p NSI Full ms [Z]", Ms1Scan::Full, None),
+        ("not a filter", Ms1Scan::Full, None),
+    ];
+    for (filter, mode, window) in cases {
+        assert_eq!(Ms1Scan::from_thermo_filter(filter), mode, "{filter}");
+        assert_eq!(thermo_filter_scan_window(filter), window, "{filter}");
+    }
+    assert!(Ms1Scan::Zoom.is_narrow());
+    assert!(!Ms1Scan::Full.is_narrow());
+}

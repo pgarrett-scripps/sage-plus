@@ -177,6 +177,11 @@ pub struct RawSpectrum {
     pub mobility: Option<Vec<f32>>,
     /// Analyzer and activation that produced the peaks.
     pub acquisition: AcquisitionGroup,
+    /// For an MS1 scan, whether it covered the full range or one narrow
+    /// targeted range (selected ion monitoring, zoom), as the file states it.
+    pub ms1_scan: Ms1Scan,
+    /// The scan's m/z window (lowest, highest), when the file states it.
+    pub scan_window: Option<(f32, f32)>,
     /// True for a scan a reader kept without decoding its peaks, because the
     /// run does not read that MS level: it carries the scan's metadata, which
     /// dates the file for quality control, and measures nothing. False, the
@@ -194,6 +199,70 @@ impl RawSpectrum {
             ..Default::default()
         }
     }
+}
+
+/// How an MS1 scan covered m/z. A selected ion monitoring (SIM) or zoom scan
+/// records one narrow m/z range, often with its own injection time, so its
+/// peaks are not comparable with a full scan's: quantification and MS1
+/// quality control take full scans only.
+#[derive(
+    Copy, Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Ms1Scan {
+    /// A full scan, or a scan the file says nothing about.
+    #[default]
+    Full,
+    /// Selected ion monitoring (PSI-MS `MS:1000582`, Thermo filter `SIM`).
+    SelectedIonMonitoring,
+    /// A zoom scan (PSI-MS `MS:1000497`, Thermo filter `Z`).
+    Zoom,
+}
+
+impl Ms1Scan {
+    /// The scan mode a Thermo filter names, such as
+    /// `FTMS + p NSI SIM ms [500.00-510.00]` or
+    /// `ITMS + p NSI d Z ms [447.00-457.00]`; `Full` for anything else.
+    pub fn from_thermo_filter(filter: &str) -> Self {
+        let tokens = filter
+            .split_whitespace()
+            .take_while(|token| !token.starts_with('['))
+            .collect::<Vec<_>>();
+        if tokens.contains(&"SIM") {
+            Self::SelectedIonMonitoring
+        } else if tokens
+            .windows(2)
+            .any(|pair| pair[0] == "Z" && pair[1].starts_with("ms"))
+        {
+            Self::Zoom
+        } else {
+            Self::Full
+        }
+    }
+
+    /// Whether the scan recorded one narrow targeted range.
+    pub fn is_narrow(self) -> bool {
+        self != Self::Full
+    }
+}
+
+/// The m/z window a Thermo filter's bracket gives, `[400.00-1400.00]`, as
+/// (lowest, highest) over every range it lists. `None` without one.
+pub fn thermo_filter_scan_window(filter: &str) -> Option<(f32, f32)> {
+    let inside = filter.rsplit_once('[')?.1.split_once(']')?.0;
+    let mut window: Option<(f32, f32)> = None;
+    for range in inside.split(',') {
+        let (lo, hi) = range.trim().split_once('-')?;
+        let (lo, hi) = (
+            lo.trim().parse::<f32>().ok()?,
+            hi.trim().parse::<f32>().ok()?,
+        );
+        window = Some(match window {
+            Some((low, high)) => (low.min(lo), high.max(hi)),
+            None => (lo, hi),
+        });
+    }
+    window.filter(|(lo, hi)| lo < hi)
 }
 
 /// Mass analyzer that recorded a spectrum's peaks.

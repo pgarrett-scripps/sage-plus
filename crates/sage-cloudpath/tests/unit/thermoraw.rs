@@ -302,3 +302,25 @@ fn records_without_a_filter_have_an_unknown_acquisition_group() {
     assert_eq!(spectrum.acquisition.analyzer, MassAnalyzer::Unknown);
     assert!(!spectrum.acquisition.analyzer.is_low_accuracy());
 }
+
+#[test]
+fn the_filter_names_a_narrow_ms1_scan_and_its_window() {
+    use sage_core::spectrum::Ms1Scan;
+    let reader = ThermoRawReader::with_file_id(0);
+    let mut sim = record(1, 1);
+    sim.filter = Some("FTMS + p NSI SIM ms [500.00-510.00]".into());
+    let spectrum = converted(&reader, &sim);
+    assert_eq!(spectrum.ms1_scan, Ms1Scan::SelectedIonMonitoring);
+    assert_eq!(spectrum.scan_window, Some((500.0, 510.0)));
+    let mut full = record(2, 1);
+    full.filter = Some("FTMS + p NSI Full ms [350.00-1650.00]".into());
+    let spectrum = converted(&reader, &full);
+    assert_eq!(spectrum.ms1_scan, Ms1Scan::Full);
+    assert_eq!(spectrum.scan_window, Some((350.0, 1650.0)));
+    // No filter: nothing is said, nothing is left out.
+    let spectrum = converted(&reader, &record(3, 1));
+    assert_eq!(
+        (spectrum.ms1_scan, spectrum.scan_window),
+        (Ms1Scan::Full, None)
+    );
+}

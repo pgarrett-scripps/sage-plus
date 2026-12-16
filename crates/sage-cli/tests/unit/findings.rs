@@ -688,3 +688,25 @@ fn files_without_ms2_are_not_part_of_the_identification_reference() {
     assert_eq!(findings.len(), 1, "{findings:#?}");
     assert_eq!(findings[0].scope.file.as_deref(), Some("d.mzML"));
 }
+
+#[test]
+fn excluded_narrow_ms1_scans_are_reported_per_file() {
+    let mut sources = sources();
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-IO-005").is_empty());
+    assert!(findings.checks_run.iter().any(|code| code == "SP-IO-005"));
+    sources.summary["excluded_ms1_scans"] = json!({
+        "selected_ion_monitoring": 12, "zoom": 0, "narrow_window": 0,
+        "files": [{"file": "b.mzML", "selected_ion_monitoring": 12, "zoom": 0, "narrow_window": 0}]
+    });
+    let findings = codes(&run(&sources), "SP-IO-005");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].scope.file_id, Some(1));
+    assert_eq!(findings[0].severity, Severity::Info);
+    assert!(findings[0].confidence.is_none());
+    assert_eq!(findings[0].measured.as_ref().unwrap().value, 12.0);
+    assert_eq!(
+        findings[0].evidence[0].pointer.as_deref(),
+        Some("/excluded_ms1_scans/files/0")
+    );
+}

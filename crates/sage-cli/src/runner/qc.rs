@@ -63,6 +63,8 @@ pub struct FileQc {
     pub census: SpectrumCensus,
     /// Time spent scanning the raw spectra.
     pub scan_ms: u128,
+    /// Narrow MS1 scans (SIM, zoom) left out before the scan.
+    pub excluded_ms1: super::narrow_ms1::ExcludedMs1,
 }
 
 /// What one file acquired, counted once when the file is read. The
@@ -523,7 +525,12 @@ fn occupancy_rows(
 impl Runner {
     /// Run the quality-control scans on one file's raw spectra, once per
     /// file: rereads of a file already scanned are skipped.
-    pub(super) fn collect_file_qc(&self, file_id: usize, spectra: &[RawSpectrum]) {
+    pub(super) fn collect_file_qc(
+        &self,
+        file_id: usize,
+        spectra: &[RawSpectrum],
+        excluded_ms1: super::narrow_ms1::ExcludedMs1,
+    ) {
         if self
             .file_qc
             .lock()
@@ -550,12 +557,33 @@ impl Runner {
             diagnostic_ions,
             census: census(spectra),
             scan_ms: start.elapsed().as_millis(),
+            excluded_ms1,
         };
         log::debug!("- file {file_id}: QC scan {} ms", qc.scan_ms);
         self.file_qc
             .lock()
             .expect("file QC lock")
             .insert(file_id, qc);
+    }
+
+    /// The narrow MS1 scans each file had left out; `None` when none had.
+    pub(super) fn excluded_ms1_stats(
+        &self,
+        filenames: &[String],
+    ) -> Option<super::narrow_ms1::ExcludedMs1Run> {
+        let file_qc = self.file_qc.lock().expect("file QC lock");
+        super::narrow_ms1::ExcludedMs1Run::from_files(
+            filenames
+                .iter()
+                .enumerate()
+                .filter_map(|(file_id, file)| {
+                    Some(super::narrow_ms1::ExcludedMs1File {
+                        file: file.clone(),
+                        counts: file_qc.get(&file_id)?.excluded_ms1,
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// Report polymer contamination per file, warning when one polymer

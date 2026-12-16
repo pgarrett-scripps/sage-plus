@@ -107,6 +107,8 @@ pub fn read_tsf(
                 fragment_charges: None,
                 mobility: None,
                 acquisition: TIMS_TOF,
+                ms1_scan: Default::default(),
+                scan_window: None,
                 metadata_only: false,
             },
             Some(row) => {
@@ -230,6 +232,8 @@ fn ms2_spectrum(
         fragment_charges: None,
         mobility: None,
         acquisition: TIMS_TOF,
+        ms1_scan: Default::default(),
+        scan_window: None,
         metadata_only: false,
     }
 }

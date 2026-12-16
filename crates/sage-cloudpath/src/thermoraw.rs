@@ -1,6 +1,9 @@
 use sage_core::{
     mass::Tolerance,
-    spectrum::{AcquisitionGroup, Precursor, RawSpectrum, Representation},
+    spectrum::{
+        thermo_filter_scan_window, AcquisitionGroup, Ms1Scan, Precursor, RawSpectrum,
+        Representation,
+    },
 };
 use sage_plus_raw::{PrecursorInfo, SpectrumReader, SpectrumRecord};
 use std::path::Path;
@@ -141,6 +144,15 @@ impl ThermoRawReader {
                 .as_deref()
                 .map(AcquisitionGroup::from_thermo_filter)
                 .unwrap_or_default(),
+            ms1_scan: metadata
+                .filter
+                .as_deref()
+                .map(Ms1Scan::from_thermo_filter)
+                .unwrap_or_default(),
+            scan_window: metadata
+                .filter
+                .as_deref()
+                .and_then(thermo_filter_scan_window),
             metadata_only: true,
         }
     }
@@ -198,6 +210,12 @@ impl ThermoRawReader {
             fragment_charges: None,
             mobility: None,
             acquisition,
+            ms1_scan: record
+                .filter
+                .as_deref()
+                .map(Ms1Scan::from_thermo_filter)
+                .unwrap_or_default(),
+            scan_window: record.filter.as_deref().and_then(thermo_filter_scan_window),
             metadata_only: false,
         }
     }

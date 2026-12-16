@@ -1407,3 +1407,190 @@ async fn precursor_mobility_falls_back_to_the_msconvert_mobility_limits() -> Res
     assert_eq!(spectra[0].precursors[0].inverse_ion_mobility, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn reads_the_ms1_scan_mode_and_window() -> Result<(), MzMLError> {
+    use sage_core::spectrum::Ms1Scan;
+    let input = r#"
+    <mzML><run><spectrumList count="6">
+      <spectrum id="full">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+          <cvParam accession="MS:1000512" value="FTMS + p NSI Full ms [350.00-1650.00]"/>
+          <scanWindowList count="1"><scanWindow>
+            <cvParam accession="MS:1000501" value="350"/>
+            <cvParam accession="MS:1000500" value="1650"/>
+          </scanWindow></scanWindowList>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      <spectrum id="sim term">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <cvParam accession="MS:1000582"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+          <scanWindowList count="1"><scanWindow>
+            <cvParam accession="MS:1000501" value="500"/>
+            <cvParam accession="MS:1000500" value="510"/>
+          </scanWindow></scanWindowList>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      <spectrum id="zoom term">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <cvParam accession="MS:1000497"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      <spectrum id="sim filter">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+          <cvParam accession="MS:1000512" value="FTMS + p NSI SIM ms [600.00-610.00]"/>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      <spectrum id="zoom filter">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+          <cvParam accession="MS:1000512" value="ITMS + p NSI d Z ms [447.00-457.00]"/>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      <spectrum id="bare">
+        <cvParam accession="MS:1000511" value="1"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <scanList count="1"><scan>
+          <cvParam accession="MS:1000016" value="1.0" unitAccession="UO:0000031"/>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+    </spectrumList></run></mzML>
+    "#;
+    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
+    let read = spectra
+        .iter()
+        .map(|spectrum| {
+            (
+                spectrum.id.as_str(),
+                spectrum.ms1_scan,
+                spectrum.scan_window,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        read,
+        [
+            ("full", Ms1Scan::Full, Some((350.0, 1650.0))),
+            // The spectrum-type terms, MS:1000582 and MS:1000497.
+            (
+                "sim term",
+                Ms1Scan::SelectedIonMonitoring,
+                Some((500.0, 510.0))
+            ),
+            ("zoom term", Ms1Scan::Zoom, None),
+            // A Thermo filter names the mode and, without a scanWindow, the window.
+            (
+                "sim filter",
+                Ms1Scan::SelectedIonMonitoring,
+                Some((600.0, 610.0))
+            ),
+            ("zoom filter", Ms1Scan::Zoom, Some((447.0, 457.0))),
+            ("bare", Ms1Scan::Full, None),
+        ]
+    );
+    Ok(())
+}

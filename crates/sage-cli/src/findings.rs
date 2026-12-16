@@ -241,6 +241,7 @@ const CHECKS: &[&str] = &[
     "SP-CON-001",
     "SP-IO-001",
     "SP-IO-002",
+    "SP-IO-005",
     "SP-MASS-001",
     "SP-MASS-002",
     "SP-DIG-001",
@@ -310,6 +311,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-ID-000" | "SP-ID-003" | "SP-CON-001" => checker.run_warning(code),
             "SP-IO-001" => checker.empty_file(),
             "SP-IO-002" => checker.dead_gradient(),
+            "SP-IO-005" => checker.narrow_ms1_excluded(),
             "SP-MASS-001" => checker.precursor_window(),
             "SP-MASS-002" => checker.mass_offset(),
             "SP-DIG-001" => checker.missed_cleavages(),
@@ -678,6 +680,58 @@ impl Checker<'_> {
                 suggested_change: Vec::new(),
                 requires_rerun: false,
                 docs: docs("SP-IO-001"),
+            });
+        }
+        Ok(())
+    }
+
+    /// SP-IO-005: narrow MS1 scans (selected ion monitoring, zoom) that the
+    /// run left out of quantification, MS1 QC and DIA. A fact: `info`.
+    fn narrow_ms1_excluded(&mut self) -> Outcome {
+        let Some(files) = self
+            .sources
+            .summary
+            .pointer("/excluded_ms1_scans/files")
+            .and_then(Value::as_array)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let qc = self.sources.qc.clone();
+        for (index, entry) in files.iter().enumerate() {
+            let count = |key: &str| entry.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let (sim, zoom, window) = (
+                count("selected_ion_monitoring"),
+                count("zoom"),
+                count("narrow_window"),
+            );
+            let total = sim + zoom + window;
+            if total == 0 {
+                continue;
+            }
+            let file = entry
+                .get("file")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let file_id = qc.as_ref().and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-IO-005".into(),
+                title: "Narrow MS1 scans were left out".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{file}: {total} narrow MS1 scans ({sim} selected ion monitoring, {zoom} zoom, {window} by scan window) were left out of quantification, MS1 quality control and DIA; their peaks are not comparable with full scans"
+                ),
+                scope: file_scope(&file, file_id),
+                measured: measured("excluded_ms1_scans", total as f64, "spectra"),
+                threshold: threshold(">", 0.0, "fact: any narrow MS1 scan"),
+                confidence: None,
+                evidence: vec![pointer_evidence(&format!(
+                    "/excluded_ms1_scans/files/{index}"
+                ))],
+                suggested_change: Vec::new(),
+                requires_rerun: false,
+                docs: docs("SP-IO-005"),
             });
         }
         Ok(())

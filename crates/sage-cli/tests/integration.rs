@@ -1898,3 +1898,100 @@ fn findings_are_written_by_default_and_reproduced_by_diagnose() -> anyhow::Resul
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+/// A selected ion monitoring (SIM) MS1 scan is left out of MS1 quality
+/// control, quantification and DIA, counted in `run-summary.json` and
+/// reported as SP-IO-005; a full MS1 scan next to it is kept.
+#[test]
+fn sim_ms1_scans_are_left_out_and_counted() -> anyhow::Result<()> {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!(
+        "sage-plus-sim-ms1-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir_all(&root)?;
+    let ms1 = |id: &str, extra: &str| {
+        format!(
+            r#"<spectrum index="0" id="{id}" defaultArrayLength="3">
+        <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+        <cvParam cvRef="MS" accession="MS:1000127" name="centroid spectrum" value=""/>
+        <cvParam cvRef="MS" accession="MS:1000285" name="total ion current" value="60"/>{extra}
+        <scanList count="1"><scan>
+          <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="108.2" unitCvRef="UO" unitAccession="UO:0000031" unitName="minute"/>
+        </scan></scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray encodedLength="32">
+            <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray encodedLength="16">
+            <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000521" name="32-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <binary>AAAgQQAAoEEAAPBB</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+      "#
+        )
+    };
+    let fixture = std::fs::read_to_string(workspace.join("tests/LQSRPAAPPAPGPGQLTLR.mzML"))?;
+    let at = fixture
+        .find("<spectrum ")
+        .expect("the fixture has a spectrum");
+    let mzml = format!(
+        "{}{}{}{}",
+        &fixture[..at],
+        ms1("scan=900001", ""),
+        ms1(
+            "scan=900002",
+            r#"
+        <cvParam cvRef="MS" accession="MS:1000582" name="SIM spectrum" value=""/>"#
+        ),
+        &fixture[at..]
+    );
+    let spectra = root.join("sim.mzML");
+    std::fs::write(&spectra, mzml)?;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(workspace.join("tests/config.json"))?)?;
+    config["mzml_paths"] = serde_json::json!([spectra.to_string_lossy()]);
+    std::fs::write(root.join("config.json"), serde_json::to_vec(&config)?)?;
+    let output = root.join("output");
+    let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+        .current_dir(&workspace)
+        .arg(root.join("config.json"))
+        .arg("--output_directory")
+        .arg(&output)
+        .arg("--disable-telemetry-i-dont-want-to-improve-sage")
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let summary: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("run-summary.json"))?)?;
+    let excluded = &summary["excluded_ms1_scans"];
+    assert_eq!(excluded["selected_ion_monitoring"], 1, "{excluded}");
+    assert_eq!(excluded["zoom"], 0);
+    assert_eq!(excluded["files"][0]["file"], "sim.mzML");
+    // QC counts the full MS1 scan only.
+    let qc = std::fs::read_to_string(output.join("qc.tsv"))?;
+    let header = qc.lines().next().unwrap().split('\t').collect::<Vec<_>>();
+    let row = qc.lines().nth(1).unwrap().split('\t').collect::<Vec<_>>();
+    let column = |name: &str| row[header.iter().position(|h| *h == name).unwrap()];
+    assert_eq!(column("ms1_spectra"), "1");
+    let findings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("findings.json"))?)?;
+    assert!(findings["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| finding["code"] == "SP-IO-005"));
+    assert_matches_published_schemas(&workspace, &output)?;
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

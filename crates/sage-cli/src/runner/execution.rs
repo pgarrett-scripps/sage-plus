@@ -951,6 +951,7 @@ impl Runner {
             output_paths,
             peak_rss_bytes,
             findings: None,
+            excluded_ms1_scans: self.excluded_ms1_stats(&filenames),
         };
         if self.parameters.findings {
             self.cancellation.check()?;

@@ -67,6 +67,11 @@ pub struct RunSummary {
     /// so such a run writes the summary it wrote before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub findings: Option<crate::findings::FindingsSummary>,
+    /// Narrow MS1 scans (selected ion monitoring, zoom) left out of
+    /// quantification, MS1 quality control and DIA; absent when there were
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_ms1_scans: Option<super::narrow_ms1::ExcludedMs1Run>,
 }
 
 /// In-source fragmentation and in-source neutral loss annotation of one run.

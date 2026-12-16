@@ -109,6 +109,16 @@ per bin in that range. `info` (confidence 0.75): it catches an outage that cover
 (2 of 4 planted, none falsely), not one split across two bins. Evidence: `qc.gradient.tsv` rows of
 the file (`bin`, `ms2_acquired`). Fix: check the spray and the LC; not a configuration change.
 
+### SP-IO-005
+
+**Narrow MS1 scans were left out.** A file held selected ion monitoring (SIM) or zoom MS1 scans:
+named by their spectrum type (`MS:1000582` SIM spectrum, `MS:1000497` zoom scan) or Thermo filter
+(`SIM`, `Z`), or, when neither names them, with a scan window under 0.25 of the file's widest
+full-scan MS1 window. Their peaks are not comparable with a full scan's (one narrow range, its own
+injection time), so they were left out of quantification, MS1 quality control and DIA. A fact:
+`info`, no confidence. Evidence: `run-summary.json` `/excluded_ms1_scans/files/<n>`. Fix: none
+needed; it says why the file's MS1 counts differ from its scan count.
+
 ### SP-MASS-001
 
 **The precursor window clips real mass errors.** The precursor error the confident PSMs need

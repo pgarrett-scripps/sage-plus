@@ -742,7 +742,7 @@ impl Runner {
         mut spectra: Vec<sage_core::spectrum::RawSpectrum>,
         pseudo: &mut Vec<sage_core::spectrum::RawSpectrum>,
     ) -> Vec<sage_core::spectrum::RawSpectrum> {
-        self.collect_file_qc(file_id, &spectra);
+        self.collect_file_qc(file_id, &spectra, Default::default());
         spectra.retain(|x| x.ms_level == 1);
         spectra.append(pseudo);
         spectra
@@ -815,21 +815,34 @@ impl Runner {
                     // scan them so the file still gets diagnostic-ion QC
                     // (polymer QC needs MS1 and is reported as absent).
                     Ok(pseudo) => {
-                        self.collect_file_qc(file_id, &pseudo);
+                        self.collect_file_qc(file_id, &pseudo, Default::default());
                         Ok(pseudo)
                     }
                     Err(e) => Err(e),
                 }
             } else {
-                let res = sage_cloudpath::util::read_spectra(
+                let mut res = sage_cloudpath::util::read_spectra(
                     path,
                     file_id,
                     sn,
                     self.parameters.bruker_config,
                     requires_ms1 || !dia.is_off() || self.decodes_ms1_for_quality_control(path),
                 );
-                if let Ok(spectra) = &res {
-                    self.collect_file_qc(file_id, spectra);
+                if let Ok(spectra) = &mut res {
+                    // SIM and zoom MS1 scans are not full scans: left out of
+                    // LFQ, MS1 QC and DIA here, before any of them sees them.
+                    let excluded = super::narrow_ms1::exclude_narrow_ms1(spectra);
+                    if excluded.total() > 0 {
+                        info!(
+                            "- {path}: {} narrow MS1 scans left out of quantification, MS1 QC and DIA \
+                             ({} selected ion monitoring, {} zoom, {} by scan window)",
+                            excluded.total(),
+                            excluded.selected_ion_monitoring,
+                            excluded.zoom,
+                            excluded.narrow_window
+                        );
+                    }
+                    self.collect_file_qc(file_id, spectra, excluded);
                 }
                 // DIA pseudo mode: replace the MS2 scans with MS1-anchored
                 // pseudo-MS2 spectra before the usual processing.

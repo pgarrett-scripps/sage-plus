@@ -10,7 +10,8 @@ use mzdata::prelude::{
 use mzdata::spectrum::{MultiLayerSpectrum, RawSpectrum as MzDataSpectrum, SignalContinuity};
 use sage_core::mass::Tolerance;
 use sage_core::spectrum::{
-    AcquisitionGroup, Activation, MassAnalyzer, Precursor, RawSpectrum, Representation,
+    thermo_filter_scan_window, AcquisitionGroup, Activation, MassAnalyzer, Ms1Scan, Precursor,
+    RawSpectrum, Representation,
 };
 
 pub struct MzMLbReader {
@@ -129,6 +130,7 @@ impl MzMLbReader {
                 .unwrap_or_default();
             let scan_mobility = spectrum.ion_mobility().map(|value| value as f32);
             let scan = spectrum.acquisition().first_scan();
+            let (ms1_scan, scan_window) = ms1_scan_and_window(&spectrum);
             let activation = spectrum
                 .precursor_iter()
                 .flat_map(|precursor| precursor.activation.methods())
@@ -206,6 +208,8 @@ impl MzMLbReader {
                 fragment_charges,
                 mobility,
                 acquisition,
+                ms1_scan,
+                scan_window,
                 metadata_only: false,
             })
         };
@@ -254,6 +258,7 @@ impl MzMLbReader {
         analyzers: &std::collections::HashMap<u32, MassAnalyzer>,
     ) -> RawSpectrum {
         let scan = spectrum.acquisition().first_scan();
+        let (ms1_scan, scan_window) = ms1_scan_and_window(&spectrum);
         RawSpectrum {
             file_id: self.file_id,
             ms_level: spectrum.ms_level(),
@@ -280,9 +285,45 @@ impl MzMLbReader {
                     .unwrap_or_default(),
                 Activation::Unknown,
             ),
+            ms1_scan,
+            scan_window,
             metadata_only: true,
         }
     }
+}
+
+/// The MS1 scan mode and m/z window a spectrum states, read as the mzML
+/// reader reads them: a `SIM spectrum` or `zoom scan` term, else the Thermo
+/// filter; the span of its scan windows, else the filter's bracket.
+fn ms1_scan_and_window(spectrum: &MultiLayerSpectrum) -> (Ms1Scan, Option<(f32, f32)>) {
+    let scan = spectrum.acquisition().first_scan();
+    let filter = scan.and_then(|scan| scan.filter_string());
+    let mode = if spectrum
+        .get_param_by_curie(&mzdata::curie!(MS:1000582))
+        .is_some()
+    {
+        Ms1Scan::SelectedIonMonitoring
+    } else if spectrum
+        .get_param_by_curie(&mzdata::curie!(MS:1000497))
+        .is_some()
+    {
+        Ms1Scan::Zoom
+    } else {
+        filter
+            .as_deref()
+            .map(Ms1Scan::from_thermo_filter)
+            .unwrap_or_default()
+    };
+    let window = scan
+        .and_then(|scan| {
+            scan.scan_windows
+                .iter()
+                .map(|window| (window.lower_bound, window.upper_bound))
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        })
+        .or_else(|| filter.as_deref().and_then(thermo_filter_scan_window))
+        .filter(|(lo, hi)| lo < hi);
+    (mode, window)
 }
 
 #[cfg(test)]

@@ -4,7 +4,10 @@ use flate2::{Decompress, FlushDecompress, Status};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use rayon::prelude::*;
-use sage_core::spectrum::{AcquisitionGroup, Activation, MassAnalyzer, Precursor, Representation};
+use sage_core::spectrum::{
+    thermo_filter_scan_window, AcquisitionGroup, Activation, MassAnalyzer, Ms1Scan, Precursor,
+    Representation,
+};
 use sage_core::{mass::Tolerance, spectrum::RawSpectrum};
 use std::collections::HashMap;
 use tokio::io::AsyncBufRead;
@@ -385,6 +388,12 @@ const ION_MOBILITY_LOWER_LIMIT: &str = "ion mobility lower limit";
 const ION_MOBILITY_UPPER_LIMIT: &str = "ion mobility upper limit";
 
 const FILTER_STRING: &[u8] = b"MS:1000512";
+/// Spectrum types of a narrow targeted MS1 scan.
+const SIM_SPECTRUM: &[u8] = b"MS:1000582";
+const ZOOM_SCAN: &[u8] = b"MS:1000497";
+/// A scan's m/z window, in `<scanWindow>`.
+const SCAN_WINDOW_LOWER: &[u8] = b"MS:1000501";
+const SCAN_WINDOW_UPPER: &[u8] = b"MS:1000500";
 
 /// Activation methods, from `<precursor><activation>`.
 fn activation_flag(accession: &[u8]) -> Option<Activation> {
@@ -576,6 +585,8 @@ impl MzMLReader {
                         }
                         PROFILE => spectrum.representation = Representation::Profile,
                         CENTROID => spectrum.representation = Representation::Centroid,
+                        SIM_SPECTRUM => spectrum.ms1_scan = Ms1Scan::SelectedIonMonitoring,
+                        ZOOM_SCAN => spectrum.ms1_scan = Ms1Scan::Zoom,
                         TOTAL_ION_CURRENT => {
                             let value = param.parse_value()?;
                             if value == 0.0 {
@@ -629,6 +640,17 @@ impl MzMLReader {
                         }
                         FILTER_STRING => {
                             filter_string = param.value.as_deref().map(str::to_string);
+                        }
+                        // Several windows: the span of all of them.
+                        SCAN_WINDOW_LOWER => {
+                            let lower: f32 = param.parse_value()?;
+                            let (lo, hi) = spectrum.scan_window.unwrap_or((lower, f32::MIN));
+                            spectrum.scan_window = Some((lo.min(lower), hi));
+                        }
+                        SCAN_WINDOW_UPPER => {
+                            let upper: f32 = param.parse_value()?;
+                            let (lo, hi) = spectrum.scan_window.unwrap_or((f32::MAX, upper));
+                            spectrum.scan_window = Some((lo, hi.max(upper)));
                         }
                         INVERSE_ION_MOBILITY => {
                             precursor.inverse_ion_mobility = Some(param.parse_value()?);
@@ -821,6 +843,18 @@ impl MzMLReader {
                                 .or_else(|| default_instrument.clone())
                                 .and_then(|id| analyzers.get(&id).copied())
                                 .unwrap_or_default();
+                            // A narrow scan the spectrum type does not name
+                            // may still be named by its Thermo filter, which
+                            // also gives the window when no scanWindow does.
+                            if let Some(filter) = filter_string.as_deref() {
+                                if spectrum.ms1_scan == Ms1Scan::Full {
+                                    spectrum.ms1_scan = Ms1Scan::from_thermo_filter(filter);
+                                }
+                                if spectrum.scan_window.is_none() {
+                                    spectrum.scan_window = thermo_filter_scan_window(filter);
+                                }
+                            }
+                            spectrum.scan_window = spectrum.scan_window.filter(|(lo, hi)| lo < hi);
                             spectrum.acquisition = AcquisitionGroup::resolve(
                                 filter_string.take().as_deref(),
                                 configured,
