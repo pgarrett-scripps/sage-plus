@@ -9,6 +9,8 @@ entries are retained below for provenance.
 
 ## [Unreleased]
 
+## [v0.1.0-beta.23] - 2026-12-16
+
 ### Added
 - `database.variant_fasta` (default unset): a FASTA of variant proteins, for example sample
   proteins carrying single amino acid variants, searched alongside `fasta` as ordinary targets
