@@ -164,6 +164,7 @@
   "record_input_hashes": false,
   "write_pin": false,
   "write_report": false,
+  "findings": true,
   "max_memory_gb": null,
   "batch_size": null,
   "threads": null,
