@@ -50,10 +50,10 @@ sysinfo = "0.39"
 url = "2.0"
 maud = "0.27.0"
 report-builder = "0.1.1"
+parquet = { version = "60.0.0", default-features = false, features = ["zstd"] }
 
 [dev-dependencies]
 boon = "0.6"
-parquet = { version = "60.0.0", default-features = false, features = ["zstd"] }
 
 # malloc_trim (glibc) and getrusage (peak RSS fallback).
 [target.'cfg(unix)'.dependencies]

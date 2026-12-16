@@ -45,6 +45,11 @@ These files are the versioned, machine-readable Parquet message schemas for Sage
 - `run-summary.v9.schema.json` is the JSON Schema for `run-summary.json` (`schema_version` 9).
   Objects allow additional properties; optional fields may be added without a version bump, as
   the optional `variants` block (written only with `database.variant_fasta`) was.
+- `run-summary.v10.schema.json` is version 9 plus the `findings` block (counts and codes of
+  `findings.json`). A run writes version 10 when findings are on (the default) and version 9 with
+  `"findings": false`.
+- `findings.v1.schema.json` is the JSON Schema for `findings.json` (`schema_version` 1); the codes
+  are documented in `docs/findings.md`.
 - `digestion.v1.tsv.schema.json`, `qc_composition.v1.tsv.schema.json`,
   `qc_chromatography.v1.tsv.schema.json` and `diagnostic_ions.v1.tsv.schema.json` are
   Frictionless Table Schemas giving the column order, types and meaning of `digestion.tsv`,

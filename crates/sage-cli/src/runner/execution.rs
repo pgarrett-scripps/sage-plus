@@ -796,8 +796,10 @@ impl Runner {
         {
             input_identities.push(InputIdentity::from_url(&sage_cloudpath::to_url(path)?));
         }
-        let summary = RunSummary {
-            schema_version: 9,
+        let mut summary = RunSummary {
+            // 10 adds the `findings` block; without findings the summary is
+            // the version 9 summary it always was.
+            schema_version: if self.parameters.findings { 10 } else { 9 },
             recommended_tolerances,
             warnings: self.events.warnings(),
             provenance: RunProvenance {
@@ -948,7 +950,28 @@ impl Runner {
             },
             output_paths,
             peak_rss_bytes,
+            findings: None,
         };
+        if self.parameters.findings {
+            self.cancellation.check()?;
+            let findings = crate::findings::diagnose(
+                &self.findings_sources(&summary, &outputs.features)?,
+                &self.parameters.version,
+            );
+            info!(
+                "findings: {} error, {} warning, {} info (findings.json)",
+                findings.summary().error,
+                findings.summary().warning,
+                findings.summary().info
+            );
+            let path = self.make_path(crate::findings::FINDINGS_FILE);
+            sage_cloudpath::write_bytes_sync(&path, serde_json::to_vec_pretty(&findings)?)?;
+            // Listed before run-summary.json, which stays last.
+            let last = summary.output_paths.len().saturating_sub(1);
+            summary.output_paths.insert(last, path.to_string());
+            summary.findings = Some(findings.summary());
+            self.parameters.output_paths.push(path);
+        }
         self.cancellation.check()?;
         self.events.check()?;
         sage_cloudpath::write_bytes_sync(&summary_path, serde_json::to_vec_pretty(&summary)?)?;
@@ -973,6 +996,45 @@ impl Runner {
         });
         self.events.check()?;
         Ok(summary)
+    }
+
+    /// What the findings checks read: the summary as it will be written, and
+    /// the QC tables read back from where this run wrote them, the same files
+    /// `sage diagnose` reads.
+    fn findings_sources(
+        &self,
+        summary: &RunSummary,
+        features: &[sage_core::scoring::Feature],
+    ) -> anyhow::Result<crate::findings::Sources> {
+        use crate::findings::{is_contaminant_entry, Table};
+        let table = |name: &str| -> anyhow::Result<Option<Table>> {
+            let path = self.make_path(name);
+            if !self.parameters.output_paths.contains(&path) {
+                return Ok(None);
+            }
+            let bytes = sage_cloudpath::util::read_bytes(path.as_str())?;
+            Ok(Some(Table::parse(&String::from_utf8_lossy(&bytes))))
+        };
+        let decoy_psms = features
+            .iter()
+            .filter(|feature| {
+                feature.rank == 1 && feature.label == -1 && feature.spectrum_q <= 0.01
+            })
+            .count();
+        let fasta_has_contaminants = self
+            .database
+            .peptides
+            .iter()
+            .flat_map(|peptide| peptide.proteins.iter())
+            .any(|protein| is_contaminant_entry(protein));
+        Ok(crate::findings::Sources {
+            summary: serde_json::to_value(summary)?,
+            qc: table("qc.tsv")?,
+            gradient: table("qc.gradient.tsv")?,
+            composition: table("qc.composition.tsv")?,
+            decoy_psms: Some(decoy_psms),
+            fasta_has_contaminants: Some(fasta_has_contaminants),
+        })
     }
 
     /// What the entrapment proteins say about this run's false discovery

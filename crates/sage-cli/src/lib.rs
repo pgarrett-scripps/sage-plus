@@ -2,6 +2,7 @@ pub mod api;
 pub mod config_presets;
 pub mod config_schema;
 pub mod events;
+pub mod findings;
 pub mod input;
 pub mod memory;
 pub mod modification_preview;

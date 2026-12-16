@@ -137,6 +137,12 @@ pub struct Search {
     #[serde(skip_serializing)]
     pub write_report: bool,
 
+    /// Write `findings.json` and the `findings` block of `run-summary.json`.
+    /// Not serialized, so `results.json` and the recorded configuration are
+    /// what they were before findings existed.
+    #[serde(skip_serializing)]
+    pub findings: bool,
+
     #[serde(skip_serializing)]
     pub annotate_matches: bool,
 
@@ -262,6 +268,11 @@ pub struct Input {
     pub record_input_hashes: Option<bool>,
     pub write_pin: Option<bool>,
     pub write_report: Option<bool>,
+    /// Judge the finished run and write `findings.json`, plus a count block in
+    /// `run-summary.json` (default true). The checks read what the run wrote and
+    /// never change a search; `false` writes the outputs of a search without
+    /// them. See docs/findings.md.
+    pub findings: Option<bool>,
     pub score_type: Option<ScoreType>,
     /// DIA search. `{"mode": "pseudo"}` builds MS1-anchored pseudo-MS2
     /// spectra from co-eluting fragment hills and searches them closed (like
@@ -1004,6 +1015,7 @@ impl Input {
             write_pin: self.write_pin.unwrap_or(false),
             bruker_config: self.bruker_config.unwrap_or_default(),
             write_report: self.write_report.unwrap_or(false),
+            findings: self.findings.unwrap_or(true),
             protein_grouping: self.protein_grouping.unwrap_or(true),
             protein_grouping_peptide_fdr: self.protein_grouping_peptide_fdr.unwrap_or(0.01),
             max_memory_gb: memory_limits.max_gib(),

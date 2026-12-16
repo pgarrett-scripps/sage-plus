@@ -141,5 +141,6 @@ For pipelines and agents that launch searches without a person watching.
 - JSON Schema for configurations (`sage --write-config-schema`) and `--validate-only` checks ([details](DOCS.md#machine-readable-jobs)).
 - `--threads` (or the `threads` key) sets the worker count ([details](DOCS.md#performance-and-complexity)).
 - JSONL progress events (`--events-jsonl`), a Rust runner API with cancellation, and no output replaced without `--overwrite`.
+- `findings.json` on every search: coded judgements (`SP-MASS-002` mass offset, `SP-MOD-001` cysteine depletion, and others), each with the number measured, the threshold, evidence in the output files and a JSON Patch to the configuration; `sage diagnose <outdir>` runs the same checks on any existing output directory. Thresholds are starting values until validated, so these findings are `info` for now ([details](docs/findings.md)).
 - Pre-digested peptide lists and custom cleavage sites extend the database ([details](DOCS.md#fasta)).
 

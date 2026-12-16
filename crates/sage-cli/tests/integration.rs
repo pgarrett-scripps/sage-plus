@@ -184,7 +184,7 @@ fn spectral_library_cli_writes_both_formats_and_summary() -> anyhow::Result<()> 
 
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output_directory.join("run-summary.json"))?)?;
-    assert_eq!(summary["schema_version"], 9);
+    assert_eq!(summary["schema_version"], 10);
     // One test spectrum is far below the PSMs needed for a recommendation.
     assert!(summary["recommended_tolerances"]["skipped"]
         .as_str()
@@ -1017,7 +1017,7 @@ fn quality_control_outputs_are_written() -> anyhow::Result<()> {
 
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("output/run-summary.json"))?)?;
-    assert_eq!(summary["schema_version"], 9);
+    assert_eq!(summary["schema_version"], 10);
     assert_eq!(summary["execution"]["rayon_threads"], 2);
     if cfg!(unix) {
         assert!(summary["peak_rss_bytes"].as_u64().unwrap() > 0);
@@ -1271,7 +1271,7 @@ fn parquet_footers_and_run_summary_record_provenance() -> anyhow::Result<()> {
 
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("output/run-summary.json"))?)?;
-    assert_eq!(summary["schema_version"], 9);
+    assert_eq!(summary["schema_version"], 10);
     let provenance = &summary["provenance"]["metadata"];
     assert_eq!(provenance["version"], env!("CARGO_PKG_VERSION"));
     let fasta = &provenance["fasta"];
@@ -1336,6 +1336,31 @@ fn parquet_footers_and_run_summary_record_provenance() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Check a `findings.json` against `schemas/findings.v1.schema.json`.
+fn assert_matches_findings_schema(
+    workspace: &std::path::Path,
+    findings: &serde_json::Value,
+) -> anyhow::Result<()> {
+    let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        workspace.join("schemas/findings.v1.schema.json"),
+    )?)?;
+    let mut compiler = boon::Compiler::new();
+    let mut compiled = boon::Schemas::new();
+    compiler
+        .add_resource("findings.v1.schema.json", schema)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let index = compiler
+        .compile("findings.v1.schema.json", &mut compiled)
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    if let Err(error) = compiled.validate(findings, index) {
+        panic!("findings.json does not match its published schema: {error:#}");
+    }
+    let mut broken = findings.clone();
+    broken["checks_run"] = serde_json::json!(["not-a-code"]);
+    assert!(compiled.validate(&broken, index).is_err());
+    Ok(())
+}
+
 /// Check a run's `run-summary.json` and QC TSV headers against the schemas
 /// published in `schemas/`, so the files cannot drift from them.
 fn assert_matches_published_schemas(
@@ -1345,15 +1370,19 @@ fn assert_matches_published_schemas(
     let schemas = workspace.join("schemas");
     let summary: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output.join("run-summary.json"))?)?;
-    let schema: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(schemas.join("run-summary.v9.schema.json"))?)?;
+    // Version 10 with findings (the default), 9 without.
+    let name = format!(
+        "run-summary.v{}.schema.json",
+        summary["schema_version"].as_u64().unwrap()
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&std::fs::read(schemas.join(&name))?)?;
     let mut compiler = boon::Compiler::new();
     let mut compiled = boon::Schemas::new();
     compiler
-        .add_resource("run-summary.v9.schema.json", schema)
+        .add_resource(&name, schema)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let index = compiler
-        .compile("run-summary.v9.schema.json", &mut compiled)
+        .compile(&name, &mut compiled)
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     if let Err(error) = compiled.validate(&summary, index) {
         panic!("run-summary.json does not match its published schema: {error:#}");
@@ -1362,6 +1391,10 @@ fn assert_matches_published_schemas(
     let mut broken = summary.clone();
     broken["execution"]["rayon_threads"] = serde_json::json!("two");
     assert!(compiled.validate(&broken, index).is_err());
+
+    if let Ok(bytes) = std::fs::read(output.join("findings.json")) {
+        assert_matches_findings_schema(workspace, &serde_json::from_slice(&bytes)?)?;
+    }
 
     for (file, schema, required) in [
         ("digestion.tsv", "digestion.v1.tsv.schema.json", true),
@@ -1730,6 +1763,138 @@ fn empty_search_spaces_fail_with_the_likely_cause() -> anyhow::Result<()> {
         assert!(!output.status.success(), "{name}: {stderr}");
         assert!(stderr.contains(expected), "{name}: {stderr}");
     }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+/// Findings are on by default: a run writes `findings.json` and a version 10
+/// summary with its count block; `"findings": false` writes neither and the
+/// version 9 summary. Every other output is the same either way, and `sage
+/// diagnose` on the directory reproduces the run's own findings.
+#[test]
+fn findings_are_written_by_default_and_reproduced_by_diagnose() -> anyhow::Result<()> {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!(
+        "sage-plus-findings-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir_all(&root)?;
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(workspace.join("tests/config.json"))?)?;
+    let run = |name: &str, findings: Option<bool>| -> anyhow::Result<std::path::PathBuf> {
+        let mut config = config.clone();
+        if let Some(findings) = findings {
+            config["findings"] = findings.into();
+        }
+        let path = root.join(format!("{name}.json"));
+        std::fs::write(&path, serde_json::to_vec(&config)?)?;
+        let output = root.join(name);
+        let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+            .current_dir(&workspace)
+            .arg(&path)
+            .arg("--output_directory")
+            .arg(&output)
+            .arg("--disable-telemetry-i-dont-want-to-improve-sage")
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Ok(output)
+    };
+    let on = run("on", None)?;
+    let off = run("off", Some(false))?;
+
+    let summary = |dir: &std::path::Path| -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::from_slice(&std::fs::read(
+            dir.join("run-summary.json"),
+        )?)?)
+    };
+    let (with, without) = (summary(&on)?, summary(&off)?);
+    assert_eq!(with["schema_version"], 10);
+    assert_eq!(without["schema_version"], 9);
+    assert!(without.get("findings").is_none());
+    assert!(!off.join("findings.json").exists());
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(on.join("findings.json"))?)?;
+    assert_matches_published_schemas(&workspace, &on)?;
+    assert_matches_published_schemas(&workspace, &off)?;
+    assert_eq!(with["findings"]["path"], "findings.json");
+    assert_eq!(
+        with["findings"]["codes"].as_array().unwrap().len(),
+        written["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["code"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    );
+    assert!(!written["checks_run"].as_array().unwrap().is_empty());
+
+    // Apart from the findings block, the version and run-specific fields,
+    // the summaries are the same.
+    let strip = |mut summary: serde_json::Value| {
+        let object = summary.as_object_mut().unwrap();
+        for key in [
+            "findings",
+            "schema_version",
+            "runtime_secs",
+            "peak_rss_bytes",
+            "output_paths",
+            "execution",
+        ] {
+            object.remove(key);
+        }
+        if let Some(provenance) = object.get_mut("provenance") {
+            provenance.as_object_mut().unwrap().remove("inputs");
+        }
+        summary
+    };
+    assert_eq!(strip(with), strip(without));
+    // Every other output is byte-identical.
+    for entry in std::fs::read_dir(&off)? {
+        let name = entry?.file_name();
+        let name = name.to_str().unwrap();
+        if matches!(name, "run-summary.json" | "results.json") || name.ends_with(".parquet") {
+            continue;
+        }
+        assert_eq!(
+            std::fs::read(off.join(name))?,
+            std::fs::read(on.join(name))?,
+            "{name} differs with findings on"
+        );
+    }
+
+    // `sage diagnose` on the output directory gives the run's own findings.
+    let diagnosed = root.join("diagnosed.json");
+    let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+        .arg("diagnose")
+        .arg(&on)
+        .arg("--output")
+        .arg(&diagnosed)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let diagnosed: serde_json::Value = serde_json::from_slice(&std::fs::read(&diagnosed)?)?;
+    assert_eq!(diagnosed, written);
+    // And on the directory written without findings, too.
+    let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+        .arg("diagnose")
+        .arg(&off)
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(off.join("findings.json").is_file());
+
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

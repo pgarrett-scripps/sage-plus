@@ -1,0 +1,503 @@
+use super::*;
+
+/// A run summary with a recorded configuration, enough for every check.
+fn summary() -> Value {
+    json!({
+        "schema_version": 10,
+        "warnings": [],
+        "recommended_tolerances": {
+            "psms": 5000,
+            "precursor": {"bias_ppm": 0.5, "sigma_ppm": 2.0, "required_ppm": 7.0, "recommended_ppm": 8.0},
+            "fragment": {"bias_ppm": -1.0, "sigma_ppm": 3.5, "required_ppm": 12.0, "recommended_ppm": 15.0}
+        },
+        "qc": {"digestion": {
+            "q_value": 0.01,
+            "files": [
+                {"file": "a.mzML", "peptides": 5000, "missed_cleavage_pct": 5.0},
+                {"file": "b.mzML", "peptides": 5000, "missed_cleavage_pct": 5.5}
+            ],
+            "total": {"decoy_peptides": 400}
+        }},
+        "provenance": {"metadata": {"config": {
+            "precursor_tol": {"ppm": [-10.0, 10.0]},
+            "fragment_tol": {"ppm": [-20.0, 20.0]},
+            "mass_recalibration": "off",
+            "wide_window": false,
+            "database": {
+                "generate_decoys": true,
+                "static_mods": {"C": 57.021465},
+                "variable_mods": {"M": [15.994915]}
+            }
+        }}}
+    })
+}
+
+fn sources() -> Sources {
+    Sources {
+        summary: summary(),
+        qc: Some(Table::parse(&qc_tsv(&[
+            ("a.mzML", 20000, 5e10, 8000, 40.0),
+            ("b.mzML", 21000, 5.2e10, 8100, 38.6),
+        ]))),
+        gradient: None,
+        composition: None,
+        decoy_psms: Some(300),
+        fasta_has_contaminants: Some(true),
+    }
+}
+
+/// `qc.tsv` with (file, ms2_spectra, ms1_tic, psms, ms2_identified_pct).
+fn qc_tsv(files: &[(&str, u32, f64, u32, f64)]) -> String {
+    let mut text = "file\tms2_spectra\tms1_tic\tpsms\tms2_identified_pct\n".to_string();
+    for (file, ms2, tic, psms, pct) in files {
+        text += &format!("{file}\t{ms2}\t{tic}\t{psms}\t{pct}\n");
+    }
+    text
+}
+
+fn codes(findings: &Findings, code: &str) -> Vec<Finding> {
+    findings
+        .findings
+        .iter()
+        .filter(|finding| finding.code == code)
+        .cloned()
+        .collect()
+}
+
+fn run(sources: &Sources) -> Findings {
+    diagnose(sources, "test")
+}
+
+#[test]
+fn a_clean_run_has_no_findings_and_runs_every_check_it_can() {
+    let mut sources = sources();
+    sources.gradient = Some(Table::parse(
+        "file\tbin\tms2_acquired\tms1_tic\na.mzML\t0\t0\t1\na.mzML\t1\t50\t100\na.mzML\t2\t60\t110\na.mzML\t3\t0\t1\n",
+    ));
+    sources.composition = Some(Table::parse(
+        "file\tresidue\tobserved\texpected\tlog2_ratio\na.mzML\tC\t900\t1000\t-0.15\na.mzML\tM\t900\t1000\t-0.2\n",
+    ));
+    let findings = run(&sources);
+    assert!(findings.findings.is_empty(), "{:#?}", findings.findings);
+    assert_eq!(findings.checks_skipped, Vec::<SkippedCheck>::new());
+    assert_eq!(findings.checks_run.len(), CHECKS.len());
+    assert_eq!(findings.schema_version, SCHEMA_VERSION);
+}
+
+#[test]
+fn the_three_run_warnings_become_findings_with_their_meaning() {
+    let mut sources = sources();
+    sources.summary["warnings"] = json!([
+        {"code": "database_without_decoys", "message": "no decoys"},
+        {"code": "polymer_contamination", "message": "PEG 12% of MS1 TIC"},
+        {"code": "discriminant_model_fallback", "message": "too few PSMs"},
+        {"code": "something_else", "message": "not a finding"}
+    ]);
+    let findings = run(&sources);
+    let id000 = codes(&findings, "SP-ID-000");
+    assert_eq!(id000.len(), 1);
+    assert_eq!(id000[0].severity, Severity::Error);
+    assert_eq!(id000[0].evidence[0].pointer.as_deref(), Some("/warnings/0"));
+    assert_eq!(
+        codes(&findings, "SP-CON-001")[0].severity,
+        Severity::Warning
+    );
+    assert_eq!(codes(&findings, "SP-ID-003")[0].severity, Severity::Warning);
+    assert_eq!(findings.findings.len(), 3);
+    // Most severe first.
+    assert_eq!(findings.findings[0].code, "SP-ID-000");
+    let summary = findings.summary();
+    assert_eq!((summary.error, summary.warning, summary.info), (1, 2, 0));
+    assert_eq!(summary.codes, ["SP-CON-001", "SP-ID-000", "SP-ID-003"]);
+}
+
+#[test]
+fn an_empty_file_is_an_error_and_a_far_lower_one_is_reported() {
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 8000, 40.0),
+        ("b.mzML", 21000, 5.2e10, 8100, 38.6),
+        ("c.mzML", 20500, 5.1e10, 8050, 39.3),
+        ("d.mzML", 0, 1e6, 0, 0.0),
+        ("e.mzML", 19800, 4.9e10, 40, 0.2),
+        ("f.mzML", 20200, 5.0e10, 7900, 39.1),
+        ("g.mzML", 20100, 5.0e10, 2000, 10.0),
+        ("h.mzML", 20300, 5.1e10, 0, 0.0),
+    ])));
+    let findings = codes(&run(&sources), "SP-IO-001");
+    let file = |name: &str| {
+        findings
+            .iter()
+            .find(|f| f.scope.file.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no finding for {name}: {findings:#?}"))
+    };
+    let measure = |name: &str| file(name).measured.as_ref().unwrap().name.clone();
+    let empty = file("d.mzML");
+    assert_eq!(empty.severity, Severity::Error);
+    assert_eq!(empty.scope.file_id, Some(3));
+    assert_eq!(measure("d.mzML"), "ms2_spectra");
+    // MS2 spectra but not one PSM at 1% FDR: judged against the others, not
+    // called empty.
+    assert_eq!(file("h.mzML").severity, Severity::Info);
+    assert_eq!(measure("h.mzML"), "psms_robust_z");
+    // Far below the others in robust terms, though above 1% of the median.
+    assert_eq!(measure("g.mzML"), "psms_robust_z");
+    assert_eq!(file("g.mzML").severity, Severity::Info);
+    assert!(file("g.mzML").confidence.is_none());
+    assert_eq!(file("e.mzML").severity, Severity::Info);
+    assert_eq!(findings.len(), 4, "{findings:#?}");
+}
+
+#[test]
+fn a_dead_bin_inside_the_gradient_is_found_but_not_the_edges() {
+    let mut sources = sources();
+    sources.gradient = Some(Table::parse(
+        "file\tbin\tms2_acquired\tms1_tic\n\
+         a.mzML\t0\t0\t5\na.mzML\t1\t100\t100\na.mzML\t2\t0\t90\na.mzML\t3\t110\t3\n\
+         a.mzML\t4\t120\t100\na.mzML\t5\t0\t2\n\
+         b.mzML\t0\t0\t5\nb.mzML\t1\t0\t5\nb.mzML\t2\t100\t100\nb.mzML\t3\t100\t100\n\
+         b.mzML\t4\t100\t100\nb.mzML\t5\t0\t5\nb.mzML\t6\t0\t5\n",
+    ));
+    let findings = codes(&run(&sources), "SP-IO-002");
+    // b.mzML's empty bins are before and after its MS2 range: loading and wash.
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].measured.as_ref().unwrap().value, 2.0);
+    assert!(
+        findings[0].message.contains("(2, 3)"),
+        "{}",
+        findings[0].message
+    );
+}
+
+#[test]
+fn a_precursor_window_the_errors_reach_is_widened() {
+    let mut sources = sources();
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(10.4);
+    sources.summary["recommended_tolerances"]["precursor"]["recommended_ppm"] = json!(12.0);
+    let findings = codes(&run(&sources), "SP-MASS-001");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/precursor_tol", "value": {"ppm": [-12.0, 12.0]}})]
+    );
+    // The narrower side of an asymmetric window decides.
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(7.0);
+    sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
+        json!({"ppm": [-6.0, 20.0]});
+    assert_eq!(codes(&run(&sources), "SP-MASS-001").len(), 1);
+    // Da windows are not judged.
+    sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
+        json!({"da": [-0.5, 0.5]});
+    let findings = run(&sources);
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-001"));
+}
+
+#[test]
+fn a_systematic_offset_is_found_and_patched_only_without_recalibration() {
+    let mut sources = sources();
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(4.5);
+    let findings = codes(&run(&sources), "SP-MASS-002");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].measured.as_ref().unwrap().name,
+        "precursor_bias_ppm"
+    );
+    assert_eq!(
+        findings[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "auto"})]
+    );
+    // Negative offsets too.
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(-4.5);
+    assert_eq!(codes(&run(&sources), "SP-MASS-002").len(), 1);
+    // Within max(2 ppm, half the spread): not an offset.
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(-1.9);
+    assert!(codes(&run(&sources), "SP-MASS-002").is_empty());
+    // A wide spread raises the cut.
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(4.5);
+    sources.summary["recommended_tolerances"]["precursor"]["sigma_ppm"] = json!(10.0);
+    assert!(codes(&run(&sources), "SP-MASS-002").is_empty());
+    // With recalibration on, reported without a patch.
+    sources.summary["recommended_tolerances"]["precursor"]["sigma_ppm"] = json!(2.0);
+    sources.summary["provenance"]["metadata"]["config"]["mass_recalibration"] = json!("auto");
+    let findings = codes(&run(&sources), "SP-MASS-002");
+    assert!(findings[0].suggested_change.is_empty());
+    assert!(!findings[0].requires_rerun);
+}
+
+#[test]
+fn missed_cleavages_are_judged_absolutely_and_against_the_run() {
+    let mut sources = sources();
+    sources.summary["qc"]["digestion"]["files"][1]["missed_cleavage_pct"] = json!(35.0);
+    let findings = codes(&run(&sources), "SP-DIG-001");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].scope.file.as_deref(), Some("b.mzML"));
+    // Run-relative: one file far above five others.
+    let files = [4.0, 4.5, 5.0, 4.2, 4.8, 15.0]
+        .iter()
+        .enumerate()
+        .map(|(i, pct)| json!({"file": format!("{i}.mzML"), "peptides": 5000, "missed_cleavage_pct": pct}))
+        .collect::<Vec<_>>();
+    sources.summary["qc"]["digestion"]["files"] = json!(files);
+    let findings = codes(&run(&sources), "SP-DIG-001");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].scope.file_id, Some(5));
+    // Too few peptides to judge.
+    sources.summary["qc"]["digestion"]["files"][5]["peptides"] = json!(50);
+    assert!(codes(&run(&sources), "SP-DIG-001").is_empty());
+}
+
+#[test]
+fn few_decoys_are_found_at_the_psm_and_the_peptide_level() {
+    let mut sources = sources();
+    sources.decoy_psms = Some(12);
+    let findings = codes(&run(&sources), "SP-ID-001");
+    assert_eq!(findings[0].measured.as_ref().unwrap().name, "decoy_psms");
+    sources.decoy_psms = Some(300);
+    sources.summary["qc"]["digestion"]["total"]["decoy_peptides"] = json!(30);
+    assert_eq!(
+        codes(&run(&sources), "SP-ID-001")[0]
+            .measured
+            .as_ref()
+            .unwrap()
+            .name,
+        "decoy_peptides"
+    );
+    // Without decoys the question does not arise (SP-ID-000 says so).
+    sources.summary["provenance"]["metadata"]["config"]["database"]["generate_decoys"] =
+        json!(false);
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-ID-001").is_empty());
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-ID-001"));
+}
+
+#[test]
+fn unsearched_contaminants_are_reported_with_a_patch() {
+    let mut sources = sources();
+    sources.fasta_has_contaminants = Some(false);
+    let findings = codes(&run(&sources), "SP-DB-001");
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].suggested_change[0]["path"],
+        "/database/contaminant_fasta"
+    );
+    sources.summary["provenance"]["metadata"]["config"]["database"]["contaminant_fasta"] =
+        json!("cont.fasta");
+    assert!(codes(&run(&sources), "SP-DB-001").is_empty());
+    // An unreadable FASTA skips the check rather than guessing.
+    let mut sources = self::sources();
+    sources.fasta_has_contaminants = None;
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-DB-001"));
+}
+
+#[test]
+fn contaminant_and_keratin_accessions_are_recognised() {
+    for accession in [
+        "Cont_P02769",
+        "CON__P04264",
+        "sp|P04264|K2C1_HUMAN",
+        "sp|P13645|K1C10_HUMAN",
+        "contaminant_TRYP_PIG",
+    ] {
+        assert!(is_contaminant_entry(accession), "{accession}");
+    }
+    for accession in [
+        "sp|P02768|ALBU_HUMAN",
+        "sp|Q99536|VAT1_HUMAN",
+        "rev_sp|P12345|ABC_YEAST",
+    ] {
+        assert!(!is_contaminant_entry(accession), "{accession}");
+    }
+}
+
+#[test]
+fn depleted_cysteine_names_the_searched_modification() {
+    let mut sources = sources();
+    sources.composition = Some(Table::parse(
+        "file\tresidue\tobserved\texpected\tlog2_ratio\n\
+         a.mzML\tC\t100\t1000\t-2.5\nb.mzML\tC\t10\t150\t-3.0\n",
+    ));
+    let findings = codes(&run(&sources), "SP-MOD-001");
+    // b.mzML has too few expected cysteines to judge.
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].scope.file_id, Some(0));
+    assert!(
+        findings[0].message.contains("+57.0215"),
+        "{}",
+        findings[0].message
+    );
+    assert!(findings[0].message.contains("acrylamide"));
+}
+
+#[test]
+fn a_depleted_residue_suggests_the_unsearched_modification_once() {
+    let mut sources = sources();
+    sources.composition = Some(Table::parse(
+        "file\tresidue\tobserved\texpected\tlog2_ratio\n\
+         a.mzML\tM\t100\t1000\t-1.2\na.mzML\tK\t100\t5000\t-1.0\n\
+         a.mzML\tW\t100\t600\t-0.7\nb.mzML\tC\t10\t5000\t-3.0\n",
+    ));
+    let findings = codes(&run(&sources), "SP-MOD-002");
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+    let m = findings
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "M_log2_ratio")
+        .unwrap();
+    // M oxidation is already searched: no patch.
+    assert!(m.suggested_change.is_empty());
+    let k = findings
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "K_log2_ratio")
+        .unwrap();
+    assert_eq!(
+        k.suggested_change,
+        vec![json!({"op": "add", "path": "/database/variable_mods/K", "value": [43.005814]})]
+    );
+    // With M searched at another mass, oxidation is appended.
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"M": [147.0354]});
+    let findings = codes(&run(&sources), "SP-MOD-002");
+    let m = findings
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "M_log2_ratio")
+        .unwrap();
+    assert_eq!(
+        m.suggested_change,
+        vec![json!({"op": "add", "path": "/database/variable_mods/M/-", "value": 15.994915})]
+    );
+}
+
+#[test]
+fn a_low_identification_rate_names_the_causes_other_checks_found() {
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 800, 4.0),
+        ("b.mzML", 21000, 5.2e10, 8100, 38.6),
+    ])));
+    let findings = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(findings.len(), 1);
+    assert!(
+        findings[0].message.contains("database"),
+        "{}",
+        findings[0].message
+    );
+    // With an offset found, the offset is named as the cause.
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(8.0);
+    let findings = codes(&run(&sources), "SP-ID-002");
+    assert!(
+        findings[0].message.contains("SP-MASS-002"),
+        "{}",
+        findings[0].message
+    );
+    // A wide-window search is not judged.
+    sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(true);
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-ID-002"));
+}
+
+#[test]
+fn every_finding_links_its_documentation_and_unvalidated_checks_are_info() {
+    let mut sources = sources();
+    sources.decoy_psms = Some(1);
+    sources.fasta_has_contaminants = Some(false);
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(9.0);
+    let findings = run(&sources);
+    assert!(findings.findings.len() >= 3);
+    for finding in &findings.findings {
+        assert!(finding
+            .docs
+            .ends_with(&format!("#{}", finding.code.to_ascii_lowercase())));
+        assert_eq!(finding.severity, Severity::Info, "{}", finding.code);
+        assert!(finding.confidence.is_none());
+    }
+}
+
+#[test]
+fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
+    let directory = TempDir::new("directory-on-disk");
+    let mut summary = summary();
+    summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(6.0);
+    let fasta = directory.path().join("db.fasta");
+    std::fs::write(&fasta, ">sp|P02768|ALBU_HUMAN Albumin GN=ALB\nMKWVTF\n").unwrap();
+    summary["provenance"]["metadata"]["fasta"] =
+        json!({"path": format!("file://{}", fasta.display())});
+    let qc = qc_tsv(&[("a.mzML", 20000, 5e10, 80, 0.4)]);
+    std::fs::write(
+        directory.path().join("run-summary.json"),
+        serde_json::to_vec(&summary).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("qc.tsv"), &qc).unwrap();
+    std::fs::write(
+        directory.path().join("results.sage.tsv"),
+        "rank\tis_decoy\tspectrum_q\n1\ttrue\t0.005\n1\ttrue\t0.5\n2\ttrue\t0.001\n1\tfalse\t0.001\n",
+    )
+    .unwrap();
+    let read = read_directory(directory.path()).unwrap();
+    assert_eq!(read.decoy_psms, Some(1));
+    assert_eq!(read.fasta_has_contaminants, Some(false));
+    let expected = Sources {
+        summary,
+        qc: Some(Table::parse(&qc)),
+        gradient: None,
+        composition: None,
+        decoy_psms: Some(1),
+        fasta_has_contaminants: Some(false),
+    };
+    assert_eq!(run(&read), run(&expected));
+    let findings = run(&read);
+    for code in ["SP-MASS-002", "SP-ID-001", "SP-DB-001", "SP-ID-002"] {
+        assert_eq!(codes(&findings, code).len(), 1, "{code}");
+    }
+    // Missing tables skip the checks that need them, with a reason.
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-IO-002"));
+}
+
+/// A fresh directory under the system temporary directory, removed on drop.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "sage-findings-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn robust_z_needs_four_values_and_spread() {
+    assert_eq!(robust_z(&[1.0, 2.0, 3.0]), vec![None, None, None]);
+    assert_eq!(robust_z(&[5.0; 6]), vec![None; 6]);
+    let z = robust_z(&[10.0, 11.0, 9.0, 10.0, 30.0]);
+    assert!(z[4].unwrap() > 10.0);
+}

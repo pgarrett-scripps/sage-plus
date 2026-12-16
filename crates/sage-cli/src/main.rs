@@ -213,7 +213,61 @@ fn main() -> anyhow::Result<()> {
              Written by {author-with-newline}Version {version}\n\n\
              {all-args}{after-help}",
         )
+        .subcommand_negates_reqs(true)
+        .args_conflicts_with_subcommands(true)
+        .subcommand(
+            Command::new("diagnose")
+                .about(
+                    "Run the findings checks on an existing output directory and write \
+                     findings.json there (see docs/findings.md)",
+                )
+                .arg(
+                    Arg::new("output_directory")
+                        .required(true)
+                        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                        .help("A Sage output directory (holds run-summary.json)")
+                        .value_hint(ValueHint::DirPath),
+                )
+                .arg(
+                    Arg::new("output")
+                        .long("output")
+                        .value_name("PATH")
+                        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                        .help("Write findings to PATH, or '-' for stdout, instead of <output_directory>/findings.json")
+                        .value_hint(ValueHint::FilePath),
+                ),
+        )
         .get_matches();
+
+    if let Some(("diagnose", arguments)) = matches.subcommand() {
+        let directory = std::path::PathBuf::from(
+            arguments
+                .get_one::<String>("output_directory")
+                .expect("required"),
+        );
+        let sources = sage_cli::findings::read_directory(&directory)?;
+        let findings = sage_cli::findings::diagnose(&sources, clap::crate_version!());
+        let bytes = serde_json::to_vec_pretty(&findings)?;
+        match arguments.get_one::<String>("output").map(String::as_str) {
+            Some("-") => {
+                use std::io::Write;
+                std::io::stdout().write_all(&bytes)?;
+                println!();
+            }
+            Some(path) => std::fs::write(path, bytes)?,
+            None => std::fs::write(directory.join(sage_cli::findings::FINDINGS_FILE), bytes)?,
+        }
+        let summary = findings.summary();
+        eprintln!(
+            "findings: {} error, {} warning, {} info; {} checks run, {} skipped",
+            summary.error,
+            summary.warning,
+            summary.info,
+            findings.checks_run.len(),
+            findings.checks_skipped.len()
+        );
+        return Ok(());
+    }
 
     if let Some(path) = matches.get_one::<String>("write-config-schema") {
         let schema = sage_cli::config_schema::generate_config_schema();

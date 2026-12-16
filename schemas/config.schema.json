@@ -2078,6 +2078,13 @@
       ],
       "description": "Diagnostic-ion scan of MS2 spectra, written to `diagnostic_ions.tsv`.\n`true` searches the built-in glycan oxonium, acetyl-lysine and\nphosphotyrosine immonium ions; a list of `{name, mz, tolerance}`\nreplaces them (tolerance defaults to 20 ppm). Default off."
     },
+    "findings": {
+      "description": "Judge the finished run and write `findings.json`, plus a count block in\n`run-summary.json` (default true). The checks read what the run wrote and\nnever change a search; `false` writes the outputs of a search without\nthem. See docs/findings.md.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "fragment_tol": {
       "$ref": "#/$defs/Tolerance"
     },

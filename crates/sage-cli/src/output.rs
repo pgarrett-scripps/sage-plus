@@ -21,6 +21,7 @@ pub(crate) fn prepare_local_directory(
     };
     let names = [
         "run-summary.json",
+        "findings.json",
         "results.json",
         "results.sage.parquet",
         "matched_fragments.sage.parquet",

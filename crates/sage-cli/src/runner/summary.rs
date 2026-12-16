@@ -63,6 +63,10 @@ pub struct RunSummary {
     /// the run; `None` where the platform does not report it.
     #[serde(default)]
     pub peak_rss_bytes: Option<u64>,
+    /// Counts and codes of `findings.json`; absent when findings are off,
+    /// so such a run writes the summary it wrote before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findings: Option<crate::findings::FindingsSummary>,
 }
 
 /// In-source fragmentation and in-source neutral loss annotation of one run.

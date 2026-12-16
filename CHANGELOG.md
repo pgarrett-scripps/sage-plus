@@ -9,6 +9,25 @@ entries are retained below for provenance.
 
 ## [Unreleased]
 
+### Added
+- `findings.json` (default on, `"findings": false` turns it off): coded checks of the finished
+  run, each with the number measured, the threshold, evidence paths into the output files and,
+  where the fix is a configuration change, an RFC 6902 JSON Patch against the run's recorded
+  configuration. The three run warnings become `SP-ID-000`, `SP-ID-003` and `SP-CON-001` with
+  unchanged meaning (`warnings` is unchanged); ten checks are new: an empty or failed file
+  (`SP-IO-001`), a dead gradient stretch (`SP-IO-002`), a precursor window that clips real
+  errors (`SP-MASS-001`), a systematic mass offset (`SP-MASS-002`), incomplete digestion
+  (`SP-DIG-001`), an FDR resting on few decoys (`SP-ID-001`), no contaminants searched
+  (`SP-DB-001`), depleted cysteine (`SP-MOD-001`), another depleted residue with the probably
+  unsearched modification (`SP-MOD-002`), and a low identification rate with its likely cause
+  (`SP-ID-002`). Their thresholds are starting values until validated, so they report `info`
+  with `confidence: null`; a file with no MS2 spectra is an `error`. `run-summary.json` becomes
+  `schema_version` 10, version 9 plus a `findings` block with counts and codes
+  (`schemas/run-summary.v10.schema.json`; version 9 when findings are off); every other output is
+  unchanged. `sage diagnose <output_directory>` runs the same checks on any existing output
+  directory. Codes and the agent guide: `docs/findings.md`; schema:
+  `schemas/findings.v1.schema.json`.
+
 ## [v0.1.0-beta.23] - 2026-12-16
 
 ### Added
