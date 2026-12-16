@@ -380,6 +380,24 @@ fn a_depleted_residue_suggests_the_unsearched_modification_once() {
 }
 
 #[test]
+fn a_file_with_spectra_but_no_psms_is_a_low_identification_rate() {
+    // Not SP-IO-001's error (it has MS2 spectra), but SP-ID-002 must fire.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 8000, 40.0),
+        ("b.mzML", 21000, 5.2e10, 0, 0.0),
+    ])));
+    let findings = run(&sources);
+    let id002 = codes(&findings, "SP-ID-002");
+    assert_eq!(id002.len(), 1, "{id002:#?}");
+    assert_eq!(id002[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(id002[0].measured.as_ref().unwrap().value, 0.0);
+    assert!(codes(&findings, "SP-IO-001")
+        .iter()
+        .all(|finding| finding.severity != Severity::Error));
+}
+
+#[test]
 fn a_low_identification_rate_names_the_causes_other_checks_found() {
     let mut sources = sources();
     sources.qc = Some(Table::parse(&qc_tsv(&[
