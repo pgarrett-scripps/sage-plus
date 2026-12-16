@@ -1324,19 +1324,72 @@ async fn ms1_mobility_is_not_read_when_ms1_arrays_are_skipped() -> Result<(), Mz
 /// precursor's mobility range as spectrum-level userParams, and MS:1002815 on
 /// the selected ion only when `selected_ion_mobility` is given.
 fn msconvert_tims_ms2(unit: &str, selected_ion_mobility: Option<f32>) -> String {
+    msconvert_tims_ms2_with(unit, selected_ion_mobility, (1.20, 1.24), 1)
+}
+
+/// As [`msconvert_tims_ms2`], with the limits `(lower, upper)` and
+/// `precursors` precursors.
+fn msconvert_tims_ms2_with(
+    unit: &str,
+    selected_ion_mobility: Option<f32>,
+    (lower, upper): (f32, f32),
+    precursors: usize,
+) -> String {
     let selected = selected_ion_mobility
         .map(|value| format!(r#"<cvParam accession="MS:1002815" value="{value}"/>"#))
         .unwrap_or_default();
+    let precursor = format!(
+        r#"<precursor><selectedIonList count="1"><selectedIon>
+        <cvParam accession="MS:1000744" value="500.5"/><cvParam accession="MS:1000041" value="2"/>{selected}
+        </selectedIon></selectedIonList></precursor>"#
+    );
     format!(
         r#"<mzML><run><spectrumList count="1"><spectrum id="merged=1 frame=2">
         <cvParam accession="MS:1000511" value="2"/><cvParam accession="MS:1000285" value="33"/>
-        <userParam name="ion mobility lower limit" value="1.20" type="xsd:double" unitAccession="{unit}"/>
-        <userParam name="ion mobility upper limit" value="1.24" type="xsd:double" unitAccession="{unit}"/>
-        <precursorList count="1"><precursor><selectedIonList count="1"><selectedIon>
-        <cvParam accession="MS:1000744" value="500.5"/><cvParam accession="MS:1000041" value="2"/>{selected}
-        </selectedIon></selectedIonList></precursor></precursorList>
-        </spectrum></spectrumList></run></mzML>"#
+        <userParam name="ion mobility lower limit" value="{lower}" type="xsd:double" unitAccession="{unit}"/>
+        <userParam name="ion mobility upper limit" value="{upper}" type="xsd:double" unitAccession="{unit}"/>
+        <precursorList count="{precursors}">{}</precursorList>
+        </spectrum></spectrumList></run></mzML>"#,
+        precursor.repeat(precursors)
     )
+}
+
+/// A frame-wide range (a spectrum summed over a whole frame, as without
+/// --ddaProcessing) or several precursors sharing one range give no
+/// precursor mobility: the midpoint would be wrong for most of them.
+#[tokio::test]
+async fn precursor_mobility_is_not_guessed_from_a_wide_or_shared_range() -> Result<(), MzMLError> {
+    let parse =
+        |xml: String| async move { MzMLReader::with_file_id(0).parse(xml.as_bytes()).await };
+    let wide = parse(msconvert_tims_ms2_with(
+        "MS:1002814",
+        None,
+        (0.641, 1.482),
+        1,
+    ))
+    .await?;
+    assert_eq!(wide[0].precursors[0].inverse_ion_mobility, None);
+    let wide_shared = parse(msconvert_tims_ms2_with(
+        "MS:1002814",
+        None,
+        (0.641, 1.482),
+        3,
+    ))
+    .await?;
+    assert_eq!(wide_shared[0].precursors.len(), 3);
+    assert!(wide_shared[0]
+        .precursors
+        .iter()
+        .all(|p| p.inverse_ion_mobility.is_none()));
+    let narrow_shared = parse(msconvert_tims_ms2_with("MS:1002814", None, (1.20, 1.24), 2)).await?;
+    assert!(narrow_shared[0]
+        .precursors
+        .iter()
+        .all(|p| p.inverse_ion_mobility.is_none()));
+    // The cap admits a PASEF isolation with room to spare.
+    let narrow = parse(msconvert_tims_ms2_with("MS:1002814", None, (1.20, 1.29), 1)).await?;
+    assert!(narrow[0].precursors[0].inverse_ion_mobility.is_some());
+    Ok(())
 }
 
 #[tokio::test]

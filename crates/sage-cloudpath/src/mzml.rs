@@ -374,6 +374,12 @@ const INVERSE_ION_MOBILITY: &[u8] = b"MS:1002815";
 const INVERSE_ION_MOBILITY_ARRAY: &[u8] = b"MS:1003006";
 /// Volt-second per square centimeter.
 const UNIT_VOLT_SECOND_PER_SQUARE_CM: &[u8] = b"MS:1002814";
+/// Widest `ion mobility lower/upper limit` range (V*s/cm^2) read as one
+/// precursor's isolation. A PASEF precursor's range is about 0.02 (0.0211 to
+/// 0.0220 in a timsTOF Ultra 2 run converted with `--ddaProcessing`); a
+/// spectrum summed over a whole frame spans about 0.8 and says nothing about
+/// its precursors' mobility.
+const MAX_PRECURSOR_MOBILITY_RANGE: f32 = 0.1;
 /// msconvert's userParams for the mobility range of a timsTOF spectrum.
 const ION_MOBILITY_LOWER_LIMIT: &str = "ion mobility lower limit";
 const ION_MOBILITY_UPPER_LIMIT: &str = "ion mobility upper limit";
@@ -821,11 +827,16 @@ impl MzMLReader {
                                 activation,
                             );
                             activation = Activation::Unknown;
-                            // Precursors without MS:1002815 take the middle of
-                            // the spectrum's mobility range (msconvert writes
-                            // the precursor's isolation range there).
-                            if let (Some(lower), Some(upper)) = mobility_limits {
-                                for precursor in &mut spectrum.precursors {
+                            // A single precursor without MS:1002815 takes the
+                            // middle of the spectrum's mobility range when that
+                            // range is one precursor's isolation (msconvert
+                            // --ddaProcessing). A wide range, or several
+                            // precursors sharing it, leaves the mobility unknown,
+                            // and LFQ then traces by mass alone.
+                            if let ((Some(lower), Some(upper)), [precursor]) =
+                                (mobility_limits, spectrum.precursors.as_mut_slice())
+                            {
+                                if lower <= upper && upper - lower <= MAX_PRECURSOR_MOBILITY_RANGE {
                                     precursor
                                         .inverse_ion_mobility
                                         .get_or_insert((lower + upper) / 2.0);

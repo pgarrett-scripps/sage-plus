@@ -58,9 +58,12 @@ entries are retained below for provenance.
   run read from its `.d` folder. A mobility array of the wrong length or without V*s/cm^2 units
   is an error. MS2 mobility arrays are still not read, and files without the array are unchanged.
   Ported from upstream Sage 3b403bb (lazear/sage#247, by tentrillion). Two additions the port
-  alone needs, or LFQ of such a file quantifies nothing: a precursor without `MS:1002815` takes
-  the middle of msconvert's `ion mobility lower/upper limit` userParams (V*s/cm^2) as its
-  mobility, and LFQ traces a precursor of unknown mobility by mass alone instead of at mobility 0.
+  alone needs, or LFQ of such a file quantifies nothing: in mzML, the only precursor of a spectrum
+  without `MS:1002815` takes the middle of msconvert's `ion mobility lower/upper limit`
+  userParams (V*s/cm^2) as its mobility when that range is at most 0.1 V*s/cm^2 wide (one PASEF
+  isolation, as `--ddaProcessing` writes); and LFQ traces a precursor of unknown mobility by mass
+  alone instead of at mobility 0. mzMLb has no such fallback: its precursors of unknown mobility
+  are traced by mass alone.
 - `results.json` writes unnamed `static_mods` and `variable_mods` in site order. They are hash
   maps, so their keys came out in a different order from run to run, and two runs of the same
   configuration differed in `results.json` (for example `"^"` before `"M"` in one and after it in
