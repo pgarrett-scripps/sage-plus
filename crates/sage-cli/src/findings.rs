@@ -252,9 +252,42 @@ const CHECKS: &[&str] = &[
 
 /// Run-relative robust z-scores need this many files.
 const MIN_FILES_FOR_RELATIVE: usize = 4;
-/// Basis of every threshold not yet cut from validation runs.
-const DESIGN_BASIS: &str =
-    "design starting value (agent-diagnostics-design-2026-12), not yet validated";
+/// Severity and confidence of each validated check's threshold findings,
+/// from the phase 2 validation (docs/findings.md#validation): `warning`
+/// when it caught at least 80% of planted problems in at least two datasets
+/// with no false alarm on the clean runs, `info` otherwise. Confidence is
+/// the rule-of-succession estimate of precision, (TP + 1) / (TP + FP + 2),
+/// so a few clean separations do not claim certainty. Checks without
+/// a detection (SP-DIG-001, SP-MOD-002) are absent: `info`, confidence null.
+const VALIDATION: &[(&str, Severity, f64)] = &[
+    ("SP-IO-001", Severity::Info, 0.88),
+    ("SP-IO-002", Severity::Info, 0.75),
+    ("SP-MASS-001", Severity::Warning, 0.8),
+    ("SP-MASS-002", Severity::Warning, 0.75),
+    ("SP-ID-001", Severity::Warning, 0.83),
+    ("SP-MOD-001", Severity::Warning, 0.98),
+    ("SP-ID-002", Severity::Info, 0.94),
+];
+
+fn validated_confidence(code: &str) -> Option<f64> {
+    VALIDATION
+        .iter()
+        .find(|(known, _, _)| *known == code)
+        .map(|(_, _, confidence)| *confidence)
+}
+
+/// SP-IO-002: a bin inside the MS2 range holding less than this fraction of
+/// the file's median MS2 spectra per bin.
+const IO002_MS2_FRACTION: f64 = 0.25;
+/// SP-DIG-001's absolute cut on the share of peptides with a missed cleavage.
+const DIG001_ABSOLUTE_PCT: f64 = 50.0;
+/// SP-MOD-002's cut on a non-cysteine residue's log2 ratio.
+const MOD002_LOG2: f64 = -1.2;
+/// SP-MASS-001 fires when the required precursor error reaches this multiple
+/// of the window's narrower half-width.
+const MASS001_RATIO: f64 = 1.25;
+/// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
+const MASS002_RATIO: f64 = 1.5;
 
 struct Checker<'a> {
     sources: &'a Sources,
@@ -384,7 +417,13 @@ fn median(values: &[f64]) -> Option<f64> {
 
 /// Robust z-score of each value against the others' median and scaled
 /// median absolute deviation. `None` for every value when there are fewer
-/// than [`MIN_FILES_FOR_RELATIVE`] values or the MAD is 0.
+/// than [`MIN_FILES_FOR_RELATIVE`] values, or when both the median and the
+/// MAD are 0.
+/// The smallest spread a run-relative score uses, as a fraction of the
+/// run's median: a file must differ from the run by at least
+/// `z * RELATIVE_SCALE_FLOOR` of the median to score `z`.
+const RELATIVE_SCALE_FLOOR: f64 = 0.1;
+
 fn robust_z(values: &[f64]) -> Vec<Option<f64>> {
     let none = vec![None; values.len()];
     if values.len() < MIN_FILES_FOR_RELATIVE {
@@ -397,13 +436,17 @@ fn robust_z(values: &[f64]) -> Vec<Option<f64>> {
         .iter()
         .map(|value| (value - center).abs())
         .collect::<Vec<_>>();
-    let mad = median(&deviations).unwrap_or(0.0) * 1.4826;
-    if mad <= 0.0 {
+    // The spread is at least a tenth of the median: replicates can agree so
+    // closely that a trivial difference scores a large z (two timsTOF files
+    // at 24.4% and 24.5% identified against four at 24.8% scored -11).
+    let scale =
+        (median(&deviations).unwrap_or(0.0) * 1.4826).max(RELATIVE_SCALE_FLOOR * center.abs());
+    if scale <= 0.0 {
         return none;
     }
     values
         .iter()
-        .map(|value| Some((value - center) / mad))
+        .map(|value| Some((value - center) / scale))
         .collect()
 }
 
@@ -422,7 +465,18 @@ fn ppm_half_widths(tolerance: &Value) -> Option<(f64, f64)> {
 }
 
 impl Checker<'_> {
-    fn push(&mut self, finding: Finding) {
+    /// Record a finding. A threshold finding (built as `info` with no
+    /// confidence) takes its check's validated severity and confidence;
+    /// facts and findings that set their own are left as built.
+    fn push(&mut self, mut finding: Finding) {
+        if finding.severity == Severity::Info && finding.confidence.is_none() {
+            if let Some((_, severity, confidence)) =
+                VALIDATION.iter().find(|(code, _, _)| *code == finding.code)
+            {
+                finding.severity = *severity;
+                finding.confidence = Some(*confidence);
+            }
+        }
         self.findings.push(finding);
     }
 
@@ -566,12 +620,20 @@ impl Checker<'_> {
                 (Some((name, z)), _) => (
                     format!("{file}: {name} is {z:.1} robust standard deviations below the run's other files"),
                     measured(&format!("{name}_robust_z"), z, "robust z"),
-                    threshold("<", -4.0, DESIGN_BASIS),
+                    threshold(
+                        "<",
+                        -4.0,
+                        "clean files reach -0.34; planted failed files -5.4 or lower (docs/findings.md#validation)",
+                    ),
                 ),
                 (None, Some(percent)) => (
                     format!("{file} has {} PSMs, {percent:.2}% of the run median", psms[file_id]),
                     measured("psms_pct_of_run_median", percent, "percent"),
-                    threshold("<", 1.0, DESIGN_BASIS),
+                    threshold(
+                        "<",
+                        1.0,
+                        "clean files reach 97.8% of the median; planted failed files 0.9% (docs/findings.md#validation)",
+                    ),
                 ),
                 (None, None) => continue,
             };
@@ -617,7 +679,6 @@ impl Checker<'_> {
                     .unwrap_or(0.0)
                     .total_cmp(&b.number("bin").unwrap_or(0.0))
             });
-            let acquired = |row: &Row<'_>| row.number("ms2_acquired").unwrap_or(0.0) > 0.0;
             // The MS2 range runs from the first to the last bin with real MS2
             // acquisition (at least 10% of the file's median bin), so a few
             // stray spectra during loading or wash do not stretch it over the
@@ -638,40 +699,48 @@ impl Checker<'_> {
             ) else {
                 continue;
             };
-            let tics = rows
-                .iter()
-                .filter_map(|row| row.number("ms1_tic"))
-                .collect::<Vec<_>>();
-            let median_tic = median(&tics).filter(|&median| median > 0.0);
+            let count = |index: usize| rows[index].number("ms2_acquired").unwrap_or(0.0);
+            let Some(typical) = median(&(first..=last).map(count).collect::<Vec<_>>())
+                .filter(|&typical| typical > 0.0)
+            else {
+                continue;
+            };
             // Interior bins only: never the file's first or last bin (wash
-            // and loading), never outside the MS2 range.
+            // and loading), never outside the MS2 range. Validated: clean
+            // files keep at least 0.34 of their typical MS2 count in every
+            // such bin; an outage spanning most of a bin leaves 0.07.
             let dead = (first + 1..last)
                 .filter(|&index| index > 0 && index + 1 < rows.len())
-                .filter(|&index| {
-                    let row = &rows[index];
-                    !acquired(row)
-                        || matches!(
-                            (row.number("ms1_tic"), median_tic),
-                            (Some(tic), Some(median)) if tic < 0.1 * median
-                        )
-                })
-                .map(|index| rows[index].text("bin").unwrap_or_default().to_string())
+                .filter(|&index| count(index) < IO002_MS2_FRACTION * typical)
                 .collect::<Vec<_>>();
-            if dead.is_empty() {
+            let Some(lowest) = dead
+                .iter()
+                .map(|&index| count(index) / typical)
+                .min_by(f64::total_cmp)
+            else {
                 continue;
-            }
+            };
+            let dead = dead
+                .iter()
+                .map(|&index| rows[index].text("bin").unwrap_or_default().to_string())
+                .collect::<Vec<_>>();
             self.push(Finding {
                 code: "SP-IO-002".into(),
-                title: "A stretch of the gradient has no signal".into(),
+                title: "A stretch of the gradient lost its MS2 spectra".into(),
                 severity: Severity::Info,
                 message: format!(
-                    "{file}: {} retention-time bin(s) inside the MS2 range ({}) have no MS2 spectra or MS1 signal below 10% of the file's median bin",
+                    "{file}: {} retention-time bin(s) inside the MS2 range ({}) hold under a quarter of the file's typical MS2 spectra per bin (lowest {:.0}%); the spray or the LC failed there",
                     dead.len(),
-                    dead.join(", ")
+                    dead.join(", "),
+                    100.0 * lowest
                 ),
                 scope: file_scope(&file, file_id),
-                measured: measured("dead_bins", dead.len() as f64, "bins"),
-                threshold: threshold(">", 0.0, DESIGN_BASIS),
+                measured: measured("lowest_bin_ms2_fraction", lowest, "fraction"),
+                threshold: threshold(
+                    "<",
+                    IO002_MS2_FRACTION,
+                    "of the median MS2 spectra per bin in the MS2 range; validated (docs/findings.md#validation)",
+                ),
                 confidence: None,
                 evidence: vec![row_evidence(
                     "qc.gradient.tsv",
@@ -710,7 +779,9 @@ impl Checker<'_> {
             .and_then(Value::as_f64)
             .unwrap_or(required);
         let half = lo.min(hi);
-        if required < half {
+        // Validated: clean runs need at most 1.14 x their half-width (timsTOF
+        // at +-20 ppm), planted narrow windows at least 1.47 x.
+        if required < MASS001_RATIO * half {
             return Ok(());
         }
         let widened = recommended.max(required).max(half).ceil();
@@ -723,7 +794,11 @@ impl Checker<'_> {
             ),
             scope: run_scope(),
             measured: measured("precursor_required_ppm", required, "ppm"),
-            threshold: threshold(">=", half, "configured precursor_tol half-width"),
+            threshold: threshold(
+                ">=",
+                MASS001_RATIO * half,
+                "1.25 x the configured precursor_tol half-width; validated (docs/findings.md#validation)",
+            ),
             confidence: None,
             evidence: vec![
                 pointer_evidence("/recommended_tolerances/precursor"),
@@ -761,7 +836,9 @@ impl Checker<'_> {
                 continue;
             };
             estimated = true;
-            let cut = (0.5 * sigma).max(2.0);
+            // Validated: clean runs reach 0.91 x max(2 ppm, sigma / 2), planted
+            // offsets of 8 and 10 ppm 3.5 x and 5.0 x.
+            let cut = MASS002_RATIO * (0.5 * sigma).max(2.0);
             if bias.abs() <= cut {
                 continue;
             }
@@ -783,9 +860,10 @@ impl Checker<'_> {
                 threshold: threshold(
                     "abs >",
                     cut,
-                    &format!("max(2 ppm, 0.5 x sigma); {DESIGN_BASIS}"),
+                    "1.5 x max(2 ppm, 0.5 x sigma); validated (docs/findings.md#validation)",
                 ),
-                confidence: None,
+                // With recalibration on, worth knowing but nothing to change.
+                confidence: on.then(|| validated_confidence("SP-MASS-002")).flatten(),
                 evidence: vec![pointer_evidence(&format!(
                     "/recommended_tolerances/{kind}"
                 ))],
@@ -832,10 +910,14 @@ impl Checker<'_> {
                 .get("file")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let (measure, cut, message) = if pct[file_id] > 30.0 {
+            let (measure, cut, message) = if pct[file_id] > DIG001_ABSOLUTE_PCT {
                 (
                     measured("missed_cleavage_pct", pct[file_id], "percent"),
-                    threshold(">", 30.0, DESIGN_BASIS),
+                    threshold(
+                        ">",
+                        DIG001_ABSOLUTE_PCT,
+                        "clean runs reach 44.5% (ETD on a Lumos); no planted problem (docs/findings.md#validation)",
+                    ),
                     format!(
                         "{file}: {:.1}% of confident peptides have a missed cleavage",
                         pct[file_id]
@@ -844,7 +926,11 @@ impl Checker<'_> {
             } else if let Some(z) = z[file_id].filter(|&z| z > 3.0) {
                 (
                     measured("missed_cleavage_pct_robust_z", z, "robust z"),
-                    threshold(">", 3.0, DESIGN_BASIS),
+                    threshold(
+                        ">",
+                        3.0,
+                        "clean files reach 0.46; no planted problem (docs/findings.md#validation)",
+                    ),
                     format!(
                         "{file}: {:.1}% of confident peptides have a missed cleavage, {z:.1} robust standard deviations above the run's other files",
                         pct[file_id]
@@ -894,12 +980,20 @@ impl Checker<'_> {
         let (measure, cut, what) = match (psms, peptides) {
             (Some(psms), _) if psms < 20.0 => (
                 measured("decoy_psms", psms, "PSMs"),
-                threshold("<", 20.0, DESIGN_BASIS),
+                threshold(
+                    "<",
+                    20.0,
+                    "convention: q-values from fewer decoys move in coarse steps; not cut from data",
+                ),
                 format!("{psms} decoy PSMs pass 1% FDR"),
             ),
             (_, Some(peptides)) if peptides < 50.0 => (
                 measured("decoy_peptides", peptides, "peptides"),
-                threshold("<", 50.0, DESIGN_BASIS),
+                threshold(
+                    "<",
+                    50.0,
+                    "convention: q-values from fewer decoys move in coarse steps; not cut from data",
+                ),
                 format!("{peptides} decoy peptides pass 1% FDR"),
             ),
             _ => return Ok(()),
@@ -1023,12 +1117,16 @@ impl Checker<'_> {
                 title: "Cysteine-containing peptides are depleted".into(),
                 severity: Severity::Info,
                 message: format!(
-                    "{file}: cysteine is {:.1}-fold under-represented in confident peptides (log2 ratio {ratio:.2}, {expected} expected residues); {searched}. Reagents that do not add +57.021 Da: acrylamide (+71.037), N-ethylmaleimide (+125.048), MMTS (+45.988), iodoacetic acid (+58.005), or no alkylation",
+                    "{file}: cysteine is {:.1}-fold under-represented in confident peptides (log2 ratio {ratio:.2}, {expected:.0} expected residues); {searched}. Either alkylation was incomplete (search C +57.021 as a variable modification to see the share) or the reagent was another: acrylamide (+71.037), N-ethylmaleimide (+125.048), MMTS (+45.988), iodoacetic acid (+58.005), or none",
                     2f64.powf(-ratio)
                 ),
                 scope: file_scope(&file, self.file_id(&file, &composition)),
                 measured: measured("c_log2_ratio", ratio, "log2"),
-                threshold: threshold("<", -1.0, DESIGN_BASIS),
+                threshold: threshold(
+                    "<",
+                    -1.0,
+                    "correctly alkylated files reach -0.36; C searched at the wrong mass -5.9 or lower (docs/findings.md#validation)",
+                ),
                 confidence: None,
                 evidence: vec![row_evidence(
                     "qc.composition.tsv",
@@ -1062,7 +1160,7 @@ impl Checker<'_> {
             ) else {
                 continue;
             };
-            if ratio >= -0.8 || expected < 500.0 {
+            if ratio >= MOD002_LOG2 || expected < 500.0 {
                 continue;
             }
             let (cause, patch): (&str, Option<(&str, f64)>) = match residue {
@@ -1104,12 +1202,16 @@ impl Checker<'_> {
                 title: "A residue is depleted; a modification is probably not searched".into(),
                 severity: Severity::Info,
                 message: format!(
-                    "{file}: {residue} is {:.1}-fold under-represented in confident peptides (log2 ratio {ratio:.2}, {expected} expected residues); a likely cause is {cause}",
+                    "{file}: {residue} is {:.1}-fold under-represented in confident peptides (log2 ratio {ratio:.2}, {expected:.0} expected residues); a likely cause is {cause}",
                     2f64.powf(-ratio)
                 ),
                 scope: file_scope(&file, self.file_id(&file, &composition)),
                 measured: measured(&format!("{residue}_log2_ratio"), ratio, "log2"),
-                threshold: threshold("<", -0.8, DESIGN_BASIS),
+                threshold: threshold(
+                    "<",
+                    MOD002_LOG2,
+                    "clean files reach -0.78 (W); a dropped M oxidation moves M only from -0.50 to -0.55, so it is not detected (docs/findings.md#validation)",
+                ),
                 confidence: None,
                 evidence: vec![row_evidence(
                     "qc.composition.tsv",
@@ -1170,12 +1272,20 @@ impl Checker<'_> {
             let (measure, cut) = if pct[file_id] < 10.0 {
                 (
                     measured("ms2_identified_pct", pct[file_id], "percent"),
-                    threshold("<", 10.0, DESIGN_BASIS),
+                    threshold(
+                        "<",
+                        10.0,
+                        "clean files reach 16.7%; the wrong species 0.3% (docs/findings.md#validation)",
+                    ),
                 )
             } else if let Some(z) = z[file_id].filter(|&z| z < -3.0) {
                 (
                     measured("ms2_identified_pct_robust_z", z, "robust z"),
-                    threshold("<", -3.0, DESIGN_BASIS),
+                    threshold(
+                        "<",
+                        -3.0,
+                        "clean files reach -0.18 (docs/findings.md#validation)",
+                    ),
                 )
             } else {
                 continue;

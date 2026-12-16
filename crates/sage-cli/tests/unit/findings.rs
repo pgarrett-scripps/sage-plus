@@ -145,7 +145,8 @@ fn an_empty_file_is_an_error_and_a_far_lower_one_is_reported() {
     // Far below the others in robust terms, though above 1% of the median.
     assert_eq!(measure("g.mzML"), "psms_robust_z");
     assert_eq!(file("g.mzML").severity, Severity::Info);
-    assert!(file("g.mzML").confidence.is_none());
+    // Validated on one dataset only: info, with its measured confidence.
+    assert_eq!(file("g.mzML").confidence, Some(0.88));
     assert_eq!(file("e.mzML").severity, Severity::Info);
     assert_eq!(findings.len(), 4, "{findings:#?}");
 }
@@ -155,19 +156,23 @@ fn a_dead_bin_inside_the_gradient_is_found_but_not_the_edges() {
     let mut sources = sources();
     sources.gradient = Some(Table::parse(
         "file\tbin\tms2_acquired\tms1_tic\n\
-         a.mzML\t0\t0\t5\na.mzML\t1\t100\t100\na.mzML\t2\t0\t90\na.mzML\t3\t110\t3\n\
+         a.mzML\t0\t0\t5\na.mzML\t1\t100\t100\na.mzML\t2\t0\t90\na.mzML\t3\t10\t3\n\
          a.mzML\t4\t120\t100\na.mzML\t5\t0\t2\n\
          b.mzML\t0\t0\t5\nb.mzML\t1\t0\t5\nb.mzML\t2\t100\t100\nb.mzML\t3\t100\t100\n\
          b.mzML\t4\t100\t100\nb.mzML\t5\t0\t5\nb.mzML\t6\t0\t5\n\
          c.mzML\t0\t1\t5\nc.mzML\t1\t30\t3\nc.mzML\t2\t100\t100\nc.mzML\t3\t100\t100\n\
-         c.mzML\t4\t100\t100\nc.mzML\t5\t0\t5\n",
+         c.mzML\t4\t100\t100\nc.mzML\t5\t0\t5\n\
+         d.mzML\t0\t50\t5\nd.mzML\t1\t100\t100\nd.mzML\t2\t25\t100\nd.mzML\t3\t100\t100\n\
+         d.mzML\t4\t100\t100\nd.mzML\t5\t50\t5\n",
     ));
     let findings = codes(&run(&sources), "SP-IO-002");
     // b.mzML's empty bins are before and after its MS2 range: loading and wash.
     // c.mzML's one stray spectrum in bin 0 does not put its ramp (bin 1,
-    // low MS1) inside the range.
+    // low MS1) inside the range. d.mzML's dip to a third of its typical bin
+    // is within what clean files show (0.34).
     assert_eq!(findings.len(), 1, "{findings:#?}");
-    assert_eq!(findings[0].measured.as_ref().unwrap().value, 2.0);
+    // Bins 2 (0 spectra) and 3 (10) against a typical 55 per bin in the range.
+    assert_eq!(findings[0].measured.as_ref().unwrap().value, 0.0);
     assert!(
         findings[0].message.contains("(2, 3)"),
         "{}",
@@ -178,16 +183,19 @@ fn a_dead_bin_inside_the_gradient_is_found_but_not_the_edges() {
 #[test]
 fn a_precursor_window_the_errors_reach_is_widened() {
     let mut sources = sources();
-    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(10.4);
-    sources.summary["recommended_tolerances"]["precursor"]["recommended_ppm"] = json!(12.0);
+    // Needing up to 1.25 x the half-width is within what clean runs show.
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(12.4);
+    sources.summary["recommended_tolerances"]["precursor"]["recommended_ppm"] = json!(14.0);
+    assert!(codes(&run(&sources), "SP-MASS-001").is_empty());
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(12.6);
     let findings = codes(&run(&sources), "SP-MASS-001");
     assert_eq!(findings.len(), 1);
     assert_eq!(
         findings[0].suggested_change,
-        vec![json!({"op": "replace", "path": "/precursor_tol", "value": {"ppm": [-12.0, 12.0]}})]
+        vec![json!({"op": "replace", "path": "/precursor_tol", "value": {"ppm": [-14.0, 14.0]}})]
     );
     // The narrower side of an asymmetric window decides.
-    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(7.0);
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(7.6);
     sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
         json!({"ppm": [-6.0, 20.0]});
     assert_eq!(codes(&run(&sources), "SP-MASS-001").len(), 1);
@@ -218,6 +226,10 @@ fn a_systematic_offset_is_found_and_patched_only_without_recalibration() {
     // Negative offsets too.
     sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(-4.5);
     assert_eq!(codes(&run(&sources), "SP-MASS-002").len(), 1);
+    // Above the design's max(2 ppm, sigma / 2) but within 1.5 x of it: not an
+    // offset (a clean timsTOF run sits at 0.91 x).
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(2.9);
+    assert!(codes(&run(&sources), "SP-MASS-002").is_empty());
     // Within max(2 ppm, half the spread): not an offset.
     sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(-1.9);
     assert!(codes(&run(&sources), "SP-MASS-002").is_empty());
@@ -231,12 +243,18 @@ fn a_systematic_offset_is_found_and_patched_only_without_recalibration() {
     let findings = codes(&run(&sources), "SP-MASS-002");
     assert!(findings[0].suggested_change.is_empty());
     assert!(!findings[0].requires_rerun);
+    // Nothing to change: info, though the check itself is validated.
+    assert_eq!(findings[0].severity, Severity::Info);
+    assert_eq!(findings[0].confidence, Some(0.75));
 }
 
 #[test]
 fn missed_cleavages_are_judged_absolutely_and_against_the_run() {
     let mut sources = sources();
+    // 35% is within what clean runs show (ETD reaches 44.5%).
     sources.summary["qc"]["digestion"]["files"][1]["missed_cleavage_pct"] = json!(35.0);
+    assert!(codes(&run(&sources), "SP-DIG-001").is_empty());
+    sources.summary["qc"]["digestion"]["files"][1]["missed_cleavage_pct"] = json!(55.0);
     let findings = codes(&run(&sources), "SP-DIG-001");
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].scope.file.as_deref(), Some("b.mzML"));
@@ -343,6 +361,9 @@ fn depleted_cysteine_names_the_searched_modification() {
         findings[0].message
     );
     assert!(findings[0].message.contains("acrylamide"));
+    assert!(findings[0].message.contains("incomplete"));
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert_eq!(findings[0].confidence, Some(0.98));
 }
 
 #[test]
@@ -350,8 +371,8 @@ fn a_depleted_residue_suggests_the_unsearched_modification_once() {
     let mut sources = sources();
     sources.composition = Some(Table::parse(
         "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
-         a.mzML\tM\t100\t1000\t0.05\t-1.2\na.mzML\tK\t100\t5000\t0.04\t-1.0\n\
-         a.mzML\tW\t100\t600\t0.03\t-0.7\na.mzML\tY\t40\t90000\t0.01\t-1.5\n\
+         a.mzML\tM\t100\t1000\t0.05\t-1.5\na.mzML\tK\t100\t5000\t0.04\t-1.3\n\
+         a.mzML\tW\t100\t600\t0.03\t-0.9\na.mzML\tY\t40\t90000\t0.01\t-1.5\n\
          a.mzML\tL\t19660\t9000\t0.87\t0.1\nb.mzML\tC\t10\t5000\t0.5\t-3.0\n",
     ));
     let findings = codes(&run(&sources), "SP-MOD-002");
@@ -433,7 +454,7 @@ fn a_low_identification_rate_names_the_causes_other_checks_found() {
 }
 
 #[test]
-fn every_finding_links_its_documentation_and_unvalidated_checks_are_info() {
+fn every_finding_links_its_documentation_and_takes_its_validated_severity() {
     let mut sources = sources();
     sources.decoy_psms = Some(1);
     sources.fasta_has_contaminants = Some(false);
@@ -444,9 +465,25 @@ fn every_finding_links_its_documentation_and_unvalidated_checks_are_info() {
         assert!(finding
             .docs
             .ends_with(&format!("#{}", finding.code.to_ascii_lowercase())));
-        assert_eq!(finding.severity, Severity::Info, "{}", finding.code);
-        assert!(finding.confidence.is_none());
+        let expected = match finding.code.as_str() {
+            "SP-MASS-002" | "SP-ID-001" => (
+                Severity::Warning,
+                Some(validated_confidence(&finding.code).unwrap()),
+            ),
+            // A configuration fact, not a threshold: info, no confidence.
+            "SP-DB-001" => (Severity::Info, None),
+            "SP-ID-002" => (Severity::Info, Some(0.94)),
+            other => panic!("unexpected {other}"),
+        };
+        assert_eq!(
+            (finding.severity, finding.confidence),
+            expected,
+            "{}",
+            finding.code
+        );
     }
+    // Most severe first: the warnings lead.
+    assert_eq!(findings.findings[0].severity, Severity::Warning);
 }
 
 #[test]
@@ -524,7 +561,12 @@ impl Drop for TempDir {
 #[test]
 fn robust_z_needs_four_values_and_spread() {
     assert_eq!(robust_z(&[1.0, 2.0, 3.0]), vec![None, None, None]);
-    assert_eq!(robust_z(&[5.0; 6]), vec![None; 6]);
+    // Identical values: the floor (a tenth of the median) gives z 0, not none.
+    assert_eq!(robust_z(&[5.0; 6]), vec![Some(0.0); 6]);
+    assert_eq!(robust_z(&[0.0; 6]), vec![None; 6]);
+    // Tight replicates: 24.4 against 24.8 is no outlier.
+    let z = robust_z(&[24.77, 24.78, 24.77, 24.52, 24.36, 24.74]);
+    assert!(z.iter().all(|z| z.unwrap().abs() < 1.0), "{z:?}");
     let z = robust_z(&[10.0, 11.0, 9.0, 10.0, 30.0]);
     assert!(z[4].unwrap() > 10.0);
 }
