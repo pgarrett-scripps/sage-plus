@@ -1430,31 +1430,23 @@ fn fragment_accepted(fragment_tol: Tolerance, error_ppm: f32) -> (bool, bool, bo
     let scoring = FragmentMatchIndex::new(&query, 2)
         .select_peak(&query, theoretical, 1, fragment_tol)
         .is_some();
-    let localization = crate::spectrum::select_most_intense_peak(
-        &query.masses,
-        &query.intensities,
-        theoretical,
-        fragment_tol,
-        None,
-    )
-    .is_some();
+    let localization = crate::ptm::fragment_observed(&query, theoretical, fragment_tol);
     (lookup, scoring, localization)
 }
 
-/// Sage #256: an asymmetric `fragment_tol` must mean one window everywhere.
-/// The candidate lookup centres it on the experimental peak, scoring and PTM
-/// localization on the theoretical fragment, so [-5, +15] ppm accepts a
-/// fragment 12 ppm above its theoretical mass in scoring but not in lookup,
-/// and one 12 ppm below in lookup but not in scoring.
+/// Sage #256: `fragment_tol` is applied to the experimental mass (a
+/// theoretical fragment matches in `experimental + [lo, hi]`, as for
+/// `precursor_tol`), in the candidate lookup, scoring and PTM localization
+/// alike. With [-5, +15] ppm a fragment reading 12 ppm low (experimental -
+/// theoretical = -12 ppm) matches everywhere and one 12 ppm high nowhere.
 #[test]
 fn an_asymmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
     let tolerance = Tolerance::Ppm(-5.0, 15.0);
-    for error_ppm in [12.0, -12.0] {
-        let (lookup, scoring, localization) = fragment_accepted(tolerance, error_ppm);
-        assert!(
-            lookup == scoring && scoring == localization,
-            "fragment at {error_ppm:+} ppm, fragment_tol [-5, +15] ppm: \
-             lookup {lookup}, scoring {scoring}, localization {localization}"
+    for (error_ppm, inside) in [(-12.0, true), (12.0, false), (-3.0, true), (-17.0, false)] {
+        assert_eq!(
+            fragment_accepted(tolerance, error_ppm),
+            (inside, inside, inside),
+            "fragment at {error_ppm:+} ppm (lookup, scoring, localization), fragment_tol [-5, +15] ppm"
         );
     }
 }

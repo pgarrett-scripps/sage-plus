@@ -45,6 +45,13 @@ entries are retained below for provenance.
   together" now leave out shared sequences no copy could match.
 
 ### Fixed
+- An asymmetric `fragment_tol` was applied with opposite signs (upstream Sage issue #256).
+  Candidate selection and the prefilter apply it to the experimental mass, as documented and as
+  for `precursor_tol`: a theoretical fragment matches in `experimental + [lo, hi]`. Scoring
+  (hyperscore, chimera, matched peaks, in-source rescue), PTM localization and immonium ions
+  applied it around the theoretical mass, so a fragment had to pass both windows and, for
+  example, `[-5, 15]` ppm acted as `[-5, 5]`. All now use the documented window. Searches with a
+  symmetric `fragment_tol` (every preset) are unchanged.
 - `results.json` writes unnamed `static_mods` and `variable_mods` in site order. They are hash
   maps, so their keys came out in a different order from run to run, and two runs of the same
   configuration differed in `results.json` (for example `"^"` before `"M"` in one and after it in

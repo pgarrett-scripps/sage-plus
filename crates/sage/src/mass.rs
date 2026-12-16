@@ -18,6 +18,20 @@ pub enum Tolerance {
 }
 
 impl Tolerance {
+    /// The window, around a theoretical mass, of the experimental masses this
+    /// tolerance accepts. A tolerance is applied to the experimental mass: a
+    /// theoretical mass matches when it lies in `experimental + [lo, hi]`
+    /// (the fragment index lookup and every precursor window), so around the
+    /// theoretical mass the window is `[-hi, -lo]`. A symmetric tolerance is
+    /// returned unchanged.
+    pub fn around_theoretical(self) -> Tolerance {
+        match self {
+            Tolerance::Ppm(lo, hi) => Tolerance::Ppm(-hi, -lo),
+            Tolerance::Pct(lo, hi) => Tolerance::Pct(-hi, -lo),
+            Tolerance::Da(lo, hi) => Tolerance::Da(-hi, -lo),
+        }
+    }
+
     /// Compute the (`lower`, `upper`) window (in Da) for for a monoisotopic
     /// mass and a given tolerance
     pub fn bounds(&self, center: f32) -> (f32, f32) {
