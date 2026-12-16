@@ -27,8 +27,8 @@ entries are retained below for provenance.
   C +57.021 as a variable modification gains 9,700 PSMs). `run-summary.json` becomes
   `schema_version` 10, version 9 plus a `findings` block with counts and codes
   (`schemas/run-summary.v10.schema.json`; version 9 when findings are off); every other output is
-  unchanged. `sage diagnose <output_directory>` runs the same checks on any existing output
-  directory. Codes and the agent guide: `docs/findings.md`; schema:
+  unchanged. `sage diagnose <output_directory>` runs the same checks on any existing local
+  output directory and reproduces the run's own `findings.json`. Codes and the agent guide: `docs/findings.md`; schema:
   `schemas/findings.v1.schema.json`.
 
 ## [v0.1.0-beta.23] - 2026-12-16

@@ -9,12 +9,14 @@ The checks only read what the run wrote. They never change a search and never ch
 output: with findings on (the default) the run adds `findings.json`, writes `run-summary.json`
 as `schema_version` 10 (version 9 plus the `findings` block), and lists the new file in
 `output_paths`; every other file is byte-identical. `"findings": false` in the configuration
-turns them off and writes the version 9 summary.
+turns them off and writes the version 9 summary. If the checks themselves fail (a table cannot be
+read back from an object store, say), the run logs a warning and finishes as with findings off.
 
-`sage diagnose <output_directory>` runs the same checks on any existing output directory,
+`sage diagnose <output_directory>` runs the same checks on any existing local output directory,
 including runs made before findings existed, and writes `findings.json` there (`--output PATH`
 writes elsewhere, `--output -` to stdout). On a run's own directory it reproduces the run's
-`findings.json` exactly.
+`findings.json` exactly: both read the same written files (the QC tables, `results.sage.parquet`,
+and the FASTA at the URL the run recorded) through the same code.
 
 Schema: [`schemas/findings.v1.schema.json`](../schemas/findings.v1.schema.json).
 
@@ -91,7 +93,9 @@ file whose MS2 spectra, MS1 total ion current or PSMs are more than 4 robust sta
 below the run's other files, or whose PSMs are below 1% of the run's median, is `info`
 (confidence 0.88): it caught all 6 planted failed files, but only in one dataset. Empty files are
 left out of the reference the others are compared with; a file with MS2 spectra but no PSMs is
-judged here against the others and by SP-ID-002. Evidence: `qc.tsv` row of the file
+judged here against the others and by SP-ID-002. A file whose MS1 spectra were not read
+(`ms1_read` 0: a .raw file without the polymer check, a .d file without LFQ) is not compared on
+MS1 total ion current. Evidence: `qc.tsv` row of the file
 (`ms2_spectra`, `ms1_tic`, `psms`). Fix: check the acquisition (a blank, a failed injection) and
 leave the file out. A file Sage cannot read stops the run before any output is written, so it
 never appears here.
@@ -110,7 +114,8 @@ the file (`bin`, `ms2_acquired`). Fix: check the spray and the LC; not a configu
 **The precursor window clips real mass errors.** The precursor error the confident PSMs need
 (`recommended_tolerances.precursor.required_ppm`) reaches 1.25 times the configured
 `precursor_tol` on its narrower side, so real matches beyond the window are lost. Only for ppm
-tolerances; skipped for Da. `warning` (confidence 0.8). Evidence:
+tolerances; skipped for Da and for a window that does not straddle 0 ppm. `warning` (confidence
+0.8). Evidence:
 `/recommended_tolerances/precursor`, `/provenance/metadata/config/precursor_tol`. Fix: a symmetric
 window of the recommended width (patch given).
 
@@ -135,9 +140,11 @@ but no measured detection; the clean ETD run reaches 44.5%. Evidence: `digestion
 ### SP-ID-001
 
 **The FDR estimate rests on few decoys.** Fewer than 20 rank-1 decoy PSMs at 1% spectrum
-q-value, or fewer than 50 decoy peptides passing 1% (`digestion` total). With so few decoys the
+q-value among the PSMs reported in `results.sage.parquet` (so an `output_filter.psm_q_value` below
+0.01 caps the count), or fewer than 50 decoy peptides passing 1% (`digestion` total). With so few decoys the
 q-values move in coarse steps and the true error rate at 1% is uncertain. The cuts are a
-convention, not cut from data. Skipped when no decoys were generated (that is SP-ID-000).
+convention, not cut from data. Skipped when the database had no decoys at all (SP-ID-000);
+decoys supplied in the FASTA with `generate_decoys: false` are judged.
 `warning` (confidence 0.83). Evidence: `results.sage.parquet` (`is_decoy`, `rank`, `spectrum_q`),
 `/qc/digestion/total`. Fix: more data, or report at a level the decoys support; not a
 configuration change.
@@ -148,7 +155,8 @@ configuration change.
 has no contaminant or keratin entries (accessions with `Cont_`, `CON__` or `contam`, or UniProt
 keratin entries `K1C*`/`K2C*`), so keratin, trypsin and serum proteins in the sample are matched
 to the sample's own proteins or left unexplained. A configuration fact: `info`, no confidence.
-Skipped when the FASTA cannot be read. A human UniProt reference proteome of unreviewed entries
+The FASTA is streamed from the URL the run recorded; skipped when it cannot be read (a search of
+a peptide list has none). A human UniProt reference proteome of unreviewed entries
 has no `K1C`/`K2C` keratin names and fires it. Evidence: `/provenance/metadata/config/database`.
 Fix: add a contaminant FASTA (patch gives `assets/contaminants/universal-contaminants.fasta` from
 this repository).
@@ -171,7 +179,8 @@ under-represented by log2 ratio below -1.2 with at least 500 residues expected a
 identified. The message names a likely cause: M oxidation or iodine-reagent alkylation, K
 carbamylation or a label, N/Q deamidation, S/T/Y phosphorylation. A patch adds the variable
 modification (M +15.994915, K +43.005814, N and Q +0.984016) when that mass is not already
-searched on the residue. `info`, confidence null: clean files reach -0.78 (W), and leaving M
+searched on the residue, in the style the configuration uses (a named entry such as `Oxidation`
+when its modifications are named, a mass on the residue otherwise). `info`, confidence null: clean files reach -0.78 (W), and leaving M
 oxidation out of the search moved M only from -0.50 to -0.55 in these data, so no planted problem
 was detected; it is meant for heavy chemical artefacts (an iodine reagent can deplete M more than
 9-fold). Evidence: `qc.composition.tsv` row. Fix: search the modification.

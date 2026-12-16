@@ -51,6 +51,8 @@ url = "2.0"
 maud = "0.27.0"
 report-builder = "0.1.1"
 parquet = { version = "60.0.0", default-features = false, features = ["zstd"] }
+# Reads results.sage.parquet from an object store (parquet reads `Bytes`).
+bytes = "1"
 
 [dev-dependencies]
 boon = "0.6"

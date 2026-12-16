@@ -199,6 +199,13 @@ fn a_precursor_window_the_errors_reach_is_widened() {
     sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
         json!({"ppm": [-6.0, 20.0]});
     assert_eq!(codes(&run(&sources), "SP-MASS-001").len(), 1);
+    // An offset window (not around 0) is not judged.
+    sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
+        json!({"ppm": [0.0, 10.0]});
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-001"));
     // Da windows are not judged.
     sources.summary["provenance"]["metadata"]["config"]["precursor_tol"] =
         json!({"da": [-0.5, 0.5]});
@@ -289,9 +296,13 @@ fn few_decoys_are_found_at_the_psm_and_the_peptide_level() {
             .name,
         "decoy_peptides"
     );
-    // Without decoys the question does not arise (SP-ID-000 says so).
+    // Decoys from the FASTA (generate_decoys false) are still judged.
     sources.summary["provenance"]["metadata"]["config"]["database"]["generate_decoys"] =
         json!(false);
+    assert_eq!(codes(&run(&sources), "SP-ID-001").len(), 1);
+    // Without decoys the question does not arise (SP-ID-000 says so).
+    sources.summary["warnings"] =
+        json!([{"code": "database_without_decoys", "message": "no decoys"}]);
     let findings = run(&sources);
     assert!(codes(&findings, "SP-ID-001").is_empty());
     assert!(findings
@@ -493,10 +504,13 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
     let directory = TempDir::new("directory-on-disk");
     let mut summary = summary();
     summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(6.0);
-    let fasta = directory.path().join("db.fasta");
+    // The run records the FASTA as a URL: a space is percent-encoded.
+    std::fs::create_dir_all(directory.path().join("My Data")).unwrap();
+    let fasta = directory.path().join("My Data/db.fasta");
     std::fs::write(&fasta, ">sp|P02768|ALBU_HUMAN Albumin GN=ALB\nMKWVTF\n").unwrap();
-    summary["provenance"]["metadata"]["fasta"] =
-        json!({"path": format!("file://{}", fasta.display())});
+    let url = url::Url::from_file_path(&fasta).unwrap();
+    assert!(url.as_str().contains("My%20Data"));
+    summary["provenance"]["metadata"]["fasta"] = json!({"path": url.as_str()});
     let qc = qc_tsv(&[("a.mzML", 20000, 5e10, 80, 0.4)]);
     std::fs::write(
         directory.path().join("run-summary.json"),
@@ -530,6 +544,17 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
         .checks_skipped
         .iter()
         .any(|skip| skip.code == "SP-IO-002"));
+
+    // A searched contaminant FASTA: the FASTA is not read at all.
+    let mut summary = read.summary.clone();
+    summary["provenance"]["metadata"]["config"]["database"]["contaminant_fasta"] =
+        json!("cont.fasta");
+    let read = sources_from(summary, &|name| {
+        let path = directory.path().join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    });
+    assert_eq!(read.fasta_has_contaminants, None);
+    assert!(codes(&run(&read), "SP-DB-001").is_empty());
 }
 
 /// A fresh directory under the system temporary directory, removed on drop.
@@ -571,4 +596,95 @@ fn robust_z_needs_four_values_and_spread() {
     assert!(z.iter().all(|z| z.unwrap().abs() < 1.0), "{z:?}");
     let z = robust_z(&[10.0, 11.0, 9.0, 10.0, 30.0]);
     assert!(z[4].unwrap() > 10.0);
+}
+
+#[test]
+fn named_modifications_are_read_and_patched_in_their_own_style() {
+    let mut sources = sources();
+    sources.composition = Some(Table::parse(
+        "file\tresidue\tobserved\texpected\texpected_fraction\tlog2_ratio\n\
+         a.mzML\tC\t100\t1000\t0.05\t-2.5\na.mzML\tM\t100\t1000\t0.05\t-1.5\n\
+         a.mzML\tK\t100\t1000\t0.05\t-1.5\na.mzML\tL\t19700\t1000\t0.85\t0.1\n",
+    ));
+    let database = &mut sources.summary["provenance"]["metadata"]["config"]["database"];
+    database["static_mods"] =
+        json!({"Carbamidomethyl": {"name": "Carbamidomethyl", "mass": 57.021464, "sites": ["C"]}});
+    database["variable_mods"] =
+        json!({"Oxidation": {"name": "Oxidation", "mass": 15.994915, "sites": ["M"]}});
+    let findings = run(&sources);
+    let cys = codes(&findings, "SP-MOD-001");
+    assert!(
+        cys[0].message.contains("fixed C at +57.0215"),
+        "{}",
+        cys[0].message
+    );
+    let other = codes(&findings, "SP-MOD-002");
+    let m = other
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "M_log2_ratio")
+        .unwrap();
+    // Oxidation is searched under its name: no duplicate.
+    assert!(m.suggested_change.is_empty(), "{:?}", m.suggested_change);
+    let k = other
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "K_log2_ratio")
+        .unwrap();
+    assert_eq!(
+        k.suggested_change,
+        vec![
+            json!({"op": "add", "path": "/database/variable_mods/Carbamyl",
+                    "value": {"mass": 43.005814, "sites": ["K"]}})
+        ]
+    );
+
+    // Site-keyed objects, and no variable modifications at all.
+    let database = &mut sources.summary["provenance"]["metadata"]["config"]["database"];
+    database["static_mods"] = json!({"C": {"mass": 57.021464}});
+    database.as_object_mut().unwrap().remove("variable_mods");
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-MOD-001")[0]
+        .message
+        .contains("fixed C at +57.0215"));
+    let other = codes(&findings, "SP-MOD-002");
+    let m = other
+        .iter()
+        .find(|f| f.measured.as_ref().unwrap().name == "M_log2_ratio")
+        .unwrap();
+    assert_eq!(
+        m.suggested_change,
+        vec![json!({"op": "add", "path": "/database/variable_mods", "value": {"M": [15.994915]}})]
+    );
+}
+
+#[test]
+fn files_whose_ms1_was_not_read_are_not_low_in_ms1_signal() {
+    // .raw files without the polymer check, or .d files without LFQ, write
+    // ms1_tic 0 with ms1_read 0: not a failed file.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(
+        "file\tms2_spectra\tms1_read\tms1_tic\tpsms\tms2_identified_pct\n\
+         a.mzML\t20000\t1\t5e10\t8000\t40\nb.mzML\t21000\t1\t5.2e10\t8100\t38\n\
+         c.mzML\t20500\t1\t5.1e10\t8050\t39\nd.raw\t20300\t0\t0.0\t8020\t39\n\
+         e.raw\t20100\t0\t0.0\t7990\t39\nf.mzML\t20400\t1\t\t8000\t39\n",
+    ));
+    assert!(codes(&run(&sources), "SP-IO-001").is_empty());
+}
+
+#[test]
+fn files_without_ms2_are_not_part_of_the_identification_reference() {
+    // Three files with no MS2 (SP-IO-001's) would pull the run's median to
+    // 20% and hide d.mzML, which is half the identification rate of the rest.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 8000, 40.0),
+        ("b.mzML", 21000, 5.2e10, 8100, 40.0),
+        ("c.mzML", 20500, 5.1e10, 8050, 40.0),
+        ("d.mzML", 20300, 5.0e10, 4000, 20.0),
+        ("e.mzML", 0, 1e6, 0, 0.0),
+        ("f.mzML", 0, 1e6, 0, 0.0),
+        ("g.mzML", 0, 1e6, 0, 0.0),
+    ])));
+    let findings = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].scope.file.as_deref(), Some("d.mzML"));
 }

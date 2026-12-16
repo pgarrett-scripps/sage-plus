@@ -353,11 +353,13 @@ fn docs(code: &str) -> String {
     format!("{DOCS_URL}#{}", code.to_ascii_lowercase())
 }
 
-fn file_scope(file: &str, file_id: usize) -> Scope {
+/// A file's scope; `file_id` is its position in `qc.tsv`, absent when the
+/// file is not found there.
+fn file_scope(file: &str, file_id: impl Into<Option<usize>>) -> Scope {
     Scope {
         kind: ScopeKind::File,
         file: Some(file.into()),
-        file_id: Some(file_id),
+        file_id: file_id.into(),
     }
 }
 
@@ -419,6 +421,22 @@ fn median(values: &[f64]) -> Option<f64> {
 /// median absolute deviation. `None` for every value when there are fewer
 /// than [`MIN_FILES_FOR_RELATIVE`] values, or when both the median and the
 /// MAD are 0.
+/// [`robust_z`] over the values that are known; a missing value is neither
+/// scored nor part of the others' reference.
+fn robust_z_known(values: &[Option<f64>]) -> Vec<Option<f64>> {
+    let known = values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| value.map(|value| (index, value)))
+        .collect::<Vec<_>>();
+    let scores = robust_z(&known.iter().map(|(_, value)| *value).collect::<Vec<_>>());
+    let mut z = vec![None; values.len()];
+    for ((index, _), score) in known.iter().zip(scores) {
+        z[*index] = score;
+    }
+    z
+}
+
 /// The smallest spread a run-relative score uses, as a fraction of the
 /// run's median: a file must differ from the run by at least
 /// `z * RELATIVE_SCALE_FLOOR` of the median to score `z`.
@@ -530,7 +548,9 @@ impl Checker<'_> {
                 measured: None,
                 threshold: None,
                 confidence: None,
-                evidence: vec![pointer_evidence(&format!("/warnings/{index}"))],
+                evidence: std::iter::once(pointer_evidence(&format!("/warnings/{index}")))
+                    .chain((code == "SP-CON-001").then(|| pointer_evidence("/qc/polymers")))
+                    .collect(),
                 suggested_change: match code {
                     "SP-ID-000" => vec![json!({
                         "op": "replace", "path": "/database/generate_decoys", "value": true
@@ -549,32 +569,38 @@ impl Checker<'_> {
     fn empty_file(&mut self) -> Outcome {
         let qc = self.qc()?.clone();
         let rows = qc.rows().collect::<Vec<_>>();
-        let column = |name: &str| {
-            rows.iter()
-                .map(|row| row.number(name).unwrap_or(0.0))
-                .collect::<Vec<_>>()
-        };
+        // An empty or unreadable cell is missing, not 0.
+        let column = |name: &str| rows.iter().map(|row| row.number(name)).collect::<Vec<_>>();
         let ms2 = column("ms2_spectra");
-        let tic = column("ms1_tic");
         let psms = column("psms");
+        // `ms1_tic` is 0 for a file whose MS1 spectra were not read (a .raw
+        // file without the polymer check, a .d file without LFQ): missing.
+        let tic = rows
+            .iter()
+            .map(|row| {
+                let read = row.number("ms1_read").is_none_or(|read| read > 0.0);
+                row.number("ms1_tic").filter(|_| read)
+            })
+            .collect::<Vec<_>>();
         // Empty files are judged on their own; they are not part of the
         // reference the others are compared with.
         let present = (0..rows.len())
-            .filter(|&file| ms2[file] > 0.0)
+            .filter(|&file| ms2[file].is_some_and(|count| count > 0.0))
             .collect::<Vec<_>>();
-        let relative = |values: &[f64]| {
-            let subset = present.iter().map(|&file| values[file]).collect::<Vec<_>>();
-            let mut z = vec![None; values.len()];
-            for (&file, score) in present.iter().zip(robust_z(&subset)) {
-                z[file] = score;
-            }
-            z
+        let relative = |values: &[Option<f64>]| {
+            let in_reference = (0..values.len())
+                .map(|file| values[file].filter(|_| present.contains(&file)))
+                .collect::<Vec<_>>();
+            robust_z_known(&in_reference)
         };
         let z_ms2 = relative(&ms2);
         let z_tic = relative(&tic);
         let z_psms = relative(&psms);
-        let present_psms = present.iter().map(|&file| psms[file]).collect::<Vec<_>>();
-        let median_psms = (present.len() >= 2)
+        let present_psms = present
+            .iter()
+            .filter_map(|&file| psms[file])
+            .collect::<Vec<_>>();
+        let median_psms = (present_psms.len() >= 2)
             .then(|| median(&present_psms))
             .flatten();
         for (file_id, row) in rows.iter().enumerate() {
@@ -587,7 +613,7 @@ impl Checker<'_> {
             // No MS2 spectra at all is a fact. No PSMs at 1% FDR is not: a
             // file that was read but identified nothing is SP-ID-002's, and
             // is judged here only against the run's other files.
-            if ms2[file_id] == 0.0 {
+            if ms2[file_id] == Some(0.0) {
                 self.push(Finding {
                     code: "SP-IO-001".into(),
                     title: "A file is empty or failed".into(),
@@ -614,8 +640,9 @@ impl Checker<'_> {
             .into_iter()
             .find_map(|(name, z, _)| z.filter(|&z| z < -4.0).map(|z| (name, z)));
             let low_psms = median_psms
-                .filter(|&median| median > 0.0 && psms[file_id] < 0.01 * median)
-                .map(|median| psms[file_id] / median * 100.0);
+                .zip(psms[file_id])
+                .filter(|&(median, count)| median > 0.0 && count < 0.01 * median)
+                .map(|(median, count)| (count, count / median * 100.0));
             let (message, measured_value, cut) = match (relative, low_psms) {
                 (Some((name, z)), _) => (
                     format!("{file}: {name} is {z:.1} robust standard deviations below the run's other files"),
@@ -626,8 +653,8 @@ impl Checker<'_> {
                         "clean files reach -1.26; each planted failed file -7.2 or lower on its lowest measure (docs/findings.md#validation)",
                     ),
                 ),
-                (None, Some(percent)) => (
-                    format!("{file} has {} PSMs, {percent:.2}% of the run median", psms[file_id]),
+                (None, Some((count, percent))) => (
+                    format!("{file} has {count} PSMs, {percent:.2}% of the run median"),
                     measured("psms_pct_of_run_median", percent, "percent"),
                     threshold(
                         "<",
@@ -655,8 +682,8 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// SP-IO-002: a retention-time bin inside a file's MS2 range with no MS2
-    /// acquired, or with MS1 signal below 10% of the file's median bin.
+    /// SP-IO-002: a retention-time bin inside a file's MS2 range holding
+    /// under a quarter of the file's typical MS2 spectra per bin.
     fn dead_gradient(&mut self) -> Outcome {
         let gradient = self
             .sources
@@ -745,7 +772,7 @@ impl Checker<'_> {
                 evidence: vec![row_evidence(
                     "qc.gradient.tsv",
                     &file,
-                    &["bin", "ms2_acquired", "ms1_tic"],
+                    &["bin", "ms2_acquired"],
                 )],
                 suggested_change: Vec::new(),
                 requires_rerun: false,
@@ -778,6 +805,9 @@ impl Checker<'_> {
             .get("recommended_ppm")
             .and_then(Value::as_f64)
             .unwrap_or(required);
+        if lo <= 0.0 || hi <= 0.0 {
+            return Err("precursor_tol does not straddle 0 ppm (an offset window)".into());
+        }
         let half = lo.min(hi);
         // Validated: clean runs need at most 1.14 x their half-width (timsTOF
         // at +-20 ppm), planted narrow windows at least 1.47 x.
@@ -894,25 +924,24 @@ impl Checker<'_> {
             .clone();
         let pct = files
             .iter()
-            .map(|file| {
-                file.get("missed_cleavage_pct")
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-            })
+            .map(|file| file.get("missed_cleavage_pct").and_then(Value::as_f64))
             .collect::<Vec<_>>();
-        let z = robust_z(&pct);
+        let z = robust_z_known(&pct);
         for (file_id, entry) in files.iter().enumerate() {
             let peptides = entry.get("peptides").and_then(Value::as_f64).unwrap_or(0.0);
             if peptides < 100.0 {
                 continue;
             }
+            let Some(share) = pct[file_id] else {
+                continue;
+            };
             let file = entry
                 .get("file")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let (measure, cut, message) = if pct[file_id] > DIG001_ABSOLUTE_PCT {
+            let (measure, cut, message) = if share > DIG001_ABSOLUTE_PCT {
                 (
-                    measured("missed_cleavage_pct", pct[file_id], "percent"),
+                    measured("missed_cleavage_pct", share, "percent"),
                     threshold(
                         ">",
                         DIG001_ABSOLUTE_PCT,
@@ -920,7 +949,7 @@ impl Checker<'_> {
                     ),
                     format!(
                         "{file}: {:.1}% of confident peptides have a missed cleavage",
-                        pct[file_id]
+                        share
                     ),
                 )
             } else if let Some(z) = z[file_id].filter(|&z| z > 3.0) {
@@ -933,7 +962,7 @@ impl Checker<'_> {
                     ),
                     format!(
                         "{file}: {:.1}% of confident peptides have a missed cleavage, {z:.1} robust standard deviations above the run's other files",
-                        pct[file_id]
+                        share
                     ),
                 )
             } else {
@@ -963,12 +992,19 @@ impl Checker<'_> {
     /// SP-ID-001: the FDR estimate rests on few decoys.
     fn few_decoys(&mut self) -> Outcome {
         let summary = &self.sources.summary;
-        let generates = config(summary)
-            .and_then(|config| config.pointer("/database/generate_decoys"))
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        if !generates {
-            return Err("no decoys were generated (see SP-ID-000)".into());
+        // Skipped only when the database had no decoys at all (the run's
+        // `database_without_decoys` warning, SP-ID-000); decoys may come from
+        // the FASTA itself with `generate_decoys: false`.
+        let without_decoys = summary
+            .get("warnings")
+            .and_then(Value::as_array)
+            .is_some_and(|warnings| {
+                warnings.iter().any(|warning| {
+                    warning.get("code").and_then(Value::as_str) == Some("database_without_decoys")
+                })
+            });
+        if without_decoys {
+            return Err("the database has no decoys (see SP-ID-000)".into());
         }
         let peptides = summary
             .pointer("/qc/digestion/total/decoy_peptides")
@@ -1073,7 +1109,7 @@ impl Checker<'_> {
 
     /// File ids in the order files appear in `qc.tsv` (or the composition
     /// table when `qc.tsv` is missing).
-    fn file_id(&self, file: &str, fallback: &Table) -> usize {
+    fn file_id(&self, file: &str, fallback: &Table) -> Option<usize> {
         let order = self.sources.qc.as_ref().unwrap_or(fallback);
         let mut seen: Vec<String> = Vec::new();
         for row in order.rows() {
@@ -1082,7 +1118,7 @@ impl Checker<'_> {
                 seen.push(name.to_string());
             }
         }
-        seen.iter().position(|name| name == file).unwrap_or(0)
+        seen.iter().position(|name| name == file)
     }
 
     /// SP-MOD-001: confident peptides hold far fewer cysteines than the
@@ -1092,8 +1128,8 @@ impl Checker<'_> {
         let composition = self.composition()?;
         let totals = observed_totals(&composition);
         let static_c = config(&self.sources.summary)
-            .and_then(|config| config.pointer("/database/static_mods/C"))
-            .and_then(Value::as_f64);
+            .and_then(|config| config.pointer("/database/static_mods"))
+            .and_then(|mods| searched_masses(mods, "C").first().copied());
         for row in file_rows(&composition) {
             if row.text("residue") != Some("C") {
                 continue;
@@ -1174,27 +1210,15 @@ impl Checker<'_> {
                 "S" | "T" | "Y" => ("phosphorylation", None),
                 _ => ("an unsearched modification", None),
             };
-            // A patch only when that mass is not already searched there.
+            // A patch only when that mass is not already searched there, in
+            // the style the configuration was recorded in.
             let suggested_change = patch
                 .filter(|(site, mass)| {
-                    !variable
-                        .get(*site)
-                        .and_then(Value::as_array)
-                        .is_some_and(|masses| {
-                            masses
-                                .iter()
-                                .filter_map(Value::as_f64)
-                                .any(|searched| (searched - mass).abs() < 0.01)
-                        })
+                    !searched_masses(&variable, site)
+                        .iter()
+                        .any(|searched| (searched - mass).abs() < 0.01)
                 })
-                .map(|(site, mass)| match variable.get(site) {
-                    Some(_) => vec![json!({
-                        "op": "add", "path": format!("/database/variable_mods/{site}/-"), "value": mass
-                    })],
-                    None => vec![json!({
-                        "op": "add", "path": format!("/database/variable_mods/{site}"), "value": [mass]
-                    })],
-                })
+                .map(|(site, mass)| add_variable_mod(&variable, site, mass))
                 .unwrap_or_default();
             let file = row.text("file").unwrap_or_default().to_string();
             self.push(Finding {
@@ -1239,11 +1263,15 @@ impl Checker<'_> {
         }
         let qc = self.qc()?.clone();
         let rows = qc.rows().collect::<Vec<_>>();
+        // Files with no MS2 at all are SP-IO-001's, and not in the reference.
         let pct = rows
             .iter()
-            .map(|row| row.number("ms2_identified_pct").unwrap_or(0.0))
+            .map(|row| {
+                row.number("ms2_identified_pct")
+                    .filter(|_| row.number("ms2_spectra").is_some_and(|count| count > 0.0))
+            })
             .collect::<Vec<_>>();
-        let z = robust_z(&pct);
+        let z = robust_z_known(&pct);
         let causes = |file: &str, findings: &[Finding]| {
             let mut codes = findings
                 .iter()
@@ -1266,12 +1294,12 @@ impl Checker<'_> {
         for (file_id, row) in rows.iter().enumerate() {
             let file = row.text("file").unwrap_or_default().to_string();
             // Files with no MS2 at all are SP-IO-001's.
-            if row.number("ms2_spectra").unwrap_or(0.0) == 0.0 {
+            let Some(rate) = pct[file_id] else {
                 continue;
-            }
-            let (measure, cut) = if pct[file_id] < 10.0 {
+            };
+            let (measure, cut) = if rate < 10.0 {
                 (
-                    measured("ms2_identified_pct", pct[file_id], "percent"),
+                    measured("ms2_identified_pct", rate, "percent"),
                     threshold(
                         "<",
                         10.0,
@@ -1301,7 +1329,7 @@ impl Checker<'_> {
                 severity: Severity::Info,
                 message: format!(
                     "{file}: {:.1}% of MS2 spectra identified at 1% FDR; {cause}",
-                    pct[file_id]
+                    rate
                 ),
                 scope: file_scope(&file, file_id),
                 measured: measure,
@@ -1339,85 +1367,197 @@ pub fn read_directory(directory: &std::path::Path) -> anyhow::Result<Sources> {
         serde_json::from_slice(&std::fs::read(&summary_path).map_err(|error| {
             anyhow::anyhow!("cannot read {}: {error}", summary_path.display())
         })?)?;
-    let table = |name: &str| {
-        std::fs::read_to_string(directory.join(name))
-            .ok()
-            .map(|text| Table::parse(&text))
+    Ok(sources_from(summary, &|name| {
+        let path = directory.join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    }))
+}
+
+/// The checks' inputs from what a run wrote: its summary, and the files of
+/// its output directory, which `locate` gives by name as a path or URL (or
+/// `None` when the run did not write that file). The run itself and `sage
+/// diagnose` both build their inputs here, from the same written files, so
+/// they reach the same findings. A file that cannot be read is missing, and
+/// the checks that need it are skipped with that reason.
+pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> Sources {
+    let text = |name: &str| {
+        let path = locate(name)?;
+        let bytes = sage_cloudpath::util::read_bytes(&path).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     };
-    let decoy_psms = decoy_psms_from_results(directory);
-    let fasta_has_contaminants = summary
-        .pointer("/provenance/metadata/fasta/path")
+    let table = |name: &str| text(name).map(|text| Table::parse(&text));
+    let decoy_psms = locate("results.sage.parquet")
+        .and_then(|path| decoy_psms_in_parquet(&path))
+        .or_else(|| text("results.sage.tsv").map(|text| decoy_psms_in_tsv(&text)));
+    // Only SP-DB-001 reads the FASTA, and only when no contaminant FASTA was
+    // searched; it is streamed from the URL the run recorded.
+    let contaminants_searched = summary
+        .pointer("/provenance/metadata/config/database/contaminant_fasta")
+        .is_some_and(|value| !value.is_null());
+    let fasta_has_contaminants = (!contaminants_searched)
+        .then(|| summary.pointer("/provenance/metadata/fasta/path"))
+        .flatten()
         .and_then(Value::as_str)
-        .and_then(|path| {
-            let path = path.strip_prefix("file://").unwrap_or(path);
-            let text = std::fs::read_to_string(path).ok()?;
-            // The accession only (the header's first word), as a run sees it.
-            Some(
-                text.lines()
-                    .filter_map(|line| line.strip_prefix('>'))
-                    .filter_map(|header| header.split_whitespace().next())
-                    .any(is_contaminant_entry),
-            )
-        });
-    Ok(Sources {
+        .and_then(fasta_has_contaminant_entry);
+    Sources {
         qc: table("qc.tsv"),
         gradient: table("qc.gradient.tsv"),
         composition: table("qc.composition.tsv"),
         summary,
         decoy_psms,
         fasta_has_contaminants,
-    })
+    }
 }
 
-/// Rank-1 decoy PSMs at spectrum q-value <= 0.01 in `results.sage.parquet`
-/// (or `results.sage.tsv`).
-fn decoy_psms_from_results(directory: &std::path::Path) -> Option<usize> {
-    let passes = |decoy: bool, rank: f64, q: f64| decoy && rank == 1.0 && q <= 0.01;
-    let parquet = directory.join("results.sage.parquet");
-    if let Ok(file) = std::fs::File::open(&parquet) {
-        use parquet::file::reader::{FileReader, SerializedFileReader};
-        use parquet::record::Field;
-        let reader = SerializedFileReader::new(file).ok()?;
-        let mut count = 0;
-        for row in reader.get_row_iter(None).ok()? {
-            let row = row.ok()?;
-            let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
-            for (name, value) in row.get_column_iter() {
-                let number = match value {
-                    Field::Int(v) => *v as f64,
-                    Field::Long(v) => *v as f64,
-                    Field::Float(v) => *v as f64,
-                    Field::Double(v) => *v,
-                    Field::Bool(v) => f64::from(u8::from(*v)),
-                    _ => continue,
-                };
-                match name.as_str() {
-                    "is_decoy" => decoy = number != 0.0,
-                    "rank" => rank = number,
-                    "spectrum_q" => q = number,
-                    _ => {}
-                }
-            }
-            count += usize::from(passes(decoy, rank, q));
+/// Whether a FASTA holds a contaminant or keratin entry, by the accession
+/// (the header's first word). Streamed; `None` when it cannot be read.
+fn fasta_has_contaminant_entry(path: &str) -> Option<bool> {
+    let mut found = false;
+    sage_cloudpath::hash::for_each_line(path, |line| {
+        if !found {
+            found = line
+                .strip_prefix('>')
+                .and_then(|header| header.split_whitespace().next())
+                .is_some_and(is_contaminant_entry);
         }
-        return Some(count);
+    })
+    .ok()?;
+    Some(found)
+}
+
+/// Rank-1 decoy PSMs at spectrum q-value <= 0.01 among the PSMs reported in
+/// `results.sage.parquet` (a local path or an object-store URL).
+fn decoy_psms_in_parquet(path: &str) -> Option<usize> {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::Field;
+    let local = std::path::Path::new(path);
+    let reader: Box<dyn FileReader> = if local.is_file() {
+        Box::new(SerializedFileReader::new(std::fs::File::open(local).ok()?).ok()?)
+    } else {
+        let bytes = sage_cloudpath::util::read_bytes(path).ok()?;
+        Box::new(SerializedFileReader::new(bytes::Bytes::from(bytes)).ok()?)
+    };
+    // Only the three columns the count needs.
+    let schema = reader.metadata().file_metadata().schema();
+    let fields = schema
+        .get_fields()
+        .iter()
+        .filter(|field| matches!(field.name(), "is_decoy" | "rank" | "spectrum_q"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if fields.len() != 3 {
+        return None;
     }
-    let text = std::fs::read_to_string(directory.join("results.sage.tsv")).ok()?;
-    let table = Table::parse(&text);
-    Some(
-        table
-            .rows()
-            .filter(|row| {
-                let decoy = matches!(row.text("is_decoy"), Some("true") | Some("1"))
-                    || row.number("label") == Some(-1.0);
-                passes(
-                    decoy,
-                    row.number("rank").unwrap_or(0.0),
-                    row.number("spectrum_q").unwrap_or(f64::INFINITY),
-                )
-            })
-            .count(),
-    )
+    let projection = parquet::schema::types::Type::group_type_builder(schema.name())
+        .with_fields(fields)
+        .build()
+        .ok()?;
+    let mut count = 0;
+    for row in reader.get_row_iter(Some(projection)).ok()? {
+        let row = row.ok()?;
+        let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
+        for (name, value) in row.get_column_iter() {
+            let number = match value {
+                Field::Int(v) => *v as f64,
+                Field::Long(v) => *v as f64,
+                Field::Float(v) => *v as f64,
+                Field::Double(v) => *v,
+                Field::Bool(v) => f64::from(u8::from(*v)),
+                _ => continue,
+            };
+            match name.as_str() {
+                "is_decoy" => decoy = number != 0.0,
+                "rank" => rank = number,
+                "spectrum_q" => q = number,
+                _ => {}
+            }
+        }
+        count += usize::from(decoy && rank == 1.0 && q <= 0.01);
+    }
+    Some(count)
+}
+
+/// The same count from `results.sage.tsv`.
+fn decoy_psms_in_tsv(text: &str) -> usize {
+    Table::parse(text)
+        .rows()
+        .filter(|row| {
+            (matches!(row.text("is_decoy"), Some("true") | Some("1"))
+                || row.number("label") == Some(-1.0))
+                && row.number("rank") == Some(1.0)
+                && row.number("spectrum_q").is_some_and(|q| q <= 0.01)
+        })
+        .count()
+}
+
+/// Masses a recorded `static_mods` or `variable_mods` section puts on a
+/// residue, in either recording style: keyed by site (`{"C": 57.02}`,
+/// `{"M": [15.99]}`, or objects with `mass`), or, when every modification is
+/// named, keyed by name (`{"Oxidation": {"mass": 15.99, "sites": ["M"]}}`).
+fn searched_masses(section: &Value, residue: &str) -> Vec<f64> {
+    fn mass_of(value: &Value) -> Option<f64> {
+        value
+            .as_f64()
+            .or_else(|| value.get("mass").and_then(Value::as_f64))
+    }
+    let Some(entries) = section.as_object() else {
+        return Vec::new();
+    };
+    let mut masses = Vec::new();
+    for (key, value) in entries {
+        let named_here = value
+            .get("sites")
+            .and_then(Value::as_array)
+            .is_some_and(|sites| sites.iter().any(|site| site.as_str() == Some(residue)));
+        if named_here {
+            masses.extend(mass_of(value));
+        } else if key == residue {
+            match value.as_array() {
+                Some(list) => masses.extend(list.iter().filter_map(mass_of)),
+                None => masses.extend(mass_of(value)),
+            }
+        }
+    }
+    masses
+}
+
+/// A JSON Patch adding a variable modification, in the section's style: a
+/// named entry when its modifications are named, else a mass on the site.
+fn add_variable_mod(section: &Value, site: &str, mass: f64) -> Vec<Value> {
+    if section.is_null() {
+        // No variable modifications recorded: the parent must be added too.
+        return vec![json!({
+            "op": "add", "path": "/database/variable_mods", "value": {site: [mass]}
+        })];
+    }
+    let entries = section.as_object();
+    let named = entries.is_some_and(|entries| {
+        !entries.is_empty() && entries.values().all(|value| value.get("sites").is_some())
+    });
+    if named {
+        let name = match site {
+            "M" => "Oxidation".to_string(),
+            "K" => "Carbamyl".to_string(),
+            _ => format!("Deamidated ({site})"),
+        };
+        return vec![json!({
+            "op": "add", "path": format!("/database/variable_mods/{name}"),
+            "value": {"mass": mass, "sites": [site]}
+        })];
+    }
+    match entries.and_then(|entries| entries.get(site)) {
+        Some(Value::Array(_)) => vec![json!({
+            "op": "add", "path": format!("/database/variable_mods/{site}/-"), "value": mass
+        })],
+        // A single entry on the site: replace it with both.
+        Some(existing) => vec![json!({
+            "op": "replace", "path": format!("/database/variable_mods/{site}"),
+            "value": [existing, mass]
+        })],
+        None => vec![json!({
+            "op": "add", "path": format!("/database/variable_mods/{site}"), "value": [mass]
+        })],
+    }
 }
 
 /// The per-file rows of `qc.composition.tsv`, without its run-level `total`

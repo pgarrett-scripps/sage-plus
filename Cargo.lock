@@ -3565,6 +3565,7 @@ version = "0.1.0-beta.23"
 dependencies = [
  "anyhow",
  "boon",
+ "bytes",
  "clap",
  "csv",
  "env_logger",
