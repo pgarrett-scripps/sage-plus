@@ -19,6 +19,10 @@ the clean maximum and the planted minimum. Severity is `warning` for a check tha
 least 80% of its planted units in at least two datasets with no false alarm, `info` otherwise.
 Confidence is (TP + 1) / (TP + FP + 2).
 
+These rates are in-sample: the thresholds were cut on these same searches, so no false alarm
+on them is true by construction, and the run-level checks rest on 2 or 3 planted runs each.
+Held-out detection and false-alarm rates come from the phase 6 benchmark.
+
 Clean data: PXD003881 (E. coli spiked into human, Orbitrap Fusion, 160-min gradients; two
 searches of 10 files), the HYE timsTOF DDA-PASEF 5-minute set (three conditions of 6 files), the
 Orbitrap HYE LFQ pair, a Lumos dual HCD/ETD run of E. coli (PXD018176), and an Arg-C Orbitrap

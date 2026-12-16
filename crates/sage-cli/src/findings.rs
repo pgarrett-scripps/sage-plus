@@ -63,8 +63,9 @@ pub struct Finding {
     /// rather than a measurement (a configuration, a run warning).
     pub measured: Option<Measured>,
     pub threshold: Option<Threshold>,
-    /// Measured precision of this check at this threshold; `null` until the
-    /// check is validated, and an unvalidated check reports `info` only.
+    /// The check's precision on its validation searches, (TP + 1) /
+    /// (TP + FP + 2). In-sample: the thresholds were cut on the same
+    /// searches. `null` for facts and for checks with no detection.
     pub confidence: Option<f64>,
     pub evidence: Vec<Evidence>,
     /// RFC 6902 JSON Patch against the run's own configuration

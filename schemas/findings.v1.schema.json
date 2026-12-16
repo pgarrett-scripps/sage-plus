@@ -155,7 +155,7 @@
           ],
           "minimum": 0,
           "maximum": 1,
-          "description": "Measured precision of the check at this threshold; null until validated"
+          "description": "The check's precision on its validation searches, (TP + 1) / (TP + FP + 2); in-sample (thresholds were cut on the same searches), not a held-out rate; null for facts and for checks with no detection"
         },
         "evidence": {
           "type": "array",

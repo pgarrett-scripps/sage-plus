@@ -42,7 +42,7 @@ Schema: [`schemas/findings.v1.schema.json`](../schemas/findings.v1.schema.json).
 | `scope` | `{"kind": "run"}` or `{"kind": "file", "file", "file_id"}`; `file_id` is the file's position in `qc.tsv` |
 | `measured` | `{name, value, unit}`: the number judged; `null` for a fact (a configuration, a run warning) |
 | `threshold` | `{op, value, basis}`; `basis` says where the cut came from |
-| `confidence` | The check's precision measured in validation, (TP + 1) / (TP + FP + 2); `null` for facts and for checks with no detection |
+| `confidence` | The check's precision on its validation searches, (TP + 1) / (TP + FP + 2); in-sample (the thresholds were cut on the same searches), not a held-out rate; `null` for facts and for checks with no detection |
 | `evidence` | Paths in the output directory, with a JSON pointer or a TSV row key and columns; never a copy of the data |
 | `suggested_change` | RFC 6902 JSON Patch against `/provenance/metadata/config`; empty when the fix is not a configuration change |
 | `requires_rerun` | Whether applying the change means searching again |
@@ -55,7 +55,7 @@ A check that caught at least 80% of its planted problems in at least two dataset
 alarm reports `warning`; one that did not (too few datasets, a low detection rate, or no detection
 at all) reports `info`. `confidence` is the rule-of-succession estimate of the check's precision,
 (TP + 1) / (TP + FP + 2) over the validation units, so a handful of clean separations does not
-claim certainty; it is `null` for a check with no detection. Findings that are facts keep their
+claim certainty. It is in-sample: measured on the searches the thresholds were cut from; it is `null` for a check with no detection. Findings that are facts keep their
 severity and have no confidence: a file with no MS2 spectra is an `error`, the three run warnings
 keep theirs, and SP-DB-001 (a configuration fact) is `info`.
 
@@ -203,7 +203,9 @@ PXD003881 (E. coli in human, Orbitrap Fusion, 20 files of 160 min), the timsTOF 
 DDA-PASEF set (18 files, three conditions), the Orbitrap HYE LFQ pair, a Lumos dual HCD/ETD run
 (PXD018176) and an Arg-C Orbitrap file. 9 searches are clean, 20 carry a planted problem, and 4
 verify problems that the clean data turned out to have. Thresholds were cut between the clean
-maximum and the planted minimum; `threshold.basis` gives both numbers. Full tables, null
+maximum and the planted minimum; `threshold.basis` gives both numbers. These rates are in-sample: the thresholds were cut on these same searches, so no false alarm on
+them is true by construction, and the run-level checks rest on 2 or 3 planted runs each.
+Held-out detection and false-alarm rates come from the phase 6 benchmark. Full tables, null
 distributions and the scripts: [benchmarks/FINDINGS_VALIDATION-2026-12.md](../benchmarks/FINDINGS_VALIDATION-2026-12.md).
 
 | Check | Planted problem | Detected | False alarms (clean units) | Severity | Confidence |
