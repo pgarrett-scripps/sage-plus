@@ -1236,3 +1236,86 @@ async fn ms1_arrays_are_not_decoded_when_the_search_reads_only_ms2() -> Result<(
     assert!(full.iter().all(|s| !s.metadata_only && s.mz.len() == 3));
     Ok(())
 }
+
+/// An mzML spectrum at `level` with two peaks and, when `mobility` is given,
+/// an `MS:1003006` array with `unit`.
+fn spectrum_with_mobility(level: u8, mobility: Option<(&[f64], &str)>) -> String {
+    let array = |accession: &str, values: &[f64], unit: &str| {
+        let bytes: Vec<u8> = values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let unit = if unit.is_empty() {
+            String::new()
+        } else {
+            format!(r#" unitAccession="{unit}""#)
+        };
+        format!(
+            r#"<binaryDataArray><cvParam accession="{accession}"{unit}/>
+            <cvParam accession="MS:1000523"/><cvParam accession="MS:1000576"/>
+            <binary>{}</binary></binaryDataArray>"#,
+            base64_of(&bytes)
+        )
+    };
+    format!(
+        r#"<mzML><run><spectrumList count="1"><spectrum id="test">
+        <cvParam accession="MS:1000511" value="{level}"/><cvParam accession="MS:1000285" value="33"/>
+        {}{}{}</spectrum></spectrumList></run></mzML>"#,
+        array("MS:1000514", &[601.0, 501.0], "MS:1000040"),
+        array("MS:1000515", &[11.0, 22.0], "MS:1000131"),
+        mobility
+            .map(|(values, unit)| array("MS:1003006", values, unit))
+            .unwrap_or_default(),
+    )
+}
+
+/// Ported from upstream Sage 3b403bb (lazear/sage#247): MS1 inverse ion
+/// mobility arrays are read; MS2 ones are ignored; a wrong length or unit is
+/// an error.
+#[tokio::test]
+async fn reads_ms1_inverse_ion_mobility_arrays() -> Result<(), MzMLError> {
+    for level in [1, 2] {
+        let xml = spectrum_with_mobility(level, Some((&[1.2, 0.9], "MS:1002814")));
+        let spectra = MzMLReader::with_file_id(0).parse(xml.as_bytes()).await?;
+        assert_eq!(spectra.len(), 1);
+        assert_eq!(spectra[0].mz, vec![601.0, 501.0]);
+        assert_eq!(spectra[0].intensity, vec![11.0, 22.0]);
+        assert_eq!(spectra[0].mobility, (level == 1).then(|| vec![1.2, 0.9]));
+    }
+    for (mobility, unit) in [
+        (&[1.2][..], "MS:1002814"),
+        (&[1.2, 0.9][..], "UO:0000028"),
+        (&[1.2, 0.9][..], ""),
+    ] {
+        let xml = spectrum_with_mobility(1, Some((mobility, unit)));
+        assert!(
+            MzMLReader::with_file_id(0)
+                .parse(xml.as_bytes())
+                .await
+                .is_err(),
+            "{} values, unit {unit:?}",
+            mobility.len()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ms1_spectrum_without_a_mobility_array_has_none() -> Result<(), MzMLError> {
+    let xml = spectrum_with_mobility(1, None);
+    let spectra = MzMLReader::with_file_id(0).parse(xml.as_bytes()).await?;
+    assert_eq!(spectra[0].mz, vec![601.0, 501.0]);
+    assert_eq!(spectra[0].mobility, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ms1_mobility_is_not_read_when_ms1_arrays_are_skipped() -> Result<(), MzMLError> {
+    let xml = spectrum_with_mobility(1, Some((&[1.2, 0.9], "MS:1002814")));
+    let mut reader = MzMLReader::with_file_id(0);
+    reader.set_decode_ms1(false);
+    let spectra = reader.parse(xml.as_bytes()).await?;
+    assert_eq!(spectra[0].mobility, None);
+    assert!(spectra[0].mz.is_empty());
+    Ok(())
+}

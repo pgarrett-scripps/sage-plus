@@ -45,6 +45,12 @@ entries are retained below for provenance.
   together" now leave out shared sequences no copy could match.
 
 ### Fixed
+- mzML and mzMLb readers keep the inverse ion mobility array (`MS:1003006`, V*s/cm^2) of MS1
+  spectra, as msconvert writes for timsTOF runs converted with `--combineIonMobilitySpectra`.
+  It was dropped, so LFQ of such a file traced MS1 features without ion mobility, unlike the same
+  run read from its `.d` folder. A mobility array of the wrong length or without V*s/cm^2 units
+  is an error. MS2 mobility arrays are still not read, and files without the array are unchanged.
+  Ported from upstream Sage 3b403bb (lazear/sage#247, by tentrillion).
 - `results.json` writes unnamed `static_mods` and `variable_mods` in site order. They are hash
   maps, so their keys came out in a different order from run to run, and two runs of the same
   configuration differed in `results.json` (for example `"^"` before `"M"` in one and after it in

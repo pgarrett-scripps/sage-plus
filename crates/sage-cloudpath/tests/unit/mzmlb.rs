@@ -160,3 +160,69 @@ fn ms1_arrays_are_not_read_when_the_search_reads_only_ms2() -> io::Result<()> {
     assert!(full.iter().all(|s| !s.metadata_only && s.mz.len() == 2));
     Ok(())
 }
+
+/// Write one centroid MS1 spectrum with peaks at 100 and 200 m/z.
+fn write_ms1_spectrum(path: &Path) -> io::Result<()> {
+    let peaks = MZPeakSetType::new(vec![
+        CentroidPeak::new(100.0, 10.0, 0),
+        CentroidPeak::new(200.0, 20.0, 1),
+    ]);
+    let arrays = BinaryArrayMap::from(&peaks);
+    let spectrum = MzDataRawSpectrum {
+        description: SpectrumDescription {
+            id: "scan=7".into(),
+            ms_level: 1,
+            signal_continuity: SignalContinuity::Centroid,
+            ..SpectrumDescription::default()
+        },
+        arrays,
+    };
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(path).create()?;
+    writer.write(&spectrum)?;
+    writer.close().map_err(io::Error::from)
+}
+
+/// mzdata's mzMLb writer cannot write an `MS:1003006` array, so the
+/// conversion is tested on the array map mzdata's reader builds for one (its
+/// mzML and mzMLb readers map `MS:1003006` to
+/// `MeanInverseReducedIonMobilityArray` with the file's unit).
+#[test]
+fn reads_ms1_inverse_ion_mobility_arrays_from_mzmlb() {
+    use mzdata::params::Unit;
+    let arrays = |values: &[f64], unit: Unit| {
+        let peaks = MZPeakSetType::new(vec![
+            CentroidPeak::new(100.0, 10.0, 0),
+            CentroidPeak::new(200.0, 20.0, 1),
+        ]);
+        let mut arrays = BinaryArrayMap::from(&peaks);
+        let mut array = DataArray::from_name_and_type(
+            &ArrayType::MeanInverseReducedIonMobilityArray,
+            BinaryDataArrayType::Float64,
+        );
+        array.extend(values).unwrap();
+        array.unit = unit;
+        arrays.add(array);
+        arrays
+    };
+    let good = arrays(&[1.2, 0.9], Unit::VoltSecondPerSquareCentimeter);
+    assert_eq!(
+        ms1_mobility(&good, 1, 2, "s").unwrap(),
+        Some(vec![1.2, 0.9])
+    );
+    assert_eq!(ms1_mobility(&good, 2, 2, "s").unwrap(), None);
+    let short = arrays(&[1.2], Unit::VoltSecondPerSquareCentimeter);
+    assert!(ms1_mobility(&short, 1, 2, "s").is_err());
+    let unitless = arrays(&[1.2, 0.9], Unit::Unknown);
+    assert!(ms1_mobility(&unitless, 1, 2, "s").is_err());
+}
+
+#[test]
+fn an_mzmlb_ms1_spectrum_without_a_mobility_array_has_none() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("none.mzMLb");
+    write_ms1_spectrum(&path)?;
+    let spectra = MzMLbReader::with_file_id(0).parse(&path)?;
+    assert_eq!(spectra[0].mz, [100.0, 200.0]);
+    assert_eq!(spectra[0].mobility, None);
+    Ok(())
+}

@@ -33,6 +33,8 @@ enum BinaryKind {
     Mz,
     Noise,
     Charge,
+    /// MS1 inverse reduced ion mobility per peak (`MS:1003006`).
+    Mobility,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -117,7 +119,16 @@ fn decode_batch(
                             spectrum.fragment_charges =
                                 Some(decode_charge_array(bytes, array.dtype)?);
                         }
+                        BinaryKind::Mobility => {
+                            spectrum.mobility = Some(decode_float_array(bytes, array.dtype)?);
+                        }
                     }
+                }
+                if spectrum.mobility.as_ref().is_some_and(|mobility| {
+                    mobility.len() != spectrum.mz.len()
+                        || mobility.len() != spectrum.intensity.len()
+                }) {
+                    return Err(MzMLError::Malformed);
                 }
                 if spectrum
                     .fragment_charges
@@ -358,6 +369,11 @@ const ISO_WINDOW_LOWER: &[u8] = b"MS:1000828";
 const ISO_WINDOW_UPPER: &[u8] = b"MS:1000829";
 
 const INVERSE_ION_MOBILITY: &[u8] = b"MS:1002815";
+/// Mean inverse reduced ion mobility array, one value per peak, as msconvert
+/// writes for timsTOF MS1 spectra with combined ion mobility.
+const INVERSE_ION_MOBILITY_ARRAY: &[u8] = b"MS:1003006";
+/// Volt-second per square centimeter.
+const UNIT_VOLT_SECOND_PER_SQUARE_CM: &[u8] = b"MS:1002814";
 
 const FILTER_STRING: &[u8] = b"MS:1000512";
 
@@ -510,6 +526,20 @@ impl MzMLReader {
                         MZ_ARRAY => binary_array = Some(BinaryKind::Mz),
                         NOISE_ARRAY => binary_array = Some(BinaryKind::Noise),
                         CHARGE_ARRAY => binary_array = Some(BinaryKind::Charge),
+                        // MS1 only: LFQ reads MS1 mobility, and an MS2 array
+                        // would be one more array to decode for nothing.
+                        INVERSE_ION_MOBILITY_ARRAY if spectrum.ms_level == 1 => {
+                            if param.unit_accession.as_deref()
+                                != Some(UNIT_VOLT_SECOND_PER_SQUARE_CM)
+                            {
+                                return Err(MzMLError::UnsupportedCV(
+                                    "an inverse ion mobility array (MS:1003006) needs \
+                                     MS:1002814 (V*s/cm^2) units"
+                                        .into(),
+                                ));
+                            }
+                            binary_array = Some(BinaryKind::Mobility);
+                        }
                         accession if numpress_name(accession).is_some() => {
                             return Err(MzMLError::UnsupportedCV(format!(
                                 "{} ({}): Sage reads zlib-compressed or uncompressed \

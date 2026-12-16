@@ -25,6 +25,43 @@ fn psi_ms(accession: u32) -> String {
     format!("MS:{accession:07}")
 }
 
+/// The MS1 inverse reduced ion mobility array (`MS:1003006`), read as the
+/// mzML reader reads it: MS1 only, in V*s/cm^2, one value per peak.
+fn ms1_mobility(
+    arrays: &mzdata::spectrum::BinaryArrayMap,
+    ms_level: u8,
+    peak_count: usize,
+    id: &str,
+) -> io::Result<Option<Vec<f32>>> {
+    use mzdata::params::Unit;
+    use mzdata::prelude::ByteArrayView;
+    use mzdata::spectrum::bindata::ArrayType;
+    if ms_level != 1 {
+        return Ok(None);
+    }
+    let Some(array) = arrays.get(&ArrayType::MeanInverseReducedIonMobilityArray) else {
+        return Ok(None);
+    };
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    if array.unit != Unit::VoltSecondPerSquareCentimeter {
+        return Err(invalid(format!(
+            "spectrum {id}: an inverse ion mobility array (MS:1003006) needs MS:1002814 (V*s/cm^2) units"
+        )));
+    }
+    let values = array.to_f64().map_err(|error| {
+        invalid(format!(
+            "spectrum {id}: inverse ion mobility array: {error}"
+        ))
+    })?;
+    if values.len() != peak_count {
+        return Err(invalid(format!(
+            "spectrum {id}: inverse ion mobility array has {} values for {peak_count} peaks",
+            values.len()
+        )));
+    }
+    Ok(Some(values.iter().map(|&value| value as f32).collect()))
+}
+
 fn normalize_fragment_charges(
     charges: &[i32],
     peak_count: usize,
@@ -153,8 +190,9 @@ impl MzMLbReader {
                 .charges()
                 .ok()
                 .and_then(|charges| normalize_fragment_charges(&charges, raw.mzs().len(), &id));
+            let mobility = ms1_mobility(&raw.arrays, ms_level, raw.mzs().len(), &id)?;
 
-            RawSpectrum {
+            Ok(RawSpectrum {
                 file_id: self.file_id,
                 ms_level,
                 id,
@@ -166,10 +204,10 @@ impl MzMLbReader {
                 mz: raw.mzs().iter().map(|value| *value as f32).collect(),
                 intensity: raw.intensities().to_vec(),
                 fragment_charges,
-                mobility: None,
+                mobility,
                 acquisition,
                 metadata_only: false,
-            }
+            })
         };
         // mzdata chooses whether to read a spectrum's arrays before it parses
         // the spectrum, and the MS level is inside it, so a search that reads
@@ -177,7 +215,7 @@ impl MzMLbReader {
         // and the arrays only for a spectrum that is not MS1. Without an index
         // there is nothing to seek to, and every spectrum is read whole.
         if self.decode_ms1 || reader.get_index().is_empty() {
-            return Ok(reader.map(convert).collect());
+            return reader.map(convert).collect();
         }
         let mut spectra = Vec::with_capacity(reader.len());
         let mut undecoded_ms1 = 0usize;
@@ -193,7 +231,7 @@ impl MzMLbReader {
             }
             reader.set_detail_level(DetailLevel::Full);
             if let Some(spectrum) = reader.get_spectrum_by_index(index) {
-                spectra.push(convert(spectrum));
+                spectra.push(convert(spectrum)?);
             }
         }
         if undecoded_ms1 > 0 {
