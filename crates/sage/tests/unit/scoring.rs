@@ -1463,3 +1463,25 @@ fn a_symmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
         );
     }
 }
+
+#[test]
+fn an_asymmetric_da_tolerance_is_mirrored_for_unknown_charge_fragments() {
+    // An unknown-charge peak read at z = 2: neutral mass is twice the peak.
+    // Da [-0.01, +0.03] is applied to the experimental value, so per charge
+    // the theoretical 500 matches peaks in [499.97, 500.01].
+    let tolerance = Tolerance::Da(-0.01, 0.03);
+    let select = |peak: f32| {
+        let query = ProcessedSpectrum {
+            masses: vec![peak],
+            intensities: vec![1.0],
+            charges: vec![1],
+            charge_is_known: vec![false],
+            ..ProcessedSpectrum::default()
+        };
+        FragmentMatchIndex::new(&query, 3)
+            .select_peak(&query, 1_000.0, 2, tolerance)
+            .is_some()
+    };
+    assert!(select(499.975));
+    assert!(!select(500.025));
+}

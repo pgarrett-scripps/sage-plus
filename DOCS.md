@@ -1343,7 +1343,8 @@ Example:
   `tolerance` take the same three forms.
   As for `precursor_tol`, the window is applied to the experimental mass: a theoretical fragment
   matches when it lies in `experimental + [lo, hi]`, in candidate selection, scoring, PTM
-  localization and immonium ions alike (`immonium.tolerance` follows the same rule). A symmetric
+  localization, immonium ions and diagnostic ions alike (`immonium.tolerance` and a
+  `diagnostic_ions` entry's `tolerance` follow the same rule). A symmetric
   tolerance is the same either way round; an asymmetric one is not. For example, a run whose
   fragments read 10 ppm high (experimental minus theoretical about +10 ppm) needs `[-20, 0]`,
   not `[0, 20]`.

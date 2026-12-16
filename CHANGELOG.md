@@ -49,7 +49,7 @@ entries are retained below for provenance.
   Candidate selection and the prefilter apply it to the experimental mass, as documented and as
   for `precursor_tol`: a theoretical fragment matches in `experimental + [lo, hi]`. Scoring
   (hyperscore, chimera, matched peaks, in-source rescue), PTM localization and immonium ions
-  applied it around the theoretical mass, so a fragment had to pass both windows and, for
+  applied it around the theoretical mass, as did diagnostic ions with their own `tolerance`, so a fragment had to pass both windows and, for
   example, `[-5, 15]` ppm acted as `[-5, 5]`. All now use the documented window. Searches with a
   symmetric `fragment_tol` (every preset) are unchanged.
 - `results.json` writes unnamed `static_mods` and `variable_mods` in site order. They are hash
