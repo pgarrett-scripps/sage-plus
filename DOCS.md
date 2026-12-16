@@ -1341,6 +1341,13 @@ Example:
 - **fragment_tol**: Required. Dictionary with "ppm", "da" or "pct" as the key, and a list of two numbers as the value. `pct` is a percentage of the
   fragment mass, so `{"pct": [-0.001, 0.001]}` is the same window as `{"ppm": [-10, 10]}`. `immonium.tolerance` and a `diagnostic_ions` entry's
   `tolerance` take the same three forms.
+  As for `precursor_tol`, the window is applied to the experimental mass: a theoretical fragment
+  matches when it lies in `experimental + [lo, hi]`, in candidate selection, scoring, PTM
+  localization, immonium ions and diagnostic ions alike (`immonium.tolerance` and a
+  `diagnostic_ions` entry's `tolerance` follow the same rule). A symmetric
+  tolerance is the same either way round; an asymmetric one is not. For example, a run whose
+  fragments read 10 ppm high (experimental minus theoretical about +10 ppm) needs `[-20, 0]`,
+  not `[0, 20]`.
   - Example: Tolerance of [-10, 10] in parts per million.
     ```json
     "fragment_tol": {

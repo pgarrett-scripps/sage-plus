@@ -45,6 +45,13 @@ entries are retained below for provenance.
   together" now leave out shared sequences no copy could match.
 
 ### Fixed
+- An asymmetric `fragment_tol` was applied with opposite signs (upstream Sage issue #256).
+  Candidate selection and the prefilter apply it to the experimental mass, as documented and as
+  for `precursor_tol`: a theoretical fragment matches in `experimental + [lo, hi]`. Scoring
+  (hyperscore, chimera, matched peaks, in-source rescue), PTM localization and immonium ions
+  applied it around the theoretical mass, as did diagnostic ions with their own `tolerance`, so a fragment had to pass both windows and, for
+  example, `[-5, 15]` ppm acted as `[-5, 5]`. All now use the documented window. Searches with a
+  symmetric `fragment_tol` (every preset) are unchanged.
 - mzML and mzMLb readers keep the inverse ion mobility array (`MS:1003006`, V*s/cm^2) of MS1
   spectra, as msconvert writes for timsTOF runs converted with `--combineIonMobilitySpectra`.
   It was dropped, so LFQ of such a file traced MS1 features without ion mobility, unlike the same

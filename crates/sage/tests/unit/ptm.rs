@@ -717,3 +717,41 @@ fn proforma_terminal_candidates_stay_plain_with_two_copies() {
         "AK[+42.010567]AK[+42.010567]AK"
     );
 }
+
+#[test]
+fn an_asymmetric_tolerance_localizes_fragments_read_low() {
+    // Every fragment reads 12 ppm low. [-5, +15] ppm is applied to the
+    // experimental mass (theoretical in experimental + [lo, hi]), so all
+    // match: both the arrangement scores and the separating ions see them.
+    let mut truth = peptide("AASAATAA");
+    truth.modifications = CompactModifications::from_sparse([(2, PHOSPHO)]);
+    let mut spectrum = synthetic_spectrum(&truth);
+    for mass in &mut spectrum.masses {
+        *mass *= 1.0 - 12e-6;
+    }
+    let potential = [
+        (ModificationSpecificity::Residue(b'S'), PHOSPHO),
+        (ModificationSpecificity::Residue(b'T'), PHOSPHO),
+    ];
+    let loc = localize(
+        &truth,
+        &spectrum,
+        &[Kind::B, Kind::Y],
+        &potential,
+        Tolerance::Ppm(-5.0, 15.0),
+        None,
+        2,
+    );
+    let m = &loc.mods[0];
+    assert_eq!(m.best_sites[0].position, 2);
+    assert!(
+        m.best_sites[0].probability > 0.9,
+        "{}",
+        m.best_sites[0].probability
+    );
+    assert!(
+        m.separating_margin > 0,
+        "separating margin {}",
+        m.separating_margin
+    );
+}

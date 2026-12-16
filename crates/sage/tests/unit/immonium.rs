@@ -332,3 +332,26 @@ fn residue_ions_off_skips_residue_ions() {
     );
     assert_eq!(evidence, ImmoniumEvidence::default());
 }
+
+#[test]
+fn an_asymmetric_tolerance_is_applied_to_the_experimental_mass() {
+    // As `fragment_tol`: a theoretical ion matches in experimental + [lo, hi],
+    // so [-5, +15] ppm accepts a peak reading 12 ppm low, not one 12 ppm high.
+    let settings = ImmoniumConfig::Enabled(true)
+        .resolve(Tolerance::Ppm(-5.0, 15.0), vec![])
+        .unwrap();
+    let theoretical = 100.0_f32;
+    let observed = |error_ppm: f32| {
+        let spectrum = ProcessedSpectrum {
+            masses: vec![theoretical * (1.0 + error_ppm / 1e6)],
+            intensities: vec![1.0],
+            charges: vec![1],
+            ..ProcessedSpectrum::default()
+        };
+        settings.observed(&spectrum, theoretical)
+    };
+    assert!(observed(-12.0));
+    assert!(!observed(12.0));
+    assert!(observed(-3.0));
+    assert!(!observed(-17.0));
+}

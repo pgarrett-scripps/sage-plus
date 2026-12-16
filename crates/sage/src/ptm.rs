@@ -940,6 +940,24 @@ fn build_variant(peptide: &Peptide, mass: f32, candidates: &[usize], chosen: &[u
     variant
 }
 
+/// Whether a peak of `spectrum` matches the theoretical fragment m/z `mz`.
+/// `fragment_tol` is applied to the experimental mass, as in the candidate
+/// lookup, so the window around the theoretical m/z is mirrored.
+pub(crate) fn fragment_observed(
+    spectrum: &ProcessedSpectrum,
+    mz: f32,
+    fragment_tol: Tolerance,
+) -> bool {
+    select_most_intense_peak(
+        &spectrum.masses,
+        &spectrum.intensities,
+        mz,
+        fragment_tol.around_theoretical(),
+        None,
+    )
+    .is_some()
+}
+
 /// Count matched site-determining ions for `variant` and the (arrangement
 /// independent) number of site-determining theoretical ion slots.
 fn score_arrangement(
@@ -983,15 +1001,7 @@ fn score_arrangement(
             for charge in 1..max_charge {
                 trials += 1;
                 let mz = ion.monoisotopic_mass / charge as f32;
-                if select_most_intense_peak(
-                    &spectrum.masses,
-                    &spectrum.intensities,
-                    mz,
-                    fragment_tol,
-                    None,
-                )
-                .is_some()
-                {
+                if fragment_observed(spectrum, mz, fragment_tol) {
                     matched += 1;
                 }
             }
@@ -1013,16 +1023,7 @@ fn separating_matches(
 ) -> (u32, u32) {
     let matches = |mass: f32| {
         (1..max_charge)
-            .filter(|&charge| {
-                select_most_intense_peak(
-                    &spectrum.masses,
-                    &spectrum.intensities,
-                    mass / charge as f32,
-                    fragment_tol,
-                    None,
-                )
-                .is_some()
-            })
+            .filter(|&charge| fragment_observed(spectrum, mass / charge as f32, fragment_tol))
             .count() as u32
     };
     let (mut a_hits, mut b_hits) = (0u32, 0u32);

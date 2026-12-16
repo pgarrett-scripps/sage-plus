@@ -35,3 +35,20 @@ fn empty_spectrum_has_no_hits() {
     assert!(find_ions(&default_ions(), &[], &[]).is_empty());
     assert!(find_ions(&default_ions(), &[204.0867], &[0.0]).is_empty());
 }
+
+#[test]
+fn an_asymmetric_tolerance_is_applied_to_the_experimental_mz() {
+    // As `fragment_tol`: the ion matches when it lies in experimental + [lo, hi],
+    // so [-5, +15] ppm accepts a peak 12 ppm low and rejects one 12 ppm high.
+    let ion = DiagnosticIon {
+        name: "HexNAc".into(),
+        mz: 204.0867,
+        tolerance: Some(Tolerance::Ppm(-5.0, 15.0)),
+    };
+    let at = |error_ppm: f32| ion.mz * (1.0 + error_ppm / 1e6);
+    assert_eq!(
+        find_ions(std::slice::from_ref(&ion), &[at(-12.0)], &[1.0]).len(),
+        1
+    );
+    assert!(find_ions(std::slice::from_ref(&ion), &[at(12.0)], &[1.0]).is_empty());
+}

@@ -288,7 +288,9 @@ impl ImmoniumSettings {
     /// Whether a singly charged peak lies within tolerance of the neutral
     /// `mass` in the processed spectrum.
     fn observed(&self, spectrum: &ProcessedSpectrum, mass: f32) -> bool {
-        let (low, high) = self.tolerance.bounds(mass);
+        // The tolerance is applied to the experimental mass; this window is
+        // around the theoretical `mass`.
+        let (low, high) = self.tolerance.around_theoretical().bounds(mass);
         let start = spectrum.masses.partition_point(|&value| value < low);
         (start..spectrum.masses.len())
             .take_while(|&peak| spectrum.masses[peak] <= high)

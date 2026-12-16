@@ -100,6 +100,9 @@ impl FragmentMatchIndex {
         charge: u8,
         tolerance: Tolerance,
     ) -> Option<usize> {
+        // `tolerance` is applied to the experimental mass; the window here is
+        // around the theoretical `neutral_mass`.
+        let tolerance = tolerance.around_theoretical();
         let scaled_tolerance = match tolerance {
             Tolerance::Da(lo, hi) => Tolerance::Da(lo * charge as f32, hi * charge as f32),
             _ => tolerance,

@@ -113,3 +113,38 @@ fn composition_sums_carbon_and_sulfur() {
     let empty: Composition = std::iter::empty().sum();
     assert_eq!((empty.carbon, empty.sulfur), (0, 0));
 }
+
+#[test]
+fn around_theoretical_mirrors_the_window_and_keeps_symmetric_ones() {
+    assert_eq!(
+        Tolerance::Ppm(-5.0, 15.0).around_theoretical(),
+        Tolerance::Ppm(-15.0, 5.0)
+    );
+    assert_eq!(
+        Tolerance::Da(-0.02, 0.0).around_theoretical(),
+        Tolerance::Da(-0.0, 0.02)
+    );
+    assert_eq!(
+        Tolerance::Pct(-0.001, 0.002).around_theoretical(),
+        Tolerance::Pct(-0.002, 0.001)
+    );
+    for symmetric in [
+        Tolerance::Ppm(-10.0, 10.0),
+        Tolerance::Da(-0.02, 0.02),
+        Tolerance::Pct(-0.001, 0.001),
+    ] {
+        assert_eq!(symmetric.around_theoretical(), symmetric);
+    }
+    // Applied around the theoretical mass, it accepts exactly the experimental
+    // masses whose own window holds the theoretical one (Da: exact).
+    let (theoretical, tolerance) = (500.0_f32, Tolerance::Da(-0.004, 0.012));
+    for experimental in [499.990, 499.995, 500.003, 500.005] {
+        assert_eq!(
+            tolerance
+                .around_theoretical()
+                .contains(theoretical, experimental),
+            tolerance.contains(experimental, theoretical),
+            "experimental {experimental}"
+        );
+    }
+}

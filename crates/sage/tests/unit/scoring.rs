@@ -1396,3 +1396,92 @@ fn feature_keeps_fragment_detail_boxed() {
     let feature = Feature::default();
     assert!(feature.fragments.is_none());
 }
+
+/// Whether the fragment-index lookup, the scoring matcher (hyperscore,
+/// chimera, matched peaks) and the PTM localization matcher accept one
+/// experimental fragment at `error_ppm` (experimental minus theoretical)
+/// from a theoretical y ion, under `fragment_tol`.
+fn fragment_accepted(fragment_tol: Tolerance, error_ppm: f32) -> (bool, bool, bool) {
+    let builder = Builder {
+        generate_decoys: Some(false),
+        ..Builder::default()
+    };
+    let parameters = builder.make_parameters().expect("valid test configuration");
+    let peptides = parameters.peptides_from_tsv("sequence\nPEPTIDEGAVLKR\n");
+    let peptide = peptides[0].clone();
+    let database = parameters.build_from_peptides(peptides);
+    let theoretical = IonSeries::new(&peptide, Kind::Y)
+        .map(|ion| ion.monoisotopic_mass)
+        .nth(5)
+        .unwrap();
+    let experimental = theoretical * (1.0 + error_ppm / 1e6);
+
+    let lookup = database
+        .query(peptide.monoisotopic, Tolerance::Da(-0.5, 0.5), fragment_tol)
+        .page_search(experimental)
+        .any(|fragment| (fragment.fragment_mz - theoretical).abs() < 1e-3);
+    let query = ProcessedSpectrum {
+        masses: vec![experimental],
+        intensities: vec![1.0],
+        charges: vec![1],
+        charge_is_known: vec![true],
+        ..ProcessedSpectrum::default()
+    };
+    let scoring = FragmentMatchIndex::new(&query, 2)
+        .select_peak(&query, theoretical, 1, fragment_tol)
+        .is_some();
+    let localization = crate::ptm::fragment_observed(&query, theoretical, fragment_tol);
+    (lookup, scoring, localization)
+}
+
+/// Sage #256: `fragment_tol` is applied to the experimental mass (a
+/// theoretical fragment matches in `experimental + [lo, hi]`, as for
+/// `precursor_tol`), in the candidate lookup, scoring and PTM localization
+/// alike. With [-5, +15] ppm a fragment reading 12 ppm low (experimental -
+/// theoretical = -12 ppm) matches everywhere and one 12 ppm high nowhere.
+#[test]
+fn an_asymmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
+    let tolerance = Tolerance::Ppm(-5.0, 15.0);
+    for (error_ppm, inside) in [(-12.0, true), (12.0, false), (-3.0, true), (-17.0, false)] {
+        assert_eq!(
+            fragment_accepted(tolerance, error_ppm),
+            (inside, inside, inside),
+            "fragment at {error_ppm:+} ppm (lookup, scoring, localization), fragment_tol [-5, +15] ppm"
+        );
+    }
+}
+
+/// With a symmetric tolerance the three agree, inside and outside it.
+#[test]
+fn a_symmetric_fragment_tolerance_is_one_window_in_lookup_and_scoring() {
+    let tolerance = Tolerance::Ppm(-15.0, 15.0);
+    for (error_ppm, inside) in [(12.0, true), (-12.0, true), (18.0, false), (-18.0, false)] {
+        assert_eq!(
+            fragment_accepted(tolerance, error_ppm),
+            (inside, inside, inside),
+            "fragment at {error_ppm:+} ppm, fragment_tol [-15, +15] ppm"
+        );
+    }
+}
+
+#[test]
+fn an_asymmetric_da_tolerance_is_mirrored_for_unknown_charge_fragments() {
+    // An unknown-charge peak read at z = 2: neutral mass is twice the peak.
+    // Da [-0.01, +0.03] is applied to the experimental value, so per charge
+    // the theoretical 500 matches peaks in [499.97, 500.01].
+    let tolerance = Tolerance::Da(-0.01, 0.03);
+    let select = |peak: f32| {
+        let query = ProcessedSpectrum {
+            masses: vec![peak],
+            intensities: vec![1.0],
+            charges: vec![1],
+            charge_is_known: vec![false],
+            ..ProcessedSpectrum::default()
+        };
+        FragmentMatchIndex::new(&query, 3)
+            .select_peak(&query, 1_000.0, 2, tolerance)
+            .is_some()
+    };
+    assert!(select(499.975));
+    assert!(!select(500.025));
+}

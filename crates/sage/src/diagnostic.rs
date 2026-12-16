@@ -91,7 +91,9 @@ pub fn find_ions(ions: &[DiagnosticIon], mz: &[f32], intensity: &[f32]) -> Vec<D
     ions.iter()
         .enumerate()
         .filter_map(|(index, ion)| {
-            let (low, high) = ion.tolerance().bounds(ion.mz);
+            // The tolerance is applied to the experimental m/z, as for
+            // `fragment_tol`; this window is around the theoretical `ion.mz`.
+            let (low, high) = ion.tolerance().around_theoretical().bounds(ion.mz);
             let start = mz.partition_point(|&value| value < low);
             let best = (start..mz.len())
                 .take_while(|&peak| mz[peak] <= high)
