@@ -3668,9 +3668,9 @@ dependencies = [
 
 [[package]]
 name = "sage-plus-tdf"
-version = "0.2.4"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15454e5f9173016939c9fa77264e75a04f14536eaead57164564079a6109d508"
+checksum = "befd6e0f5c2952d93dc1bddc659421530a9827ef4c86034d8d06f0cf3921dbc9"
 dependencies = [
  "lzf",
  "parquet",
