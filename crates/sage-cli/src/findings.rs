@@ -385,8 +385,9 @@ const DB005_MINOR_PCT: f64 = 10.0;
 const DB005_ONE_PEPTIDE_PCT: f64 = 50.0;
 /// Gly-Gly remnant on K (Unimod 121), and two carbamidomethyl groups.
 const GLY_GLY: f64 = 114.042927;
-/// SP-MOD-007: Gly-Gly lysine PSMs needed before the pattern is judged.
-const MOD007_MIN_PSMS: usize = 30;
+/// SP-MOD-007: distinct Gly-Gly lysine peptides needed before the pattern
+/// is judged.
+const MOD007_MIN_SITES: usize = 30;
 /// SP-MOD-007: a share of Gly-Gly on the first residue this high or higher
 /// is reported.
 const MOD007_FIRST_PCT: f64 = 50.0;
@@ -2014,7 +2015,7 @@ impl Checker<'_> {
     /// is read as Gly-Gly on an N-terminal K; genuine Gly-Gly blocks the
     /// cleavage at its K and sits inside the peptide. Judged by the site
     /// pattern only, when Gly-Gly on K is searched; needs
-    /// [`MOD007_MIN_PSMS`] Gly-Gly PSMs.
+    /// [`MOD007_MIN_SITES`] distinct Gly-Gly peptides.
     fn over_alkylation(&mut self) -> Outcome {
         let database = config(&self.sources.summary)
             .and_then(|config| config.get("database"))
@@ -2036,7 +2037,9 @@ impl Checker<'_> {
         let is_gg = |label: &str| {
             label_mass(label, &database).is_some_and(|mass| (mass - GLY_GLY).abs() < 0.01)
         };
-        let (mut total, mut first) = (0usize, 0usize);
+        // Distinct Gly-Gly peptidoforms, each counted once however many PSMs
+        // it has; the value says whether it sits on the first residue.
+        let mut sites: BTreeMap<&str, bool> = BTreeMap::new();
         for psm in psms {
             let modified = peptide_modifications(&psm.peptide);
             if !modified
@@ -2045,20 +2048,20 @@ impl Checker<'_> {
             {
                 continue;
             }
-            total += 1;
             // The first residue, after an N-terminal modification if any.
             let body = match psm.peptide.strip_prefix('[') {
                 Some(rest) => rest.split_once("]-").map(|(_, body)| body).unwrap_or(rest),
                 None => psm.peptide.as_str(),
             };
-            if let Some(label) = body
+            let on_first = body
                 .strip_prefix("K[")
                 .and_then(|rest| rest.split(']').next())
-            {
-                first += usize::from(is_gg(label));
-            }
+                .is_some_and(is_gg);
+            sites.insert(psm.peptide.as_str(), on_first);
         }
-        if total < MOD007_MIN_PSMS {
+        let total = sites.len();
+        let first = sites.values().filter(|&&on_first| on_first).count();
+        if total < MOD007_MIN_SITES {
             return Ok(());
         }
         let share = 100.0 * first as f64 / total as f64;
@@ -2070,10 +2073,10 @@ impl Checker<'_> {
             title: "Gly-Gly sites look like over-alkylation".into(),
             severity: Severity::Info,
             message: format!(
-                "{first} of {total} Gly-Gly (+114.0429) lysine PSMs ({share:.0}%) have it on the peptide's first residue; genuine Gly-Gly blocks cleavage at its K and sits inside the peptide, so this is consistent with over-alkylation: two carbamidomethyl groups on the N-terminal amine have the same mass (C4H6N2O2) and cannot be told apart by mass"
+                "{first} of {total} distinct Gly-Gly (+114.0429) lysine peptides ({share:.0}%) have it on the peptide's first residue; genuine Gly-Gly blocks cleavage at its K, so it mostly sits inside the peptide (a first-residue K needs a cleavage just before it), and this share is consistent with over-alkylation: two carbamidomethyl groups on the N-terminal amine have the same mass (C4H6N2O2) and cannot be told apart by mass"
             ),
             scope: run_scope(),
-            measured: measured("gly_gly_on_first_residue", share, "%"),
+            measured: measured("gly_gly_peptides_on_first_residue", share, "%"),
             threshold: threshold(
                 ">=",
                 MOD007_FIRST_PCT,

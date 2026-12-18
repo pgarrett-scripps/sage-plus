@@ -1915,3 +1915,27 @@ fn co_isolation_is_not_judged_in_a_dia_run() {
     sources.summary["provenance"]["metadata"]["config"]["dia"] = json!({"mode": "pseudo"});
     assert!(codes(&run(&sources), "SP-ID-007").is_empty());
 }
+
+#[test]
+fn gly_gly_is_judged_on_distinct_sites_not_psms() {
+    // 60 PSMs of 3 first-residue Gly-Gly peptides and 20 internal ones: by
+    // PSMs 75% are first-residue, by distinct sites 3 of 23, too few to judge.
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"M": [15.994915], "K": [114.042927]});
+    for (n, psm) in sources
+        .psms
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|psm| !psm.peptide.contains('['))
+        .enumerate()
+    {
+        if n < 60 {
+            psm.peptide = format!("K[+114.0429]PEPTIDE{}R", n % 3);
+        } else if n < 80 {
+            psm.peptide = format!("PEPK[+114.0429]TIDE{n}R");
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-007").is_empty());
+}

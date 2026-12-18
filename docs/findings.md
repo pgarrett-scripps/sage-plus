@@ -200,11 +200,12 @@ was detected; it is meant for heavy chemical artefacts (an iodine reagent can de
 ### SP-MOD-007
 
 **Gly-Gly sites look like over-alkylation.** When Gly-Gly on K (+114.0429) is searched, the
-confident PSMs carrying it are counted, and the share with it on the peptide's first residue
-reported when it reaches 50% (at least 30 such PSMs). Two carbamidomethyl groups on a peptide's
-N-terminal amine are isobaric with Gly-Gly (both C4H6N2O2), so over-alkylation by iodoacetamide is
-read as Gly-Gly on an N-terminal K, while genuine Gly-Gly blocks trypsin at its K and sits inside
-the peptide. Mass cannot separate them; only the site pattern is judged, and the message says
+distinct modified peptides carrying it in the confident PSMs are counted (each once, however many
+PSMs it has), and the share with it on the peptide's first residue reported when it reaches 50%
+(at least 30 distinct peptides). Two carbamidomethyl groups on a peptide's N-terminal amine are
+isobaric with Gly-Gly (both C4H6N2O2), so over-alkylation by iodoacetamide is read as Gly-Gly on an
+N-terminal K, while genuine Gly-Gly blocks trypsin at its K and so mostly sits inside the peptide
+(a first-residue K needs a cleavage just before it, which happens but rarely dominates). Mass cannot separate them; only the site pattern is judged, and the message says
 "consistent with". A Gly-Gly given by name is recognized by its recorded mass. The cut is a
 convention: `info`, no confidence. Evidence: the results table (`peptide`). Fix: none from the
 configuration; check the alkylation step (iodoacetamide amount, time, temperature).
