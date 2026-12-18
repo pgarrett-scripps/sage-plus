@@ -388,6 +388,9 @@ const GLY_GLY: f64 = 114.042927;
 /// SP-MOD-007: distinct Gly-Gly lysine peptides needed before the pattern
 /// is judged.
 const MOD007_MIN_SITES: usize = 30;
+/// SP-MOD-007: a Gly-Gly site is its K and up to this many residues
+/// (itself included) from there.
+const MOD007_SITE_CONTEXT: usize = 7;
 /// SP-MOD-007: a share of Gly-Gly on the first residue this high or higher
 /// is reported.
 const MOD007_FIRST_PCT: f64 = 50.0;
@@ -435,6 +438,35 @@ const NEAR_ISOBARIC: &[(&str, f64)] = &[
     ("phosphorylation called sulfation", 0.009509),
     ("sulfation called phosphorylation", -0.009509),
 ];
+
+/// The residue modifications written in a peptide, as (index in the
+/// unmodified sequence, residue, label); terminal ones are left out.
+fn residue_modifications(peptide: &str) -> Vec<(usize, char, String)> {
+    let mut found = Vec::new();
+    let mut residues = 0usize;
+    let mut last = None;
+    let mut previous = None;
+    let mut chars = peptide.chars();
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let label = chars.by_ref().take_while(|&c| c != ']').collect::<String>();
+            // `PEP-[mod]` is the C-terminus; `[mod]-PEP`, the N-terminus,
+            // has no residue before it.
+            let terminal = previous == Some('-');
+            if let (Some((index, residue)), false) = (last, terminal) {
+                found.push((index, residue, label));
+            }
+            previous = Some(']');
+        } else {
+            if c.is_ascii_uppercase() {
+                last = Some((residues, c));
+                residues += 1;
+            }
+            previous = Some(c);
+        }
+    }
+    found
+}
 
 /// The modifications written in a peptide (`PEPM[+15.9949]K`,
 /// `[+42.0106]-PEP`, `M[Oxidation]`), as (site, label): the residue, or
@@ -499,14 +531,30 @@ impl Mixture {
     }
 }
 
-/// At most `limit` values, taken evenly from `values`.
+/// At most `limit` values: a random sample without replacement, from a
+/// fixed seed so a run's findings are reproducible.
+/// Random, not an even stride, so an input whose order alternates between
+/// populations keeps them all.
 fn thinned(values: &[f64], limit: usize) -> Vec<f64> {
     if values.len() <= limit {
         return values.to_vec();
     }
-    (0..limit)
-        .map(|n| values[n * values.len() / limit])
-        .collect()
+    // SplitMix64.
+    let mut state: u64 = 0x5eed_5a9e_f1d1_9600;
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    // A partial Fisher-Yates shuffle picks `limit` distinct indices.
+    let mut indices = (0..values.len()).collect::<Vec<_>>();
+    for n in 0..limit {
+        let pick = n + (next() % (values.len() - n) as u64) as usize;
+        indices.swap(n, pick);
+    }
+    indices[..limit].iter().map(|&n| values[n]).collect()
 }
 
 /// The mixture fit stops after this many EM passes at most.
@@ -2037,27 +2085,24 @@ impl Checker<'_> {
         let is_gg = |label: &str| {
             label_mass(label, &database).is_some_and(|mass| (mass - GLY_GLY).abs() < 0.01)
         };
-        // Distinct Gly-Gly peptidoforms, each counted once however many PSMs
-        // it has; the value says whether it sits on the first residue.
-        let mut sites: BTreeMap<&str, bool> = BTreeMap::new();
+        // Gly-Gly sites, each counted once however many PSMs and
+        // peptidoforms show it. A site is its K in context: the first
+        // protein and the K with up to six residues after it (the protein
+        // position is not in the results). A site is on the first residue
+        // when every peptide that shows it has it there.
+        let mut sites: BTreeMap<(&str, String), bool> = BTreeMap::new();
         for psm in psms {
-            let modified = peptide_modifications(&psm.peptide);
-            if !modified
-                .iter()
-                .any(|(site, label)| site == "K" && is_gg(label))
-            {
-                continue;
+            let protein = psm.proteins.split(';').next().unwrap_or_default();
+            let stripped = psm.stripped.as_bytes();
+            for (index, residue, label) in residue_modifications(&psm.peptide) {
+                if residue != 'K' || !is_gg(&label) || index >= stripped.len() {
+                    continue;
+                }
+                let end = (index + MOD007_SITE_CONTEXT).min(stripped.len());
+                let context = String::from_utf8_lossy(&stripped[index..end]).into_owned();
+                let on_first = sites.entry((protein, context)).or_insert(true);
+                *on_first &= index == 0;
             }
-            // The first residue, after an N-terminal modification if any.
-            let body = match psm.peptide.strip_prefix('[') {
-                Some(rest) => rest.split_once("]-").map(|(_, body)| body).unwrap_or(rest),
-                None => psm.peptide.as_str(),
-            };
-            let on_first = body
-                .strip_prefix("K[")
-                .and_then(|rest| rest.split(']').next())
-                .is_some_and(is_gg);
-            sites.insert(psm.peptide.as_str(), on_first);
         }
         let total = sites.len();
         let first = sites.values().filter(|&&on_first| on_first).count();
@@ -3056,6 +3101,21 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
 /// by (file, apex retention time, intensity), and those credited to more
 /// than one peptide. `None` without the columns.
 fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFeatures> {
+    lfq_features_in_passes(reader, LFQ_ROWS_PER_PASS)
+}
+
+/// SP-QNT-004: `lfq.parquet` rows hashed per pass at most, so the hashes
+/// held at once stay near 16 bytes times this (128 MB) however large the
+/// table.
+const LFQ_ROWS_PER_PASS: usize = 8_000_000;
+
+/// [`lfq_features`], hashing at most about `rows_per_pass` rows per pass:
+/// pass `p` of `n` keeps only the features whose key hash is `p` modulo
+/// `n`, so each pass holds about a 1/n share.
+fn lfq_features_in_passes(
+    reader: &dyn parquet::file::reader::FileReader,
+    rows_per_pass: usize,
+) -> Option<LfqFeatures> {
     use std::hash::{Hash, Hasher};
     let hash = |value: &dyn Fn(&mut std::hash::DefaultHasher)| {
         let mut hasher = std::hash::DefaultHasher::new();
@@ -3065,24 +3125,30 @@ fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFea
     let key_hash = |file: &str, apex: f64, intensity: f64| {
         hash(&|h| (file, apex.to_bits(), intensity.to_bits()).hash(h))
     };
-    // First pass: 16 bytes per quantified target feature (its key's hash and
+    // Hashing passes: 16 bytes per quantified target feature (its key's hash and
     // its peptide's), never the text, so a large multi-file LFQ table does
     // not have to fit in memory.
-    let mut pairs = Vec::new();
-    each_lfq_feature(reader, &mut |peptide, file, apex, intensity| {
-        pairs.push((key_hash(file, apex, intensity), hash(&|h| peptide.hash(h))));
-    })?;
-    pairs.sort_unstable();
-    pairs.dedup();
+    let rows = usize::try_from(reader.metadata().file_metadata().num_rows()).unwrap_or(0);
+    let passes = rows.div_ceil(rows_per_pass.max(1)).max(1) as u64;
     let mut features = 0;
     let mut colliding = std::collections::HashSet::new();
-    for run in pairs.chunk_by(|a, b| a.0 == b.0) {
-        features += 1;
-        if run.len() > 1 {
-            colliding.insert(run[0].0);
+    for pass in 0..passes {
+        let mut pairs = Vec::new();
+        each_lfq_feature(reader, &mut |peptide, file, apex, intensity| {
+            let key = key_hash(file, apex, intensity);
+            if key % passes == pass {
+                pairs.push((key, hash(&|h| peptide.hash(h))));
+            }
+        })?;
+        pairs.sort_unstable();
+        pairs.dedup();
+        for run in pairs.chunk_by(|a, b| a.0 == b.0) {
+            features += 1;
+            if run.len() > 1 {
+                colliding.insert(run[0].0);
+            }
         }
     }
-    drop(pairs);
     // Second pass: the text of the shared features only.
     let mut shared: BTreeMap<(String, u64, u64), std::collections::BTreeSet<String>> =
         BTreeMap::new();

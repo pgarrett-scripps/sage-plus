@@ -1442,8 +1442,10 @@ fn gly_gly_sites_on_n_terminal_lysines_are_reported_as_possible_over_alkylation(
         {
             if n < first {
                 psm.peptide = format!("K[+114.0429]PEPTIDE{n}R");
+                psm.stripped = format!("KPEPTIDE{n}R");
             } else if n < first + internal {
                 psm.peptide = format!("PEPK[+114.0429]TIDE{n}R");
+                psm.stripped = format!("PEPKTIDE{n}R");
             }
         }
         sources
@@ -1934,8 +1936,12 @@ fn gly_gly_is_judged_on_distinct_sites_not_psms() {
     {
         if n < 60 {
             psm.peptide = format!("K[+114.0429]PEPTIDE{}R", n % 3);
+            psm.stripped = format!("KPEPTIDE{}R", n % 3);
+            psm.proteins = format!("sp|Q{:05}|P{}_HUMAN", n % 3, n % 3);
         } else if n < 80 {
             psm.peptide = format!("PEPK[+114.0429]TIDE{n}R");
+            psm.stripped = format!("PEPKTIDE{n}R");
+            psm.proteins = format!("sp|R{n:05}|P{n}_HUMAN");
         }
     }
     assert!(codes(&run(&sources), "SP-MOD-007").is_empty());
@@ -1957,4 +1963,109 @@ fn contaminant_entries_merged_into_the_fasta_are_not_a_species() {
     );
     sources.psms = Some(psms);
     assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+}
+
+#[test]
+fn a_thinned_sample_keeps_both_alternating_populations() {
+    // 10,000 errors alternating between 0 and 8 ppm: an even stride of 2
+    // would keep only one of them.
+    let values = (0..10_000)
+        .map(|n| if n % 2 == 0 { 0.0 } else { 8.0 })
+        .collect::<Vec<_>>();
+    let sample = thinned(&values, 5000);
+    assert_eq!(sample.len(), 5000);
+    let high = sample.iter().filter(|&&v| v > 4.0).count();
+    assert!((2250..2750).contains(&high), "{high}");
+    // Seeded: the same input gives the same sample.
+    assert_eq!(sample, thinned(&values, 5000));
+    // A short input is kept whole, in order.
+    assert_eq!(thinned(&values[..10], 5000), values[..10].to_vec());
+}
+
+#[test]
+fn gly_gly_is_judged_on_sites_not_peptide_strings() {
+    // 20 first-residue sites, each seen as two peptidoforms (oxidized M, or
+    // a missed cleavage running on past the site's context), and 5 internal
+    // sites: 45 peptides but 25 sites, fewer than the 30 needed.
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"M": [15.994915], "K": [114.042927]});
+    for (n, psm) in sources
+        .psms
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|psm| !psm.peptide.contains('['))
+        .enumerate()
+    {
+        let site = n / 2;
+        if n < 40 {
+            psm.stripped = format!("KPEMTIDE{site}R");
+            psm.proteins = format!("sp|Q{site:05}|P{site}_HUMAN");
+            if n % 4 == 1 {
+                psm.peptide = format!("K[+114.0429]PEM[+15.9949]TIDE{site}R");
+            } else if n % 4 == 3 {
+                psm.stripped = format!("KPEMTIDE{site}RAAK");
+                psm.peptide = format!("K[+114.0429]PEMTIDE{site}RAAK");
+            } else {
+                psm.peptide = format!("K[+114.0429]PEMTIDE{site}R");
+            }
+        } else if n < 45 {
+            psm.stripped = format!("PEPKTIDE{n}R");
+            psm.proteins = format!("sp|R{n:05}|P{n}_HUMAN");
+            psm.peptide = format!("PEPK[+114.0429]TIDE{n}R");
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-007").is_empty());
+}
+
+#[test]
+fn lfq_features_read_in_several_passes_match_one() {
+    let directory = TempDir::new("lfq-passes");
+    let names = (0..40).map(|n| format!("PEPTIDE{n}K")).collect::<Vec<_>>();
+    let others = (0..40).map(|n| format!("OTHER{n}R")).collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    for n in 0..40 {
+        rows.push((
+            names[n].as_str(),
+            "a.mzML",
+            n as f32,
+            1000.0 + n as f64,
+            false,
+        ));
+        if n < 12 {
+            rows.push((
+                others[n].as_str(),
+                "a.mzML",
+                n as f32,
+                1000.0 + n as f64,
+                false,
+            ));
+        }
+    }
+    let path = directory.path().join("lfq.parquet");
+    write_lfq_parquet(&path, &rows);
+    let reader =
+        parquet::file::reader::SerializedFileReader::new(std::fs::File::open(&path).unwrap())
+            .unwrap();
+    let one = lfq_features_in_passes(&reader, usize::MAX).unwrap();
+    // One row per pass bound: the 52 rows are split over many passes.
+    let many = lfq_features_in_passes(&reader, 1).unwrap();
+    assert_eq!(one.features, 40);
+    assert_eq!(one.shared.len(), 12);
+    assert_eq!(many.features, one.features);
+    assert_eq!(many.shared, one.shared);
+}
+
+#[test]
+fn residue_modifications_are_placed_on_the_unmodified_sequence() {
+    let found = residue_modifications("[+42.0106]-K[+114.0429]PEM[+15.9949]K-[-0.9840]");
+    assert_eq!(
+        found,
+        vec![
+            (0, 'K', "+114.0429".to_string()),
+            (3, 'M', "+15.9949".to_string()),
+        ]
+    );
+    assert!(residue_modifications("PEPTIDEK").is_empty());
 }

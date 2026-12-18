@@ -200,9 +200,11 @@ was detected; it is meant for heavy chemical artefacts (an iodine reagent can de
 ### SP-MOD-007
 
 **Gly-Gly sites look like over-alkylation.** When Gly-Gly on K (+114.0429) is searched, the
-distinct modified peptides carrying it in the confident PSMs are counted (each once, however many
-PSMs it has), and the share with it on the peptide's first residue reported when it reaches 50%
-(at least 30 distinct peptides). Two carbamidomethyl groups on a peptide's N-terminal amine are
+distinct Gly-Gly sites in the confident PSMs are counted, each once however many PSMs and
+peptidoforms show it, and the share with it on the peptide's first residue reported when it reaches
+50% (at least 30 sites). The results do not give the protein position, so a site is the first
+protein with the modified K and up to six residues after it; a site is on the first residue when
+every peptide that shows it has it there. Two carbamidomethyl groups on a peptide's N-terminal amine are
 isobaric with Gly-Gly (both C4H6N2O2), so over-alkylation by iodoacetamide is read as Gly-Gly on an
 N-terminal K, while genuine Gly-Gly blocks trypsin at its K and so mostly sits inside the peptide
 (a first-residue K needs a cleavage just before it, which happens but rarely dominates). Mass cannot separate them; only the site pattern is judged, and the message says
@@ -223,7 +225,7 @@ by more than the reference's robust spread (1.4826 x MAD, at least 1 ppm); (b) t
 when a two-component Gaussian mixture fits better than one by a BIC of 10, the smaller component
 holds at least 10% and the components are separated (Ashman's D above 2), and the reference does
 not show the same two populations (a lock mass lost for part of the run splits every PSM, not one
-modification's). Mixtures are fitted to at most 5,000 errors (thinned evenly), stopping when the
+modification's). Mixtures are fitted to at most 5,000 errors (a random sample from a fixed seed), stopping when the
 fit stops improving. The second population's signed offset (observed minus calculated) is put in
 Da from its own PSMs' masses and matched, within twice its spread (at least 0.002 Da), against a
 short table of near-isobaric confusions: the unmodified peptide's 13C peak called deamidated
