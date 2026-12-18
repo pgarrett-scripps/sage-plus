@@ -1867,28 +1867,29 @@ impl Checker<'_> {
             .as_ref()
             .ok_or_else(|| "the results table could not be read".to_string())?;
         // Static modifications are written into every peptide they apply to:
-        // they belong to the reference, not to a group of their own.
-        let statics = config(&self.sources.summary)
-            .and_then(|config| config.pointer("/database/static_mods"))
-            .and_then(Value::as_object)
-            .map(|mods| {
-                mods.iter()
-                    .filter_map(|(site, mass)| {
-                        let site = match site.as_str() {
-                            "^" | "[" => "N-term".to_string(),
-                            "$" | "]" => "C-term".to_string(),
-                            other => other.to_string(),
-                        };
-                        Some((site, mass.as_f64()?))
-                    })
-                    .collect::<Vec<_>>()
+        // they belong to the reference, not to a group of their own. Their
+        // entries may be by site (`"C": 57.02`) or named (`"Carbamidomethyl":
+        // {"mass", "sites"}`), and peptides may carry a mass or the name.
+        let database = config(&self.sources.summary)
+            .and_then(|config| config.get("database"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let statics = modification_entries(database.get("static_mods").unwrap_or(&Value::Null))
+            .into_iter()
+            .map(|(site, mass)| {
+                let site = match site.chars().next() {
+                    Some('^' | '[') => "N-term".to_string(),
+                    Some('$' | ']') => "C-term".to_string(),
+                    _ => site,
+                };
+                (site, mass)
             })
-            .unwrap_or_default();
+            .collect::<Vec<_>>();
         let variable = |peptide: &str| {
             peptide_modifications(peptide)
                 .into_iter()
                 .filter(|(site, label)| {
-                    let mass = label.trim_start_matches('+').parse::<f64>().ok();
+                    let mass = label_mass(label, &database);
                     !statics.iter().any(|(static_site, static_mass)| {
                         static_site == site && mass.is_some_and(|m| (m - static_mass).abs() < 0.005)
                     })

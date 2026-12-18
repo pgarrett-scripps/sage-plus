@@ -1,0 +1,3 @@
+file	target_peptides	decoy_peptides	peptides	missed_cleavages_0	missed_cleavages_1	missed_cleavages_2_plus	semi_n	semi_c	non_enzymatic	missed_cleavage_pct	semi_n_pct	semi_c_pct	non_enzymatic_pct
+LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d	7222	72	7150	6722	408	20	0	0	0	5.986	0.000	0.000	0.000
+total	7222	72	7150	6722	408	20	0	0	0	5.986	0.000	0.000	0.000

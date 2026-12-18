@@ -1,0 +1,3 @@
+file	confident_precursors	charge_1_pct	charge_2_pct	charge_3_pct	charge_4_plus_pct	charge_unknown_pct	peak_width	peak_width_kind	quantified_precursors	transferred_precursors	transferred_pct
+LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d	10381	0.077	80.975	17.127	1.821	0.000	0.0087	lfq_median_fwhm	6953	0	0.000
+total	10381	0.077	80.975	17.127	1.821	0.000			6953	0	0.000
