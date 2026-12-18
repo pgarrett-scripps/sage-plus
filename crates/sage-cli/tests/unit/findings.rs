@@ -1392,3 +1392,54 @@ fn a_second_population_is_reported_only_when_it_is_separate() {
         found[0].message
     );
 }
+
+#[test]
+fn gly_gly_sites_on_n_terminal_lysines_are_reported_as_possible_over_alkylation() {
+    // 60 Gly-Gly K PSMs, 40 of them on the peptide's first residue.
+    let with_gg = |first: usize, internal: usize| {
+        let mut sources = sources();
+        sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+            json!({"M": [15.994915], "K": [114.042927]});
+        let psms = sources.psms.as_mut().unwrap();
+        for (n, psm) in psms
+            .iter_mut()
+            .filter(|psm| !psm.peptide.contains('['))
+            .enumerate()
+        {
+            if n < first {
+                psm.peptide = format!("K[+114.0429]PEPTIDE{n}R");
+            } else if n < first + internal {
+                psm.peptide = format!("PEPK[+114.0429]TIDE{n}R");
+            }
+        }
+        sources
+    };
+    let found = codes(&run(&with_gg(40, 20)), "SP-MOD-007");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info);
+    let share = found[0].measured.as_ref().unwrap().value;
+    assert!((66.0..67.0).contains(&share), "{share}");
+    assert!(
+        found[0].message.contains("consistent with"),
+        "{}",
+        found[0].message
+    );
+    // Mostly internal: what Gly-Gly does (it blocks the cleavage at its K).
+    assert!(codes(&run(&with_gg(10, 50)), "SP-MOD-007").is_empty());
+    // Too few to judge.
+    assert!(codes(&run(&with_gg(20, 5)), "SP-MOD-007").is_empty());
+    // Gly-Gly not searched (a heavy-K label is): nothing to judge.
+    assert!(codes(&run(&sources()), "SP-MOD-007").is_empty());
+    let mut unsearched = with_gg(40, 20);
+    unsearched.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"K": [8.014199]});
+    assert!(codes(&run(&unsearched), "SP-MOD-007").is_empty());
+    // A named Gly-Gly modification is recognized by its recorded mass.
+    let mut named = with_gg(40, 20);
+    named.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"GlyGly": {"mass": 114.042927, "sites": ["K"]}});
+    for psm in named.psms.as_mut().unwrap() {
+        psm.peptide = psm.peptide.replace("[+114.0429]", "[GlyGly]");
+    }
+    assert_eq!(codes(&run(&named), "SP-MOD-007").len(), 1);
+}

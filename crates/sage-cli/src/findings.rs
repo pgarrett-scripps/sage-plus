@@ -299,6 +299,7 @@ const CHECKS: &[&str] = &[
     "SP-MOD-001",
     "SP-MOD-002",
     "SP-MOD-009",
+    "SP-MOD-007",
     "SP-ID-002",
     "SP-MASS-005",
     "SP-MASS-006",
@@ -347,6 +348,27 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// Gly-Gly remnant on K (Unimod 121), and two carbamidomethyl groups.
+const GLY_GLY: f64 = 114.042927;
+/// SP-MOD-007: Gly-Gly lysine PSMs needed before the pattern is judged.
+const MOD007_MIN_PSMS: usize = 30;
+/// SP-MOD-007: a share of Gly-Gly on the first residue this high or higher
+/// is reported.
+const MOD007_FIRST_PCT: f64 = 50.0;
+
+/// The mass of a modification label as written in a peptide: a signed
+/// number (`+114.0429`), or the name of a recorded named modification.
+fn label_mass(label: &str, database: &Value) -> Option<f64> {
+    label.parse::<f64>().ok().or_else(|| {
+        ["static_mods", "variable_mods"].iter().find_map(|section| {
+            let entry = database.get(*section)?.get(label)?;
+            entry
+                .as_f64()
+                .or_else(|| entry.get("mass").and_then(Value::as_f64))
+        })
+    })
+}
+
 /// SP-MOD-009: PSMs a modification, and the unmodified reference, need.
 const MOD009_MIN_PSMS: usize = 50;
 /// SP-MOD-009: the reference spread is at least this, so a very tight run
@@ -550,6 +572,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-MOD-001" => checker.cysteine_depleted(),
             "SP-MOD-002" => checker.residue_depleted(),
             "SP-MOD-009" => checker.modification_mass_populations(),
+            "SP-MOD-007" => checker.over_alkylation(),
             "SP-ID-002" => checker.low_identification(),
             "SP-MASS-005" => checker.fragment_tolerance_fits_analyzer(),
             "SP-MASS-006" => checker.mass_drift(),
@@ -1786,6 +1809,91 @@ impl Checker<'_> {
                 docs: docs("SP-MOD-009"),
             });
         }
+        Ok(())
+    }
+
+    /// SP-MOD-007: Gly-Gly on K concentrated on the peptide's first
+    /// residue. Two carbamidomethyl groups on a peptide's N-terminal amine
+    /// (+114.0429, C4H6N2O2) are isobaric with Gly-Gly, so over-alkylation
+    /// is read as Gly-Gly on an N-terminal K; genuine Gly-Gly blocks the
+    /// cleavage at its K and sits inside the peptide. Judged by the site
+    /// pattern only, when Gly-Gly on K is searched; needs
+    /// [`MOD007_MIN_PSMS`] Gly-Gly PSMs.
+    fn over_alkylation(&mut self) -> Outcome {
+        let database = config(&self.sources.summary)
+            .and_then(|config| config.get("database"))
+            .ok_or_else(|| "the run's configuration was not recorded".to_string())?
+            .clone();
+        let searched = ["static_mods", "variable_mods"].iter().any(|section| {
+            modification_entries(database.get(*section).unwrap_or(&Value::Null))
+                .iter()
+                .any(|(site, mass)| site == "K" && (mass - GLY_GLY).abs() < 0.01)
+        });
+        if !searched {
+            return Ok(());
+        }
+        let psms = self
+            .sources
+            .psms
+            .as_ref()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        let is_gg = |label: &str| {
+            label_mass(label, &database).is_some_and(|mass| (mass - GLY_GLY).abs() < 0.01)
+        };
+        let (mut total, mut first) = (0usize, 0usize);
+        for psm in psms {
+            let modified = peptide_modifications(&psm.peptide);
+            if !modified
+                .iter()
+                .any(|(site, label)| site == "K" && is_gg(label))
+            {
+                continue;
+            }
+            total += 1;
+            // The first residue, after an N-terminal modification if any.
+            let body = match psm.peptide.strip_prefix('[') {
+                Some(rest) => rest.split_once("]-").map(|(_, body)| body).unwrap_or(rest),
+                None => psm.peptide.as_str(),
+            };
+            if let Some(label) = body
+                .strip_prefix("K[")
+                .and_then(|rest| rest.split(']').next())
+            {
+                first += usize::from(is_gg(label));
+            }
+        }
+        if total < MOD007_MIN_PSMS {
+            return Ok(());
+        }
+        let share = 100.0 * first as f64 / total as f64;
+        if share < MOD007_FIRST_PCT {
+            return Ok(());
+        }
+        self.push(Finding {
+            code: "SP-MOD-007".into(),
+            title: "Gly-Gly sites look like over-alkylation".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{first} of {total} Gly-Gly (+114.0429) lysine PSMs ({share:.0}%) have it on the peptide's first residue; genuine Gly-Gly blocks cleavage at its K and sits inside the peptide, so this is consistent with over-alkylation: two carbamidomethyl groups on the N-terminal amine have the same mass (C4H6N2O2) and cannot be told apart by mass"
+            ),
+            scope: run_scope(),
+            measured: measured("gly_gly_on_first_residue", share, "%"),
+            threshold: threshold(
+                ">=",
+                MOD007_FIRST_PCT,
+                "convention: Gly-Gly lysines are mostly internal (they are missed cleavages); not cut from data",
+            ),
+            confidence: None,
+            evidence: vec![Evidence {
+                path: self.results_table(),
+                pointer: None,
+                row: None,
+                columns: vec!["peptide".into()],
+            }],
+            suggested_change: Vec::new(),
+            requires_rerun: false,
+            docs: docs("SP-MOD-007"),
+        });
         Ok(())
     }
 

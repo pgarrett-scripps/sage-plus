@@ -197,6 +197,18 @@ oxidation out of the search moved M only from -0.50 to -0.55 in these data, so n
 was detected; it is meant for heavy chemical artefacts (an iodine reagent can deplete M more than
 9-fold). Evidence: `qc.composition.tsv` row. Fix: search the modification.
 
+### SP-MOD-007
+
+**Gly-Gly sites look like over-alkylation.** When Gly-Gly on K (+114.0429) is searched, the
+confident PSMs carrying it are counted, and the share with it on the peptide's first residue
+reported when it reaches 50% (at least 30 such PSMs). Two carbamidomethyl groups on a peptide's
+N-terminal amine are isobaric with Gly-Gly (both C4H6N2O2), so over-alkylation by iodoacetamide is
+read as Gly-Gly on an N-terminal K, while genuine Gly-Gly blocks trypsin at its K and sits inside
+the peptide. Mass cannot separate them; only the site pattern is judged, and the message says
+"consistent with". A Gly-Gly given by name is recognized by its recorded mass. The cut is a
+convention: `info`, no confidence. Evidence: the results table (`peptide`). Fix: none from the
+configuration; check the alkylation step (iodoacetamide amount, time, temperature).
+
 ### SP-MOD-009
 
 **A modification's PSMs show a shifted or second mass population.** For each modification written
