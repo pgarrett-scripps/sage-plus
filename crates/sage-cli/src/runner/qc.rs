@@ -84,6 +84,9 @@ pub struct SpectrumCensus {
     /// [`GRADIENT_BINS`] equal-width bins over `rt_start..=rt_end`; empty
     /// when the file held no spectra.
     pub bins: Vec<GradientBinCensus>,
+    /// Spectra of MS level 2 or above by the mass analyzer that recorded
+    /// them (`unknown` when the file does not say).
+    pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
 }
 
 /// One retention-time bin of a file's acquisition.
@@ -164,6 +167,10 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
             level if level >= 2 => {
                 census.ms2_spectra += 1;
                 bin.ms2_acquired += 1;
+                *census
+                    .ms2_by_analyzer
+                    .entry(spectrum.acquisition.analyzer)
+                    .or_default() += 1;
             }
             // MS level 0 is not a spectrum either side of this counts.
             _ => {}
@@ -194,6 +201,26 @@ pub struct QcRunStats {
     /// `qc.chromatography.tsv`.
     #[serde(default)]
     pub chromatography: ChromatographyRunStats,
+    /// MS2 spectra of each file by mass analyzer, from the census taken when
+    /// the file was read; absent when no file was read (and in summaries
+    /// written before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquisition: Option<AcquisitionRunStats>,
+}
+
+/// What each file acquired, by mass analyzer.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AcquisitionRunStats {
+    /// In file order.
+    pub files: Vec<AcquisitionFileStats>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AcquisitionFileStats {
+    pub file: String,
+    /// MS2 spectra (MS level 2 and above) by the analyzer that recorded
+    /// them: `orbitrap`, `astral`, `tof`, `ion_trap`, `other`, `unknown`.
+    pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
 }
 
 /// Charge-state shares, peak width and quantification counts per file.
@@ -564,6 +591,23 @@ impl Runner {
             .lock()
             .expect("file QC lock")
             .insert(file_id, qc);
+    }
+
+    /// Each read file's MS2 spectra by mass analyzer; `None` when no file
+    /// was read.
+    pub(super) fn acquisition_stats(&self, filenames: &[String]) -> Option<AcquisitionRunStats> {
+        let file_qc = self.file_qc.lock().expect("file QC lock");
+        let files = filenames
+            .iter()
+            .enumerate()
+            .filter_map(|(file_id, file)| {
+                Some(AcquisitionFileStats {
+                    file: file.clone(),
+                    ms2_by_analyzer: file_qc.get(&file_id)?.census.ms2_by_analyzer.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        (!files.is_empty()).then_some(AcquisitionRunStats { files })
     }
 
     /// The narrow MS1 scans each file had left out; `None` when none had.

@@ -599,6 +599,38 @@
             "total"
           ]
         },
+        "acquisition": {
+          "description": "MS2 spectra of each file by the mass analyzer that recorded them, counted when the file is read. Absent in summaries written before it existed.",
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "ms2_by_analyzer": {
+                    "type": "object",
+                    "description": "Spectra of MS level 2 and above by analyzer: orbitrap, astral, tof, ion_trap, other, unknown.",
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "required": [
+                  "file",
+                  "ms2_by_analyzer"
+                ]
+              }
+            }
+          },
+          "required": [
+            "files"
+          ]
+        },
         "chromatography": {
           "type": "object",
           "description": "Charge states, peak width and quantification counts per file; the same rows as qc.chromatography.tsv.",

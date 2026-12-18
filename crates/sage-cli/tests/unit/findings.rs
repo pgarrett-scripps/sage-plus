@@ -22,7 +22,11 @@ fn summary() -> Value {
                 {"file": "b.mzML", "peptides": 5000, "missed_cleavage_pct": 5.5}
             ],
             "total": {"decoy_peptides": 400}
-        }},
+        },
+        "acquisition": {"files": [
+            {"file": "a.mzML", "ms2_by_analyzer": {"orbitrap": 20000}},
+            {"file": "b.mzML", "ms2_by_analyzer": {"orbitrap": 21000}}
+        ]}},
         "provenance": {"metadata": {"config": {
             "precursor_tol": {"ppm": [-10.0, 10.0]},
             "fragment_tol": {"ppm": [-20.0, 20.0]},
@@ -880,4 +884,55 @@ fn a_tmt_search_is_told_reporter_impurities_are_not_corrected() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].severity, Severity::Info);
     assert!(found[0].message.contains("Tmt16"), "{}", found[0].message);
+}
+
+#[test]
+fn a_fragment_tolerance_that_does_not_fit_the_analyzer_is_reported() {
+    let mut sources = sources();
+    // Orbitrap MS2 at +-20 ppm: fits.
+    assert!(codes(&run(&sources), "SP-MASS-005").is_empty());
+    // Ion-trap MS2 in one file searched at +-20 ppm.
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_by_analyzer"] =
+        json!({"ion_trap": 15000, "unknown": 2});
+    let found = codes(&run(&sources), "SP-MASS-005");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].scope.file_id, Some(1));
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 20.0);
+    assert!(
+        found[0].message.contains("15000 ion-trap"),
+        "{}",
+        found[0].message
+    );
+    // The run also has Orbitrap MS2, so one window cannot suit both: no patch.
+    assert!(found[0].suggested_change.is_empty());
+    // An all-ion-trap run gets the Da window.
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"ion_trap": 9000});
+    let found = codes(&run(&sources), "SP-MASS-005");
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/fragment_tol", "value": {"da": [-0.5, 0.5]}})]
+    );
+    // An accurate analyzer searched with a wide Da window.
+    sources.summary["qc"]["acquisition"]["files"] = json!([
+        {"file": "a.mzML", "ms2_by_analyzer": {"astral": 30000}}
+    ]);
+    sources.summary["provenance"]["metadata"]["config"]["fragment_tol"] =
+        json!({"da": [-0.5, 0.5]});
+    let found = codes(&run(&sources), "SP-MASS-005");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/fragment_tol", "value": {"ppm": [-20.0, 20.0]}})]
+    );
+    // A summary written before the block existed: skipped.
+    sources.summary["qc"]
+        .as_object_mut()
+        .unwrap()
+        .remove("acquisition");
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-005"));
 }

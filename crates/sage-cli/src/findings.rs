@@ -274,6 +274,7 @@ const CHECKS: &[&str] = &[
     "SP-MOD-001",
     "SP-MOD-002",
     "SP-ID-002",
+    "SP-MASS-005",
     "SP-ID-008",
     "SP-ID-009",
     "SP-IO-006",
@@ -319,6 +320,12 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-MASS-005: an ion trap's fragment window below this many ppm (ion-trap
+/// fragment errors are tenths of a Da: 300 ppm at m/z 1000 is 0.3 Da).
+const MASS005_ION_TRAP_PPM: f64 = 100.0;
+/// SP-MASS-005: an accurate analyzer's fragment window of this many Da or
+/// more (100 ppm at m/z 1000; such analyzers need about 20 ppm).
+const MASS005_ACCURATE_DA: f64 = 0.1;
 
 struct Checker<'a> {
     sources: &'a Sources,
@@ -349,6 +356,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-MOD-001" => checker.cysteine_depleted(),
             "SP-MOD-002" => checker.residue_depleted(),
             "SP-ID-002" => checker.low_identification(),
+            "SP-MASS-005" => checker.fragment_tolerance_fits_analyzer(),
             "SP-ID-008" => checker.rows_are_not_identifications(),
             "SP-ID-009" => checker.search_space(),
             "SP-IO-006" => checker.mobility_not_used(),
@@ -1186,6 +1194,112 @@ impl Checker<'_> {
             requires_rerun: true,
             docs: docs("SP-DB-001"),
         });
+        Ok(())
+    }
+
+    /// SP-MASS-005: the fragment tolerance does not fit the analyzer that
+    /// recorded a file's MS2 spectra: an ion trap searched with a ppm window
+    /// under [`MASS005_ION_TRAP_PPM`], or an Orbitrap, Astral or TOF with a
+    /// Da window of [`MASS005_ACCURATE_DA`] or more.
+    fn fragment_tolerance_fits_analyzer(&mut self) -> Outcome {
+        let summary = &self.sources.summary;
+        let files = summary
+            .pointer("/qc/acquisition/files")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                "run-summary.json does not record MS2 spectra by analyzer".to_string()
+            })?;
+        let tolerance = config(summary)
+            .and_then(|config| config.get("fragment_tol"))
+            .ok_or_else(|| "the run's configuration was not recorded".to_string())?;
+        let half_width = |unit: &str| {
+            let window = tolerance.get(unit)?.as_array()?;
+            Some(
+                window
+                    .first()?
+                    .as_f64()?
+                    .abs()
+                    .max(window.get(1)?.as_f64()?.abs()),
+            )
+        };
+        let (ppm, da) = (half_width("ppm"), half_width("da"));
+        let counts = |entry: &Value| -> Vec<(String, u64)> {
+            entry
+                .get("ms2_by_analyzer")
+                .and_then(Value::as_object)
+                .map(|counts| {
+                    counts
+                        .iter()
+                        .filter_map(|(analyzer, n)| Some((analyzer.clone(), n.as_u64()?)))
+                        .filter(|(_, n)| *n > 0)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let accurate = |analyzer: &str| matches!(analyzer, "orbitrap" | "astral" | "tof");
+        // A patch only when every MS2 spectrum of the run is of one kind:
+        // one fragment window cannot suit an ion trap and an Orbitrap both.
+        let kinds = files
+            .iter()
+            .flat_map(&counts)
+            .filter(|(analyzer, _)| analyzer != "unknown")
+            .map(|(analyzer, _)| accurate(&analyzer))
+            .collect::<std::collections::BTreeSet<_>>();
+        let qc = self.sources.qc.clone();
+        for entry in &files {
+            let file = entry
+                .get("file")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            for (analyzer, spectra) in counts(entry) {
+                let (measure, cut, problem, window) = match (ppm, da) {
+                    (Some(ppm), _) if analyzer == "ion_trap" && ppm < MASS005_ION_TRAP_PPM => (
+                        measured("fragment_tol_half_width", ppm, "ppm"),
+                        threshold("<", MASS005_ION_TRAP_PPM, "convention: ion-trap fragment m/z errors are tenths of a Da, hundreds of ppm; not cut from data"),
+                        format!("{spectra} ion-trap MS2 spectra were searched with a +-{ppm} ppm fragment window; ion-trap fragment m/z errors are tenths of a Da, so most true fragment matches fall outside it"),
+                        json!({"da": [-0.5, 0.5]}),
+                    ),
+                    (_, Some(da)) if accurate(&analyzer) && da >= MASS005_ACCURATE_DA => (
+                        measured("fragment_tol_half_width", da, "Da"),
+                        threshold(">=", MASS005_ACCURATE_DA, "convention: Orbitrap, Astral and TOF fragments are accurate to about 20 ppm (0.02 Da at m/z 1000); not cut from data"),
+                        format!("{spectra} {} MS2 spectra were searched with a +-{da} Da fragment window; this analyzer measures fragments to about 20 ppm, so the wide window lets random peaks match and weakens scores", analyzer.replace('_', " ")),
+                        json!({"ppm": [-20.0, 20.0]}),
+                    ),
+                    _ => continue,
+                };
+                let file_id = qc.as_ref().and_then(|qc| self.file_id(&file, qc));
+                self.push(Finding {
+                    code: "SP-MASS-005".into(),
+                    title: "The fragment tolerance does not fit the mass analyzer".into(),
+                    severity: Severity::Info,
+                    message: format!(
+                        "{file}: {problem}{}",
+                        if kinds.len() > 1 {
+                            "; the run mixes ion-trap and accurate-analyzer MS2, which one fragment window cannot suit, so search them separately"
+                        } else {
+                            ""
+                        }
+                    ),
+                    scope: file_scope(&file, file_id),
+                    measured: measure,
+                    threshold: cut,
+                    confidence: None,
+                    evidence: vec![
+                        pointer_evidence("/qc/acquisition/files"),
+                        pointer_evidence("/provenance/metadata/config/fragment_tol"),
+                    ],
+                    suggested_change: if kinds.len() == 1 {
+                        vec![json!({"op": "replace", "path": "/fragment_tol", "value": window})]
+                    } else {
+                        Vec::new()
+                    },
+                    requires_rerun: true,
+                    docs: docs("SP-MASS-005"),
+                });
+            }
+        }
         Ok(())
     }
 

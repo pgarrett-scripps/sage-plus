@@ -947,6 +947,7 @@ impl Runner {
                 composition: composition.run_stats(),
                 chromatography,
                 modifications,
+                acquisition: self.acquisition_stats(&filenames),
             },
             output_paths,
             peak_rss_bytes,

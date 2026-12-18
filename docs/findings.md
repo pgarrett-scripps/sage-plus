@@ -208,6 +208,20 @@ Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's
 (tryptic data searched as Arg-C kept 13% identified; clean files go as low as 16.7%). Evidence:
 `qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
 
+### SP-MASS-005
+
+**The fragment tolerance does not fit the mass analyzer.** A file's MS2 spectra were recorded
+by an ion trap and searched with a ppm fragment window under 100 ppm (ion-trap fragment m/z
+errors are tenths of a Da, 300 ppm at m/z 1000), or by an Orbitrap, Astral or TOF analyzer and
+searched with a Da window of 0.1 Da or more (they measure fragments to about 20 ppm). Read from
+`run-summary.json` `qc.acquisition` (MS2 spectra by analyzer, counted when the file is read) and
+the configured `fragment_tol`; spectra whose analyzer the file does not state are not judged,
+and summaries written before `qc.acquisition` existed skip the check. The cuts are conventions,
+not cut from data, and the check is not validated: `info`, no confidence. Evidence:
+`/qc/acquisition/files`, `/provenance/metadata/config/fragment_tol`. Fix: `fragment_tol`
+`{"da": [-0.5, 0.5]}` for ion-trap MS2 or `{"ppm": [-20, 20]}` for accurate MS2; when one run
+mixes both, no patch is given, since one window cannot suit both: search them separately.
+
 ### SP-ID-008
 
 **Rows of the results table are not identifications.** `results.sage.parquet` (or `.tsv`) holds

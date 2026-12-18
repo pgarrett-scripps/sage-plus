@@ -457,6 +457,7 @@ fn identification_fixture() -> IdentificationFileStats {
             rt_end: 10.0,
             ms1_read: true,
             bins: vec![GradientBinCensus::default(); 10],
+            ..Default::default()
         },
         psms: 40,
         ms2_identified: 40,
@@ -805,4 +806,39 @@ fn a_definition_without_a_name_is_labelled_by_its_site_rule_and_mass() {
         }),
         "Acetyl"
     );
+}
+
+#[test]
+fn census_counts_ms2_spectra_by_mass_analyzer() {
+    use sage_core::spectrum::{AcquisitionGroup, MassAnalyzer};
+    let by = |ms_level: u8, analyzer: MassAnalyzer| RawSpectrum {
+        ms_level,
+        acquisition: AcquisitionGroup {
+            analyzer,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let census = census(&[
+        by(1, MassAnalyzer::Orbitrap),
+        by(2, MassAnalyzer::Orbitrap),
+        by(2, MassAnalyzer::IonTrap),
+        by(2, MassAnalyzer::IonTrap),
+        by(3, MassAnalyzer::IonTrap),
+        by(2, MassAnalyzer::Unknown),
+    ]);
+    assert_eq!(
+        census.ms2_by_analyzer.into_iter().collect::<Vec<_>>(),
+        [
+            (MassAnalyzer::Unknown, 1),
+            (MassAnalyzer::Orbitrap, 1),
+            (MassAnalyzer::IonTrap, 3)
+        ]
+    );
+    let block = serde_json::to_value(AcquisitionFileStats {
+        file: "a.raw".into(),
+        ms2_by_analyzer: [(MassAnalyzer::IonTrap, 3)].into_iter().collect(),
+    })
+    .unwrap();
+    assert_eq!(block["ms2_by_analyzer"]["ion_trap"], 3);
 }
