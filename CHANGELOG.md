@@ -53,6 +53,15 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- Reading spectra, from an audit of the readers: isolation windows are placed where the file's
+  isolation target puts them, not around the selected m/z (mzML, mzMLb, Thermo; wide-window
+  searches); an annotated charge of 0 (mzML, MGF `CHARGE=0+`) is an unknown charge; an SPS-MS3
+  scan without a precursor m/z keeps its link to the MS2 scan; a truncated or malformed mzML, an
+  unreadable mzMLb spectrum, and m/z and intensity arrays of different lengths are errors instead
+  of a shorter search or a panic; mzMLb drift time and FAIMS compensation voltage are no longer
+  read as 1/K0; an mzMLb spectrum without arrays no longer panics; diaPASEF `Window` splitting
+  covers the windows each piece overlaps, and `Even` splitting keeps the remainder scans.
+- Two input files with the same file name, which the outputs could not tell apart, are an error.
 - Selected ion monitoring (SIM) and zoom MS1 scans are no longer treated as full MS1 scans. They
   were added to label-free quantification like any MS1 scan, so a precursor a SIM or zoom scan
   covered gained a second sample: on an Orbitrap run with SIM-like +-5 m/z scans inserted around

@@ -864,6 +864,7 @@ impl Input {
             .iter()
             .map(|s| sage_cloudpath::to_url(s))
             .collect::<Result<Vec<_>, _>>()?;
+        reject_same_file_names(&mzml_paths)?;
 
         let output_directory = match self.output_directory {
             Some(path) => {
@@ -1169,6 +1170,28 @@ const REQUIRED_SNIPPETS: [(&str, &str); 3] = [
 /// space: `static_mods`, `ion_kinds`, and, when a FASTA is digested, the
 /// enzyme's `cleave_at`, `restrict`, `missed_cleavages` and
 /// `semi_enzymatic`. A peptide-list-only search needs no enzyme.
+/// The outputs name each input file by its file name alone, so two inputs
+/// with the same name (`/conditionA/run.mzML`, `/conditionB/run.mzML`)
+/// would be indistinguishable in every table: an error, before any search.
+fn reject_same_file_names(paths: &[url::Url]) -> anyhow::Result<()> {
+    let mut seen: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+    for url in paths {
+        let name = sage_cloudpath::filename(url).unwrap_or_else(|| url.as_str());
+        seen.entry(name.to_string()).or_default().push(url.as_str());
+    }
+    let clashes = seen
+        .iter()
+        .filter(|(_, urls)| urls.len() > 1)
+        .map(|(name, urls)| format!("{name} ({})", urls.join(", ")))
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        clashes.is_empty(),
+        "input files share a file name, which the outputs use to tell them apart; give them distinct names (a symbolic link resolves to the name it points to): {}",
+        clashes.join("; ")
+    );
+    Ok(())
+}
+
 fn validate_required_settings(database: &Builder) -> anyhow::Result<()> {
     let mut missing = Vec::new();
     let mut blocks = Vec::new();

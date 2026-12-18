@@ -1130,3 +1130,39 @@ fn a_variant_fasta_refuses_an_empty_fasta_path_and_a_peptide_list() {
         "{error}"
     );
 }
+
+#[test]
+fn inputs_with_the_same_file_name_are_rejected() {
+    // /conditionA/run.mzML and /conditionB/run.mzML would both be written
+    // as run.mzML in every output: one sample's rows mixed with another's.
+    let output = std::env::temp_dir().join(format!(
+        "sage-cli-same-name-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut input = base_search_space(serde_json::json!({ "fasta": "test.fasta" }));
+    input.output_directory = Some(output.to_string_lossy().into_owned());
+    let mut paths = Vec::new();
+    for (condition, name) in [
+        ("conditionA", "run.mzML"),
+        ("conditionB", "run.mzML"),
+        ("conditionB", "other.mzML"),
+    ] {
+        let directory = output.join(condition);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(name), "").unwrap();
+        paths.push(directory.join(name).to_string_lossy().into_owned());
+    }
+    input.mzml_paths = Some(paths);
+    let error = input.build().err().expect("same file names are an error");
+    let _ = std::fs::remove_dir_all(&output);
+    let message = format!("{error:#}");
+    assert!(message.contains("run.mzML"), "{message}");
+    assert!(
+        message.contains("conditionA") && message.contains("conditionB"),
+        "{message}"
+    );
+}
