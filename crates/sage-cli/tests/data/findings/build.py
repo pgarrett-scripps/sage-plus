@@ -25,4 +25,8 @@ for name in sorted(os.listdir(src)):
     elif name in ("results.sage.parquet", "lfq.parquet"):
         columns = RESULTS if name.startswith("results") else LFQ
         table = pq.read_table(path, columns=[c for c in columns if c in pq.read_schema(path).names])
+        # The provenance metadata records input paths too.
+        metadata = {key: home.sub("/data/", value.decode()).encode()
+                    for key, value in (table.schema.metadata or {}).items()}
+        table = table.replace_schema_metadata(metadata)
         pq.write_table(table, os.path.join(dest, name), compression="zstd", compression_level=19)

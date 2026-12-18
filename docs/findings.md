@@ -475,7 +475,7 @@ minimum of 10 proteins; SP-QNT-007 0 of 200). Unit tests of each check's edge ca
 | SP-DIG-001 | `sp_dig_001_fires_on_most_peptides_missing_a_cleavage` | `sp_dig_001_does_not_fire_on_the_lumos_run` | — |
 | SP-ID-000 | `sp_id_000_fires_on_a_run_without_decoys` | `sp_id_000_does_not_fire_on_the_lumos_run` | — |
 | SP-ID-001 | `sp_id_001_fires_on_few_decoy_peptides` | `sp_id_001_does_not_fire_on_the_lumos_run` | — |
-| SP-ID-002 | `sp_id_002_fires_on_a_replicate_with_few_identifications` | `sp_id_002_does_not_fire_on_lumos_replicates` | — |
+| SP-ID-002 | `sp_id_002_fires_on_a_replicate_with_few_identifications`<br>`sp_id_002_is_an_error_when_the_run_identified_nothing`<br>`sp_id_002_is_a_warning_when_one_replicate_identified_nothing` | `sp_id_002_does_not_fire_on_lumos_replicates`<br>`sp_id_002_does_not_fire_on_the_lumos_or_timstof_run` | — |
 | SP-ID-003 | `sp_id_003_fires_on_a_model_fallback` | `sp_id_003_does_not_fire_on_the_lumos_run` | — |
 | SP-ID-007 | `sp_id_007_fires_on_co_isolated_spectra_left_unsearched` | `sp_id_007_does_not_fire_on_the_lumos_run` | — |
 | SP-ID-008 | `sp_id_008_fires_on_the_lumos_run` | `sp_id_008_does_not_fire_when_the_rows_are_the_identifications` | — |
@@ -484,10 +484,12 @@ minimum of 10 proteins; SP-QNT-007 0 of 200). Unit tests of each check's edge ca
 | SP-IO-002 | `sp_io_002_fires_on_a_gradient_outage` | `sp_io_002_does_not_fire_on_the_lumos_run` | — |
 | SP-IO-005 | `sp_io_005_fires_on_excluded_sim_scans` | `sp_io_005_does_not_fire_on_the_lumos_run` | — |
 | SP-IO-006 | `sp_io_006_fires_on_timstof_ids_without_mobility` | `sp_io_006_does_not_fire_on_the_timstof_run` | — |
+| SP-IO-007 | `sp_io_007_fires_on_spectra_the_reader_left_out` | `sp_io_007_does_not_fire_on_the_timstof_run` | — |
 | SP-MASS-001 | `sp_mass_001_fires_on_a_window_narrower_than_the_errors` | `sp_mass_001_does_not_fire_on_the_lumos_run` | — |
 | SP-MASS-002 | `sp_mass_002_fires_on_an_offset_precursor_error` | `sp_mass_002_does_not_fire_on_the_lumos_run` | — |
 | SP-MASS-005 | `sp_mass_005_fires_on_a_da_window_for_orbitrap_fragments` | `sp_mass_005_does_not_fire_on_the_lumos_run` | — |
 | SP-MASS-006 | `sp_mass_006_fires_on_the_timstof_run` | `sp_mass_006_does_not_fire_on_the_lumos_run` | `sp_mass_006_null_no_drift` |
+| SP-MASS-007 | `sp_mass_007_fires_on_a_fragment_window_narrower_than_the_errors` | `sp_mass_007_does_not_fire_on_the_lumos_or_timstof_run` | — |
 | SP-MOD-001 | `sp_mod_001_fires_on_depleted_cysteine` | `sp_mod_001_does_not_fire_on_the_lumos_run` | — |
 | SP-MOD-002 | `sp_mod_002_fires_on_depleted_methionine` | `sp_mod_002_does_not_fire_on_the_lumos_run` | — |
 | SP-MOD-007 | `sp_mod_007_fires_on_gly_gly_on_first_lysines` | `sp_mod_007_does_not_fire_when_gly_gly_sits_inside_the_peptides` | — |

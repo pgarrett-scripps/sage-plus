@@ -1,0 +1,666 @@
+{
+  "schema_version": 10,
+  "runtime_secs": 32,
+  "files": 1,
+  "peptides_in_database": 7716680,
+  "fragments_in_database": 217727354,
+  "psms_at_one_percent_fdr": 10451,
+  "peptides_at_one_percent_fdr": 7340,
+  "proteins_at_one_percent_fdr": 2133,
+  "protein_groups_at_one_percent_fdr": 2260,
+  "ptm_localization": {
+    "enabled": false,
+    "localized_psms": 0,
+    "psm_q_value": 0.01,
+    "localization_q_value": 0.01,
+    "min_separating_margin": 1,
+    "target_protein_sites": 0,
+    "decoy_protein_sites": 0,
+    "protein_sites_at_one_percent_fdr": 0,
+    "decoy_arrangement_wins": 0,
+    "below_localization_q_value": 0
+  },
+  "models": {
+    "mass_alignment_applied": true,
+    "mass_alignment_files": [
+      {
+        "file_id": 0,
+        "calibration_psms": 8622,
+        "precursor": {
+          "kind": "retention_time_linear",
+          "intercept_ppm": 2.4904583,
+          "slope_ppm_per_min": 0.5311388,
+          "rt_center": 8.308587
+        },
+        "fragment": {
+          "kind": "static",
+          "intercept_ppm": -1.0257086,
+          "slope_ppm_per_min": 0.0,
+          "rt_center": 8.308587
+        },
+        "precursor_skip_reason": null,
+        "fragment_skip_reason": null
+      }
+    ],
+    "retention_time_prediction_enabled": true,
+    "retention_time_model_fitted": true,
+    "retention_time_features": "basic",
+    "retention_time_alignment": "nonlinear",
+    "ion_mobility_observed": true,
+    "ion_mobility_model_enabled": true,
+    "ion_mobility_model_fitted": true,
+    "ion_mobility_features": "basic",
+    "ion_mobility_scale": "calibrated"
+  },
+  "quantification": {
+    "lfq_enabled": true,
+    "lfq_features": 7408,
+    "tmt": null,
+    "tmt_features": 0,
+    "ms1_label_channels": 0,
+    "ms1_label_reference": null
+  },
+  "execution": {
+    "batch_size": 6,
+    "parallelism": 6,
+    "rayon_threads": 12,
+    "max_memory_gb": null
+  },
+  "inputs": {
+    "mzml_files": 0,
+    "thermo_raw_files": 0,
+    "other_files": 1
+  },
+  "modifications": {
+    "static_definitions": 1,
+    "variable_definitions": 1,
+    "max_variable_mods": 2,
+    "max_total_variable_mods": 2,
+    "max_combinations": null,
+    "ptm_library_sites": 0,
+    "label_channels": 0,
+    "labeled_peptides": 0,
+    "mass_offset_definitions": 0,
+    "mass_offset_psms": 0,
+    "mass_offset_peptidoforms": 0
+  },
+  "spectral_library": {
+    "enabled": false,
+    "entries": 0,
+    "transitions": 0,
+    "strategy": "best_psm",
+    "psm_q_value": 0.01,
+    "peptide_q_value": 0.01,
+    "formats": [
+      "sage_parquet",
+      "mzspeclib"
+    ]
+  },
+  "qc": {
+    "digestion": {
+      "q_value": 0.01,
+      "files": [
+        {
+          "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "target_peptides": 7222,
+          "decoy_peptides": 72,
+          "peptides": 7150,
+          "missed_cleavages_0": 6722,
+          "missed_cleavages_1": 408,
+          "missed_cleavages_2_plus": 20,
+          "semi_n": 0,
+          "semi_c": 0,
+          "non_enzymatic": 0,
+          "missed_cleavage_pct": 5.986013986013986,
+          "semi_n_pct": 0.0,
+          "semi_c_pct": 0.0,
+          "non_enzymatic_pct": 0.0
+        }
+      ],
+      "total": {
+        "target_peptides": 7222,
+        "decoy_peptides": 72,
+        "peptides": 7150,
+        "missed_cleavages_0": 6722,
+        "missed_cleavages_1": 408,
+        "missed_cleavages_2_plus": 20,
+        "semi_n": 0,
+        "semi_c": 0,
+        "non_enzymatic": 0,
+        "missed_cleavage_pct": 5.986013986013986,
+        "semi_n_pct": 0.0,
+        "semi_c_pct": 0.0,
+        "non_enzymatic_pct": 0.0
+      }
+    },
+    "polymers": [
+      {
+        "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+        "ms1_spectra": 786,
+        "skipped_profile_spectra": 0,
+        "total_ion_current": 11179357287.0,
+        "polymers": [
+          {
+            "name": "peg",
+            "intensity": 23978074.0,
+            "tic_pct": 0.21448526408475274
+          },
+          {
+            "name": "ppg",
+            "intensity": 336737.0,
+            "tic_pct": 0.0030121320157785562
+          },
+          {
+            "name": "polysiloxane",
+            "intensity": 515408.0,
+            "tic_pct": 0.004610354484325732
+          }
+        ]
+      }
+    ],
+    "modifications": {
+      "q_value": 0.01,
+      "modifications": [
+        {
+          "site_rule": "M",
+          "mass": 15.9949,
+          "search_mode": "database",
+          "peptidoforms": 1512,
+          "modified_peptidoforms": 153,
+          "eligible_sites": 1726,
+          "modified_sites": 163,
+          "occupancy_pct": 9.44380069524913
+        }
+      ],
+      "files": [
+        {
+          "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "modifications": [
+            {
+              "site_rule": "M",
+              "mass": 15.9949,
+              "search_mode": "database",
+              "peptidoforms": 1512,
+              "modified_peptidoforms": 153,
+              "eligible_sites": 1726,
+              "modified_sites": 163,
+              "occupancy_pct": 9.44380069524913
+            }
+          ]
+        }
+      ]
+    },
+    "composition": {
+      "q_value": 0.01,
+      "files": [
+        {
+          "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "observed_peptides": 7222,
+          "observed_residues": 89051,
+          "matched_observed_residues": 89051,
+          "expected_peptides": 324437,
+          "expected_residues": 4512219,
+          "largest_shift_residue": "W",
+          "largest_shift_log2_ratio": -0.698878044580688,
+          "jensen_shannon_distance": 0.05203458319090882
+        }
+      ],
+      "total": {
+        "file": "total",
+        "observed_peptides": 7222,
+        "observed_residues": 89051,
+        "matched_observed_residues": 89051,
+        "expected_peptides": 324437,
+        "expected_residues": 4512219,
+        "largest_shift_residue": "W",
+        "largest_shift_log2_ratio": -0.698878044580688,
+        "jensen_shannon_distance": 0.05203458319090882
+      }
+    },
+    "chromatography": {
+      "q_value": 0.01,
+      "files": [
+        {
+          "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "confident_precursors": 10381,
+          "charges": [
+            8,
+            8406,
+            1778,
+            189
+          ],
+          "charge_unknown": 0,
+          "peak_width": 0.008685112,
+          "peak_width_kind": "lfq_median_fwhm",
+          "quantified_precursors": 6953,
+          "transferred_precursors": 0
+        }
+      ],
+      "total": {
+        "confident_precursors": 10381,
+        "charges": [
+          8,
+          8406,
+          1778,
+          189
+        ],
+        "charge_unknown": 0,
+        "peak_width": null,
+        "peak_width_kind": null,
+        "quantified_precursors": 6953,
+        "transferred_precursors": 0
+      }
+    },
+    "acquisition": {
+      "files": [
+        {
+          "file": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "ms2_by_analyzer": {
+            "tof": 42324
+          },
+          "ms2_precursors": 42034,
+          "ms2_with_charge": 41845
+        }
+      ]
+    }
+  },
+  "output_paths": [
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/results.sage.parquet",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/digestion.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/qc.composition.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/qc.chromatography.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/qc.modifications.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/qc.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/qc.gradient.tsv",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/lfq.parquet",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/results.json",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/findings.json",
+    "file:///data/Data/scratch/sweep_findings_2026_12/out/tims-2a4b1b6/run-summary.json"
+  ],
+  "warnings": [],
+  "provenance": {
+    "software_version": "0.1.0-beta.23",
+    "mzmlb_enabled": true,
+    "input_identity_mode": "path_size_mtime",
+    "inputs": [
+      {
+        "path": "file:///data/Data/dnoise/data/dda_5min/raw/LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+        "size_bytes": null,
+        "modified_unix_secs": 1782420590
+      },
+      {
+        "path": "file:///data/Data/dnoise/data/fasta/hybrid.fasta",
+        "size_bytes": 19866952,
+        "modified_unix_secs": 1780111849
+      }
+    ],
+    "metadata": {
+      "version": "0.1.0-beta.23",
+      "git_commit": "identity",
+      "config": {
+        "batch_size": 6,
+        "bruker_config": {
+          "denoise": {
+            "dia_ms1_im_pad": 0.015,
+            "dia_ms1_mz_pad": 3.0,
+            "dia_ms1_overlap": true,
+            "dia_ms1_window": true,
+            "enabled": false,
+            "halo": true,
+            "halo_mz_idx_half_width": 80,
+            "halo_peak_fraction": 0.1,
+            "halo_scan_half_width": 2,
+            "iterations": 2,
+            "max_internal_gap": 2,
+            "min_feature_intensity": 0,
+            "min_feature_length": 5,
+            "min_window_intensity": 0,
+            "mobility_scale": "calibrated",
+            "ms1_polygon": true,
+            "ms1_polygon_im_pad": 0.015,
+            "ms1_polygon_mz_pad": 3.0,
+            "ms1_polygon_overlap": true,
+            "mz_half_width": 3
+          },
+          "ion_mobility_scale": "calibrated",
+          "ms1": {
+            "ims_pct": 3.0,
+            "mz_ppm": 5.0
+          },
+          "ms2": {
+            "frame_splitting_params": {
+              "Quadrupole": {
+                "Even": 1
+              }
+            },
+            "spectrum_processing_params": {
+              "calibrate": false,
+              "calibration_tolerance": 0.1,
+              "centroiding_window": 1,
+              "smoothing_window": 1
+            }
+          }
+        },
+        "chimera": false,
+        "database": {
+          "bucket_size": 8192,
+          "clip_n_term_met": true,
+          "custom_cleavage_sites": null,
+          "decoy_tag": "rev_",
+          "enzyme": {
+            "c_terminal": true,
+            "cleave_at": "KR",
+            "max_len": 30,
+            "min_len": 7,
+            "missed_cleavages": 2,
+            "restrict": "P",
+            "semi_enzymatic": false
+          },
+          "expand_ambiguous_residues": false,
+          "fasta": "/data/Data/dnoise/data/fasta/hybrid.fasta",
+          "generate_decoys": true,
+          "ion_kinds": [
+            "b",
+            "y"
+          ],
+          "max_ambiguous_variants": 20,
+          "max_combinations": null,
+          "max_total_variable_mods": 2,
+          "max_variable_mods": 2,
+          "merge_isoleucine_leucine": true,
+          "min_ion_index": 2,
+          "peptide_max_mass": 5000.0,
+          "peptide_min_mass": 500.0,
+          "peptides": null,
+          "prefilter": false,
+          "prefilter_max_peaks": null,
+          "prefilter_min_matched_peaks": 4,
+          "ptm_library": null,
+          "static_mods": {
+            "C": 57.02149963378906
+          },
+          "variable_mods": {
+            "M": [
+              15.99489974975586
+            ]
+          }
+        },
+        "deisotope": {
+          "enabled": true,
+          "max_charge": null,
+          "max_envelope_peaks": 4,
+          "max_isotope_log2_ratio": 1.5,
+          "min_envelope_peaks": 2,
+          "min_score": 0.44999998807907104,
+          "ppm_tolerance": 10.0
+        },
+        "fragment_tol": {
+          "ppm": [
+            -20.0,
+            20.0
+          ]
+        },
+        "ion_mobility_model": {
+          "enabled": true,
+          "features": "basic",
+          "folds": 3,
+          "min_training_psms": 200,
+          "ptm_regularization": 25.0,
+          "seed": 42
+        },
+        "isotope_errors": [
+          -1,
+          2
+        ],
+        "mass_recalibration": "off",
+        "mass_shift_ppm": 50.0,
+        "max_fragment_charge": null,
+        "max_memory_gb": null,
+        "max_peaks": 150,
+        "min_matched_peaks": 3,
+        "min_peaks": 5,
+        "mzml_paths": [
+          "file:///data/Data/dnoise/data/dda_5min/raw/LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d"
+        ],
+        "output_filter": {
+          "psm_q_value": 0.10000000149011612
+        },
+        "override_precursor_charge": false,
+        "precursor_charge": [
+          2,
+          4
+        ],
+        "precursor_tol": {
+          "ppm": [
+            -20.0,
+            20.0
+          ]
+        },
+        "predict_rt": true,
+        "protein_grouping": true,
+        "protein_grouping_peptide_fdr": 0.009999999776482582,
+        "ptm_localization": {
+          "enabled": false,
+          "localization_q_value": 0.009999999776482582,
+          "min_separating_margin": 1,
+          "psm_q_value": 0.009999999776482582
+        },
+        "quant": {
+          "lfq": true,
+          "lfq_settings": {
+            "combine_charge_states": true,
+            "integration": "Sum",
+            "mbr": true,
+            "mobility_pct_tolerance": 3.0,
+            "peak_scoring": "Hybrid",
+            "peptide_q_value": 0.009999999776482582,
+            "ppm_tolerance": 8.0,
+            "recenter_on_apex": false,
+            "rt_pct_tolerance": 0.5,
+            "spectral_angle": 0.7
+          },
+          "tmt": null,
+          "tmt_settings": {
+            "level": 3,
+            "sn": false
+          }
+        },
+        "record_input_hashes": false,
+        "report_psms": 1,
+        "retention_time_alignment": "nonlinear",
+        "retention_time_model": {
+          "features": "basic",
+          "folds": 3,
+          "ptm_regularization": 25.0,
+          "seed": 42
+        },
+        "score_type": "SageHyperScore",
+        "spectral_library": {
+          "enabled": false,
+          "formats": [
+            "sage_parquet",
+            "mzspeclib"
+          ],
+          "include_chimeric": false,
+          "max_fragments": 20,
+          "min_consensus_psms": 1,
+          "min_fragment_frequency": 0.5,
+          "min_matched_peaks": 6,
+          "min_relative_intensity": 0.009999999776482582,
+          "peptide_q_value": 0.009999999776482582,
+          "psm_q_value": 0.009999999776482582,
+          "strategy": "best_psm"
+        },
+        "threads": 12,
+        "version": "0.1.0-beta.23",
+        "wide_window": false
+      },
+      "inputs": [
+        {
+          "name": "LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "path": "file:///data/Data/dnoise/data/dda_5min/raw/LFQ_Ultra2_PASEF_5min_50ng_Condition_A_REP1.d",
+          "size_bytes": null,
+          "sha256": null,
+          "sha256_skipped": "directory input; not hashed"
+        }
+      ],
+      "fasta": {
+        "path": "file:///data/Data/dnoise/data/fasta/hybrid.fasta",
+        "size_bytes": 19866952,
+        "sha256": "e5916d68db052109c536fd8b9822e161af938bfc973db409dc7a8a3af82305d8",
+        "proteins": 31437,
+        "target_proteins": 31437,
+        "decoy_proteins": 0,
+        "decoys": {
+          "strategy": "generated",
+          "method": "reversed_peptide_keep_termini",
+          "decoy_tag": "rev_",
+          "target_peptides": 3860884,
+          "decoy_peptides": 3855796
+        },
+        "uniprot": {
+          "reviewed": 0,
+          "unreviewed": 0,
+          "organism_count": 26,
+          "organisms": [
+            {
+              "name": "Homo sapiens",
+              "taxonomy_id": 9606,
+              "proteins": 20553
+            },
+            {
+              "name": "Saccharomyces cerevisiae (strain ATCC 204508 / S288c)",
+              "taxonomy_id": 559292,
+              "proteins": 6067
+            },
+            {
+              "name": "Escherichia coli (strain K12)",
+              "taxonomy_id": 83333,
+              "proteins": 4589
+            },
+            {
+              "name": "Bos taurus",
+              "taxonomy_id": 9913,
+              "proteins": 159
+            },
+            {
+              "name": "Mus musculus",
+              "taxonomy_id": 10090,
+              "proteins": 26
+            },
+            {
+              "name": "Ovis aries",
+              "taxonomy_id": 9940,
+              "proteins": 16
+            },
+            {
+              "name": "Sus scrofa",
+              "taxonomy_id": 9823,
+              "proteins": 4
+            },
+            {
+              "name": "Affinity Tag",
+              "taxonomy_id": 0,
+              "proteins": 2
+            },
+            {
+              "name": "Hevea brasiliensis",
+              "taxonomy_id": 3981,
+              "proteins": 2
+            },
+            {
+              "name": "Gallus gallus",
+              "taxonomy_id": 9031,
+              "proteins": 2
+            },
+            {
+              "name": "Equus caballus",
+              "taxonomy_id": 9796,
+              "proteins": 2
+            },
+            {
+              "name": "Lysobacter enzymogenes",
+              "taxonomy_id": 69,
+              "proteins": 1
+            },
+            {
+              "name": "Achromobacter lyticus",
+              "taxonomy_id": 224,
+              "proteins": 1
+            },
+            {
+              "name": "Pseudomonas aeruginosa",
+              "taxonomy_id": 287,
+              "proteins": 1
+            },
+            {
+              "name": "Pseudomonas fragi",
+              "taxonomy_id": 296,
+              "proteins": 1
+            },
+            {
+              "name": "Serratia marcescens",
+              "taxonomy_id": 615,
+              "proteins": 1
+            },
+            {
+              "name": "Aliivibrio fischeri",
+              "taxonomy_id": 668,
+              "proteins": 1
+            },
+            {
+              "name": "Staphylococcus aureus",
+              "taxonomy_id": 1280,
+              "proteins": 1
+            },
+            {
+              "name": "Hathewaya histolytica",
+              "taxonomy_id": 1498,
+              "proteins": 1
+            },
+            {
+              "name": "Streptomyces avidinii",
+              "taxonomy_id": 1895,
+              "proteins": 1
+            }
+          ]
+        }
+      },
+      "database_inputs": [],
+      "protein_inference": {
+        "strategy": "idpicker_parsimony",
+        "grouping_peptide_q_value": 0.01,
+        "protein_group_q": "picked_group_fdr_unique_peptides",
+        "protein_q": "picked_protein_fdr_unique_peptides"
+      }
+    }
+  },
+  "recommended_tolerances": {
+    "psms": 10451,
+    "precursor": {
+      "bias_ppm": 2.1577256,
+      "sigma_ppm": 5.1238494,
+      "required_ppm": 22.653124,
+      "recommended_ppm": 50.0
+    },
+    "fragment": {
+      "bias_ppm": -1.0960202,
+      "sigma_ppm": 5.0596094,
+      "required_ppm": 21.334457,
+      "recommended_ppm": 50.0
+    }
+  },
+  "peak_rss_bytes": 3552022528,
+  "findings": {
+    "path": "findings.json",
+    "error": 0,
+    "warning": 0,
+    "info": 4,
+    "codes": [
+      "SP-DB-005",
+      "SP-ID-008",
+      "SP-ID-009",
+      "SP-MASS-006"
+    ]
+  }
+}

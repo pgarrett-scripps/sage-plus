@@ -22,3 +22,8 @@ spectral_library.mzspeclib.txt
 /foo/
 **/*.DS_Store
 /runs/
+# The findings test fixtures are trimmed search outputs and must be committed.
+!crates/sage-cli/tests/data/findings/*/results.json
+!crates/sage-cli/tests/data/findings/*/run-summary.json
+!crates/sage-cli/tests/data/findings/*/lfq.parquet
+!crates/sage-cli/tests/data/findings/*/results.sage.parquet

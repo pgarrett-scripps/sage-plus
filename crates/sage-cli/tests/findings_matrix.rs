@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const LUMOS: &str = "lumos";
 const TIMS: &str = "tims";
+const LUMOS_FILE: &str = "B191108_09_Lumos_AB_DE_165_Ec_dualHCD_ETD_1.raw";
 
 /// A temporary copy of a fixture run, removed when dropped.
 struct Run {
@@ -108,6 +109,12 @@ impl Run {
                     for copy in 1..=copies {
                         let mut entry = first.clone();
                         entry["file"] = json!(format!("rep{copy}.raw"));
+                        // The results table holds no PSMs of a replicate, so
+                        // its identified precursors cannot be counted: judge
+                        // it on spectra, as a summary without the count is.
+                        if let Some(entry) = entry.as_object_mut() {
+                            entry.remove("ms2_precursors");
+                        }
                         files.push(entry);
                     }
                 }
@@ -269,6 +276,24 @@ fn sp_io_002_does_not_fire_on_the_lumos_run() {
 }
 
 #[test]
+fn sp_io_007_fires_on_spectra_the_reader_left_out() {
+    // Sweep t08: 88 timsTOF MS1 frames failed to decode.
+    let run = Run::copy(TIMS);
+    run.summary(|summary| {
+        summary["qc"]["acquisition"]["files"][0]["unreadable_spectra"] =
+            json!({"ms1": 88, "ms2": 0})
+    });
+    let found = fired(&run.sources(), "SP-IO-007");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, sage_cli::findings::Severity::Warning);
+}
+
+#[test]
+fn sp_io_007_does_not_fire_on_the_timstof_run() {
+    assert!(fired(&Run::copy(TIMS).sources(), "SP-IO-007").is_empty());
+}
+
+#[test]
 fn sp_io_005_fires_on_excluded_sim_scans() {
     let run = Run::copy(LUMOS);
     run.summary(|summary| {
@@ -345,6 +370,21 @@ fn sp_mass_005_fires_on_a_da_window_for_orbitrap_fragments() {
 #[test]
 fn sp_mass_005_does_not_fire_on_the_lumos_run() {
     assert!(fired(&Run::copy(LUMOS).sources(), "SP-MASS-005").is_empty());
+}
+
+#[test]
+fn sp_mass_007_fires_on_a_fragment_window_narrower_than_the_errors() {
+    // The Lumos PSMs need 7.1 ppm fragment errors; +-3 ppm clips them.
+    let run = Run::copy(LUMOS);
+    run.summary(|summary| config(summary)["fragment_tol"] = json!({"ppm": [-3.0, 3.0]}));
+    assert_eq!(fired(&run.sources(), "SP-MASS-007").len(), 1);
+}
+
+#[test]
+fn sp_mass_007_does_not_fire_on_the_lumos_or_timstof_run() {
+    // timsTOF needs 21.3 ppm at +-20 ppm (1.07 x), within what clean runs show.
+    assert!(fired(&Run::copy(LUMOS).sources(), "SP-MASS-007").is_empty());
+    assert!(fired(&Run::copy(TIMS).sources(), "SP-MASS-007").is_empty());
 }
 
 #[test]
@@ -592,6 +632,36 @@ fn sp_id_002_fires_on_a_replicate_with_few_identifications() {
     let found = fired(&run.sources(), "SP-ID-002");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].scope.file.as_deref(), Some("rep3.raw"));
+}
+
+#[test]
+fn sp_id_002_is_an_error_when_the_run_identified_nothing() {
+    let run = Run::copy(LUMOS);
+    run.tsv("qc.tsv", file_is(LUMOS_FILE), "ms2_identified", "0")
+        .tsv("qc.tsv", file_is(LUMOS_FILE), "ms2_identified_pct", "0.000");
+    let found = fired(&run.sources(), "SP-ID-002");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, sage_cli::findings::Severity::Error);
+}
+
+#[test]
+fn sp_id_002_is_a_warning_when_one_replicate_identified_nothing() {
+    let run = Run::copy(LUMOS);
+    run.replicate(4)
+        .tsv("qc.tsv", file_is("rep3.raw"), "ms2_identified", "0")
+        .tsv("qc.tsv", file_is("rep3.raw"), "ms2_identified_pct", "0.000");
+    let found = fired(&run.sources(), "SP-ID-002");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("rep3.raw"));
+    assert_eq!(found[0].severity, sage_cli::findings::Severity::Warning);
+}
+
+#[test]
+fn sp_id_002_does_not_fire_on_the_lumos_or_timstof_run() {
+    // Lumos acquires HCD and ETD of each precursor (1.98 spectra each), so
+    // it is judged per precursor; neither run is low.
+    assert!(fired(&Run::copy(LUMOS).sources(), "SP-ID-002").is_empty());
+    assert!(fired(&Run::copy(TIMS).sources(), "SP-ID-002").is_empty());
 }
 
 #[test]
