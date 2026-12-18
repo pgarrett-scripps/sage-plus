@@ -715,7 +715,11 @@ fn a_rescued_psm_reaches_the_results_and_no_other_output() {
     for entry in std::fs::read_dir(&off.directory).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         match name.as_str() {
-            "results.sage.parquet" | "results.json" | "run-summary.json" => continue,
+            // findings.json judges the results (SP-ID-008 counts their rows),
+            // so it follows them, as run-summary.json does.
+            "results.sage.parquet" | "results.json" | "run-summary.json" | "findings.json" => {
+                continue
+            }
             "lfq.parquet" => assert_eq!(
                 parquet_rows(&off.directory.join(&name)),
                 parquet_rows(&on.directory.join(&name)),
