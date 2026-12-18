@@ -394,6 +394,49 @@ carries a few percent of its neighbours' signal. Fires on every TMT search. A fa
 confidence. Evidence: `/provenance/metadata/config/quant/tmt`. Fix: correct downstream with the
 reagent lot's impurity table.
 
+## Tests
+
+Every code is tested on the outputs of two real searches, a Thermo Lumos `.raw` run and a
+Bruker timsTOF `.d` run, trimmed into `crates/sage-cli/tests/data/findings`: one test where it
+fires and one where it must not (`crates/sage-cli/tests/findings_matrix.rs`; a test there fails
+when a code has no pair). A firing case changes only the value its rule reads, in the written
+`run-summary.json` or QC table where it can. The statistical checks also have null simulations
+(`crates/sage-cli/tests/findings_null.rs`): seeded synthetic data with no effect over many draws,
+asserting a stated false-positive rate (SP-MASS-006 at most 1%, measured 0.25% of 400 draws;
+SP-MOD-009 at most 1%, 0.33% of 300; SP-DB-005 at most 5%, 3% of 400, most of it at the
+minimum of 10 proteins; SP-QNT-007 0 of 200). Unit tests of each check's edge cases are in
+`crates/sage-cli/tests/unit/findings.rs`.
+
+| Code | Fires | Must not fire | Null simulation |
+| --- | --- | --- | --- |
+| SP-CON-001 | `sp_con_001_fires_on_polymer_contamination` | `sp_con_001_does_not_fire_on_the_lumos_run` | — |
+| SP-DB-001 | `sp_db_001_fires_when_no_contaminants_were_searched` | `sp_db_001_does_not_fire_when_the_fasta_holds_contaminants` | — |
+| SP-DB-004 | `sp_db_004_fires_on_contaminants_identical_to_targets` | `sp_db_004_does_not_fire_on_distinct_contaminants` | — |
+| SP-DB-005 | `sp_db_005_fires_on_the_timstof_run` | `sp_db_005_does_not_fire_on_the_lumos_run` | `sp_db_005_null_a_minor_species_like_the_major` |
+| SP-DIG-001 | `sp_dig_001_fires_on_most_peptides_missing_a_cleavage` | `sp_dig_001_does_not_fire_on_the_lumos_run` | — |
+| SP-ID-000 | `sp_id_000_fires_on_a_run_without_decoys` | `sp_id_000_does_not_fire_on_the_lumos_run` | — |
+| SP-ID-001 | `sp_id_001_fires_on_few_decoy_peptides` | `sp_id_001_does_not_fire_on_the_lumos_run` | — |
+| SP-ID-002 | `sp_id_002_fires_on_a_replicate_with_few_identifications` | `sp_id_002_does_not_fire_on_lumos_replicates` | — |
+| SP-ID-003 | `sp_id_003_fires_on_a_model_fallback` | `sp_id_003_does_not_fire_on_the_lumos_run` | — |
+| SP-ID-007 | `sp_id_007_fires_on_co_isolated_spectra_left_unsearched` | `sp_id_007_does_not_fire_on_the_lumos_run` | — |
+| SP-ID-008 | `sp_id_008_fires_on_the_lumos_run` | `sp_id_008_does_not_fire_when_the_rows_are_the_identifications` | — |
+| SP-ID-009 | `sp_id_009_fires_on_the_lumos_run` | `sp_id_009_does_not_fire_without_a_recorded_configuration` | — |
+| SP-IO-001 | `sp_io_001_fires_on_an_empty_replicate` | `sp_io_001_does_not_fire_on_lumos_replicates` | — |
+| SP-IO-002 | `sp_io_002_fires_on_a_gradient_outage` | `sp_io_002_does_not_fire_on_the_lumos_run` | — |
+| SP-IO-005 | `sp_io_005_fires_on_excluded_sim_scans` | `sp_io_005_does_not_fire_on_the_lumos_run` | — |
+| SP-IO-006 | `sp_io_006_fires_on_timstof_ids_without_mobility` | `sp_io_006_does_not_fire_on_the_timstof_run` | — |
+| SP-MASS-001 | `sp_mass_001_fires_on_a_window_narrower_than_the_errors` | `sp_mass_001_does_not_fire_on_the_lumos_run` | — |
+| SP-MASS-002 | `sp_mass_002_fires_on_an_offset_precursor_error` | `sp_mass_002_does_not_fire_on_the_lumos_run` | — |
+| SP-MASS-005 | `sp_mass_005_fires_on_a_da_window_for_orbitrap_fragments` | `sp_mass_005_does_not_fire_on_the_lumos_run` | — |
+| SP-MASS-006 | `sp_mass_006_fires_on_the_timstof_run` | `sp_mass_006_does_not_fire_on_the_lumos_run` | `sp_mass_006_null_no_drift` |
+| SP-MOD-001 | `sp_mod_001_fires_on_depleted_cysteine` | `sp_mod_001_does_not_fire_on_the_lumos_run` | — |
+| SP-MOD-002 | `sp_mod_002_fires_on_depleted_methionine` | `sp_mod_002_does_not_fire_on_the_lumos_run` | — |
+| SP-MOD-007 | `sp_mod_007_fires_on_gly_gly_on_first_lysines` | `sp_mod_007_does_not_fire_when_gly_gly_sits_inside_the_peptides` | — |
+| SP-MOD-009 | `sp_mod_009_fires_on_a_shifted_modification` | `sp_mod_009_does_not_fire_on_the_lumos_run`<br>`sp_mod_009_does_not_judge_a_named_static_modification` | `sp_mod_009_null_no_modification_effect` |
+| SP-QNT-004 | `sp_qnt_004_fires_on_features_credited_to_two_peptides` | `sp_qnt_004_does_not_fire_on_the_lumos_run` | — |
+| SP-QNT-006 | `sp_qnt_006_fires_on_a_tmt_search` | `sp_qnt_006_does_not_fire_on_the_lumos_run` | — |
+| SP-QNT-007 | `sp_qnt_007_fires_on_ms2_reporters_from_impure_windows` | `sp_qnt_007_does_not_fire_on_the_lumos_isolation` | `sp_qnt_007_null_clean_isolation` |
+
 ## Validation
 
 33 searches with the run's correct configuration or one planted problem, on five datasets:
