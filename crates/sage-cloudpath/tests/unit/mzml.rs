@@ -143,9 +143,14 @@ async fn resolves_referenceable_param_groups_in_all_supported_scopes() -> Result
               <referenceableParamGroupRef ref="ion-params"/>
             </selectedIon></selectedIonList>
           </precursor></precursorList>
-          <binaryDataArrayList count="1"><binaryDataArray>
+          <binaryDataArrayList count="2"><binaryDataArray>
             <referenceableParamGroupRef ref="mz-array-params"/>
             <binary>AAAAAAAAWUAAAAAAAEBZQA==</binary>
+          </binaryDataArray><binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEE=</binary>
           </binaryDataArray></binaryDataArrayList>
         </spectrum>
       </spectrumList></run>
@@ -168,9 +173,15 @@ async fn resolves_referenceable_param_groups_in_all_supported_scopes() -> Result
     assert_eq!(spectrum.precursors[0].mz, 500.1);
     assert_eq!(spectrum.precursors[0].charge, Some(3));
     assert_eq!(spectrum.precursors[0].inverse_ion_mobility, Some(1.2));
-    assert_eq!(
-        spectrum.precursors[0].isolation_window,
-        Some(sage_core::mass::Tolerance::Da(-1.0, 1.5))
+    // Offsets -1.0/+1.5 around the target 500.2, kept relative to the
+    // selected 500.1.
+    let Some(sage_core::mass::Tolerance::Da(lo, hi)) = spectrum.precursors[0].isolation_window
+    else {
+        panic!("{:?}", spectrum.precursors[0].isolation_window)
+    };
+    assert!(
+        (lo + 0.9).abs() < 1e-4 && (hi - 1.6).abs() < 1e-4,
+        "{lo} {hi}"
     );
     Ok(())
 }
@@ -383,9 +394,14 @@ async fn parse_spectrum_issue_210() -> Result<(), MzMLError> {
     assert_eq!(spectra.len(), 1);
     let s = spectra.pop().unwrap();
     assert!((s.precursors[0].mz - 457.723968) < 0.0001);
-    assert_eq!(
-        s.precursors[0].isolation_window,
-        Some(Tolerance::Da(-1.5, 0.75))
+    // Offsets -1.5/+0.75 around the target 457.75, kept relative to the
+    // selected 457.723968: 0.026 further up, 0.026 less far down.
+    let Some(Tolerance::Da(lo, hi)) = s.precursors[0].isolation_window else {
+        panic!("{:?}", s.precursors[0].isolation_window)
+    };
+    assert!(
+        (lo + 1.473968).abs() < 1e-4 && (hi - 0.776032).abs() < 1e-4,
+        "{lo} {hi}"
     );
 
     // Check different ordering of fields in mzML
@@ -415,9 +431,13 @@ async fn parse_spectrum_issue_210() -> Result<(), MzMLError> {
     assert_eq!(spectra.len(), 1);
     let s = spectra.pop().unwrap();
     assert!((s.precursors[0].mz - 457.723968) < 0.0001);
-    assert_eq!(
-        s.precursors[0].isolation_window,
-        Some(Tolerance::Da(-1.5, 0.75))
+    // The same window whichever element comes first.
+    let Some(Tolerance::Da(lo, hi)) = s.precursors[0].isolation_window else {
+        panic!("{:?}", s.precursors[0].isolation_window)
+    };
+    assert!(
+        (lo + 1.473968).abs() < 1e-4 && (hi - 0.776032).abs() < 1e-4,
+        "{lo} {hi}"
     );
 
     // Check fallback keeping iso window m/z of fields in mzML
@@ -485,11 +505,14 @@ async fn unknown_array_after_empty_array_is_not_decoded_as_the_previous_kind(
     </spectrumList></run></mzML>
     "#;
 
-    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
-
-    assert_eq!(spectra.len(), 1);
-    assert_eq!(spectra[0].intensity, [10.0, 20.0, 30.0]);
-    assert!(spectra[0].mz.is_empty(), "m/z = {:?}", spectra[0].mz);
+    // Read as m/z, the unknown array would match the intensities in length
+    // and pass; left undecoded, the m/z array is empty and the spectrum is
+    // rejected for its unequal arrays.
+    let result = MzMLReader::with_file_id(0).parse(input.as_bytes()).await;
+    assert!(
+        matches!(result, Err(MzMLError::ArrayLengths(ref id)) if id == "scan=1"),
+        "{result:?}"
+    );
     Ok(())
 }
 
@@ -1593,4 +1616,180 @@ async fn reads_the_ms1_scan_mode_and_window() -> Result<(), MzMLError> {
         ]
     );
     Ok(())
+}
+
+/// One MS2 spectrum with the given precursor XML, and an mz/intensity pair.
+fn ms2_with_precursor(precursor: &str, level: u8) -> String {
+    format!(
+        r#"<mzML><run><spectrumList count="1">
+      <spectrum id="scan=5">
+        <cvParam accession="MS:1000511" value="{level}"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <precursorList count="1">{precursor}</precursorList>
+      </spectrum>
+    </spectrumList></run></mzML>"#
+    )
+}
+
+#[tokio::test]
+async fn the_isolation_window_is_relative_to_the_selected_mz() -> Result<(), MzMLError> {
+    // Target 500.0 +- 0.5; the selected ion is 500.2. The acquired window
+    // is 499.5-500.5, so around 500.2 it reaches 0.7 below and 0.3 above.
+    let input = ms2_with_precursor(
+        r#"<precursor spectrumRef="scan=4">
+            <isolationWindow>
+              <cvParam accession="MS:1000827" value="500.0"/>
+              <cvParam accession="MS:1000828" value="0.5"/>
+              <cvParam accession="MS:1000829" value="0.5"/>
+            </isolationWindow>
+            <selectedIonList count="1"><selectedIon>
+              <cvParam accession="MS:1000744" value="500.2"/>
+            </selectedIon></selectedIonList>
+          </precursor>"#,
+        2,
+    );
+    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
+    let precursor = &spectra[0].precursors[0];
+    assert_eq!(precursor.mz, 500.2);
+    let Some(Tolerance::Da(lo, hi)) = precursor.isolation_window else {
+        panic!("{:?}", precursor.isolation_window)
+    };
+    assert!(
+        (lo + 0.7).abs() < 1e-4 && (hi - 0.3).abs() < 1e-4,
+        "{lo} {hi}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_annotated_charge_of_zero_is_an_unknown_charge() -> Result<(), MzMLError> {
+    let input = ms2_with_precursor(
+        r#"<precursor><selectedIonList count="1"><selectedIon>
+              <cvParam accession="MS:1000744" value="600.0"/>
+              <cvParam accession="MS:1000041" value="0"/>
+            </selectedIon></selectedIonList></precursor>"#,
+        2,
+    );
+    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
+    assert_eq!(spectra[0].precursors[0].charge, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ms3_precursor_keeps_its_ms2_link_without_an_mz() -> Result<(), MzMLError> {
+    // SPS-MS3: the reporter scan names its MS2 scan but no m/z.
+    let ms3 = r#"<precursor spectrumRef="scan=4"><activation>
+              <cvParam accession="MS:1000422"/>
+            </activation></precursor>"#;
+    let input = ms2_with_precursor(ms3, 3);
+    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
+    assert_eq!(spectra[0].precursors.len(), 1);
+    assert_eq!(
+        spectra[0].precursors[0].spectrum_ref.as_deref(),
+        Some("scan=4")
+    );
+    // An MS2 precursor without an m/z is still dropped.
+    let input = ms2_with_precursor(ms3, 2);
+    let spectra = MzMLReader::with_file_id(0).parse(input.as_bytes()).await?;
+    assert!(spectra[0].precursors.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mz_and_intensity_arrays_of_different_lengths_are_an_error() {
+    // Three m/z values, two intensities.
+    let input = r#"
+    <mzML><run><spectrumList count="1">
+      <spectrum id="scan=short">
+        <cvParam accession="MS:1000511" value="2"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUAAAAAAAEB/QAAAAAAAwIJA</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQAAoEE=</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+    </spectrumList></run></mzML>
+    "#;
+    assert!(MzMLReader::with_file_id(0)
+        .parse(input.as_bytes())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn a_truncated_or_malformed_file_is_an_error() {
+    let complete = ms2_with_precursor(
+        r#"<precursor><selectedIonList count="1"><selectedIon>
+              <cvParam accession="MS:1000744" value="600.0"/>
+            </selectedIon></selectedIonList></precursor>"#,
+        2,
+    );
+    assert!(MzMLReader::with_file_id(0)
+        .parse(complete.as_bytes())
+        .await
+        .is_ok());
+    // Cut after the spectrum, before the list closes: a transfer that
+    // stopped short.
+    let cut = &complete[..complete.find("</spectrumList>").unwrap()];
+    assert!(MzMLReader::with_file_id(0)
+        .parse(cut.as_bytes())
+        .await
+        .is_err());
+    // A broken tag inside the file.
+    let broken = complete.replace("</precursorList>", "</precursorList</spectrum>");
+    assert!(MzMLReader::with_file_id(0)
+        .parse(broken.as_bytes())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn arrays_shorter_than_the_declared_length_are_an_error() {
+    // defaultArrayLength 3; one m/z and one intensity decoded.
+    let spectrum = |declared: usize| {
+        format!(
+            r#"<mzML><run><spectrumList count="1">
+      <spectrum id="scan=short" defaultArrayLength="{declared}">
+        <cvParam accession="MS:1000511" value="2"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUA=</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQ==</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+    </spectrumList></run></mzML>"#
+        )
+    };
+    let reader = MzMLReader::with_file_id(0);
+    assert!(reader.parse(spectrum(1).as_bytes()).await.is_ok());
+    // Arrays that state their own length override the spectrum's.
+    let own = spectrum(3).replace("<binaryDataArray>", r#"<binaryDataArray arrayLength="1">"#);
+    assert!(reader.parse(own.as_bytes()).await.is_ok());
+    let result = reader.parse(spectrum(3).as_bytes()).await;
+    assert!(
+        matches!(result, Err(MzMLError::ArrayLengths(ref id)) if id == "scan=short"),
+        "{result:?}"
+    );
 }

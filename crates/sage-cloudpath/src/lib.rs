@@ -25,6 +25,15 @@ pub mod tims_mobility;
 pub mod util;
 pub use util::FileFormat;
 
+/// Spectra a reader could not decode and left out of a file, by MS level.
+/// Only the Bruker TDF reader skips spectra; every other reader stops on an
+/// unreadable spectrum, and reports none here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnreadableSpectra {
+    pub ms1: usize,
+    pub ms2: usize,
+}
+
 #[cfg(feature = "parquet")]
 pub mod parquet;
 
@@ -61,6 +70,15 @@ pub fn to_url(s: &str) -> Result<Url, Error> {
 fn gzip_heuristic(url: &Url) -> bool {
     let p = url.path();
     p.ends_with("gz") || p.ends_with("gzip")
+}
+
+/// A precursor charge as the readers keep it: `None` unless the file states
+/// a positive charge that fits a `u8`. Converters write 0 for an unknown
+/// charge, which must leave the search to try its charge range.
+pub(crate) fn known_charge(charge: Option<impl TryInto<u8>>) -> Option<u8> {
+    charge
+        .and_then(|charge| charge.try_into().ok())
+        .filter(|&charge| charge > 0)
 }
 
 /// Return the filename portion of a URL path. If the filename ends with `.tdf`,

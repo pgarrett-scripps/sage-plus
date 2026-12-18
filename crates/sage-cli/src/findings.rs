@@ -307,8 +307,10 @@ const CHECKS: &[&str] = &[
     "SP-IO-001",
     "SP-IO-002",
     "SP-IO-005",
+    "SP-IO-007",
     "SP-MASS-001",
     "SP-MASS-002",
+    "SP-MASS-007",
     "SP-DIG-001",
     "SP-ID-001",
     "SP-DB-001",
@@ -316,8 +318,8 @@ const CHECKS: &[&str] = &[
     "SP-MOD-002",
     "SP-MOD-009",
     "SP-MOD-007",
-    "SP-ID-002",
     "SP-MASS-005",
+    "SP-ID-002",
     "SP-MASS-006",
     "SP-ID-007",
     "SP-ID-008",
@@ -366,6 +368,20 @@ const MOD002_LOG2: f64 = -1.2;
 /// SP-MASS-001 fires when the required precursor error reaches this multiple
 /// of the window's narrower half-width.
 const MASS001_RATIO: f64 = 1.25;
+/// SP-MASS-007 fires when the required fragment error reaches this multiple
+/// of the fragment window's narrower half-width.
+const MASS007_RATIO: f64 = 2.0;
+/// SP-MASS-007: confident PSMs the fragment estimate needs before it is
+/// judged.
+const MASS007_MIN_PSMS: f64 = 500.0;
+/// MS2 spectra per distinct precursor at which a file's spectra repeat their
+/// precursors (a conversion that keeps every repeat, several activations of
+/// one precursor): SP-ID-002 then judges identified spectra against distinct
+/// precursors.
+const REPEATED_PRECURSOR_RATIO: f64 = 1.5;
+/// MS2 spectra per distinct precursor at which a file cycles through a few
+/// isolation windows: a DIA acquisition. DDA files hold about one.
+const DIA_SPECTRA_PER_PRECURSOR: f64 = 20.0;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
 /// SP-ID-007 and SP-QNT-007: judged MS2 spectra a file needs.
@@ -689,6 +705,38 @@ struct Checker<'a> {
     findings: Vec<Finding>,
 }
 
+/// One file's MS2 spectra, distinct precursors (selected m/z and charge)
+/// and spectra with a charged precursor, from `qc.acquisition`.
+#[derive(Debug, Clone)]
+struct Acquired {
+    file: String,
+    spectra: u64,
+    precursors: u64,
+    charged: Option<u64>,
+}
+
+impl Acquired {
+    fn per_precursor(&self) -> f64 {
+        self.spectra as f64 / self.precursors as f64
+    }
+
+    /// A DIA acquisition: many spectra per isolation window, and most
+    /// without a charge. Repeated targeted scans (PRM) state their charge.
+    /// A summary without the charge count is judged on the ratio alone.
+    fn is_dia(&self) -> bool {
+        self.per_precursor() >= DIA_SPECTRA_PER_PRECURSOR
+            && self
+                .charged
+                .is_none_or(|charged| (charged as f64) < 0.5 * self.spectra as f64)
+    }
+
+    /// Spectra repeat their precursors (a conversion that keeps every
+    /// repeat, several activations, repeated targeted scans).
+    fn repeats(&self) -> bool {
+        self.per_precursor() >= REPEATED_PRECURSOR_RATIO && !self.is_dia()
+    }
+}
+
 /// Run every check on `sources`.
 pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
     let mut checker = Checker {
@@ -703,8 +751,10 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-IO-001" => checker.empty_file(),
             "SP-IO-002" => checker.dead_gradient(),
             "SP-IO-005" => checker.narrow_ms1_excluded(),
+            "SP-IO-007" => checker.unreadable_spectra(),
             "SP-MASS-001" => checker.precursor_window(),
             "SP-MASS-002" => checker.mass_offset(),
+            "SP-MASS-007" => checker.fragment_window(),
             "SP-DIG-001" => checker.missed_cleavages(),
             "SP-ID-001" => checker.few_decoys(),
             "SP-DB-001" => checker.contaminants_not_searched(),
@@ -903,6 +953,67 @@ impl Checker<'_> {
             }
         }
         self.findings.push(finding);
+    }
+
+    /// Whether the run searched with `wide_window` (DIA).
+    fn wide_window(&self) -> bool {
+        config(&self.sources.summary)
+            .and_then(|config| config.get("wide_window"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    /// Each file's MS2 spectra, distinct precursors and spectra with a
+    /// charged precursor, from `qc.acquisition`, when the precursors were
+    /// counted.
+    fn spectra_per_precursor(&self) -> Vec<Acquired> {
+        let Some(files) = self
+            .sources
+            .summary
+            .pointer("/qc/acquisition/files")
+            .and_then(Value::as_array)
+        else {
+            return Vec::new();
+        };
+        files
+            .iter()
+            .filter_map(|entry| {
+                let file = entry.get("file")?.as_str()?.to_string();
+                let precursors = entry.get("ms2_precursors")?.as_u64()?;
+                let spectra = entry
+                    .get("ms2_by_analyzer")?
+                    .as_object()?
+                    .values()
+                    .filter_map(Value::as_u64)
+                    .sum::<u64>();
+                let charged = entry.get("ms2_with_charge").and_then(Value::as_u64);
+                (precursors > 0).then_some(Acquired {
+                    file,
+                    spectra,
+                    precursors,
+                    charged,
+                })
+            })
+            .collect()
+    }
+
+    /// The files whose MS2 spectra cycle through a few isolation windows
+    /// without a charge, and whether every file of the run does.
+    fn dia_acquired(&self) -> (Vec<Acquired>, bool) {
+        let files = self.spectra_per_precursor();
+        let dia = files
+            .iter()
+            .filter(|acquired| acquired.is_dia())
+            .cloned()
+            .collect::<Vec<_>>();
+        let all = !dia.is_empty()
+            && dia.len() == files.len()
+            && self
+                .sources
+                .qc
+                .as_ref()
+                .is_none_or(|qc| qc.rows().count() <= files.len());
+        (dia, all)
     }
 
     fn qc(&self) -> Result<&Table, String> {
@@ -1141,6 +1252,58 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// SP-IO-007: spectra the reader could not decode and left out of a
+    /// file. A fact: `warning`.
+    fn unreadable_spectra(&mut self) -> Outcome {
+        let files = self
+            .sources
+            .summary
+            .pointer("/qc/acquisition/files")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                "run-summary.json does not record what each file acquired".to_string()
+            })?;
+        let qc = self.sources.qc.clone();
+        for (index, entry) in files.iter().enumerate() {
+            let count = |level: &str| {
+                entry
+                    .pointer(&format!("/unreadable_spectra/{level}"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            let (ms1, ms2) = (count("ms1"), count("ms2"));
+            if ms1 + ms2 == 0 {
+                continue;
+            }
+            let file = entry
+                .get("file")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let file_id = qc.as_ref().and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-IO-007".into(),
+                title: "Spectra could not be read and were left out".into(),
+                severity: Severity::Warning,
+                message: format!(
+                    "{file}: {ms1} MS1 and {ms2} MS2 spectra could not be decoded and were left out of the search, quantification and quality control; the log names the first reason. A timsTOF frame that holds no peaks fails this way too (sage-plus-tdf 0.3.0), and then nothing is lost"
+                ),
+                scope: file_scope(&file, file_id),
+                measured: measured("unreadable_spectra", (ms1 + ms2) as f64, "spectra"),
+                threshold: threshold(">", 0.0, "fact: any spectrum left out"),
+                confidence: None,
+                evidence: vec![pointer_evidence(&format!(
+                    "/qc/acquisition/files/{index}/unreadable_spectra"
+                ))],
+                suggested_change: Vec::new(),
+                requires_rerun: false,
+                docs: docs("SP-IO-007"),
+            });
+        }
+        Ok(())
+    }
+
     /// SP-IO-002: a retention-time bin inside a file's MS2 range holding
     /// under a quarter of the file's typical MS2 spectra per bin.
     fn dead_gradient(&mut self) -> Outcome {
@@ -1165,20 +1328,28 @@ impl Checker<'_> {
                     .unwrap_or(0.0)
                     .total_cmp(&b.number("bin").unwrap_or(0.0))
             });
-            // The MS2 range runs from the first to the last bin with real MS2
-            // acquisition (at least 10% of the file's median bin), so a few
-            // stray spectra during loading or wash do not stretch it over the
-            // gradient's ramp.
+            // The MS2 range runs from the first to the last bin with real
+            // peptide elution: at least 10% of the file's median bin of
+            // identified MS2 spectra, or of acquired ones in a table without
+            // identifications. Acquired spectra alone stretch it over the
+            // ramp and the wash, where the instrument picks noise.
+            let identified = rows
+                .iter()
+                .any(|row| row.number("ms2_identified").is_some());
+            let elution = if identified {
+                "ms2_identified"
+            } else {
+                "ms2_acquired"
+            };
             let ms2 = rows
                 .iter()
-                .filter_map(|row| row.number("ms2_acquired"))
+                .filter_map(|row| row.number(elution))
                 .filter(|&count| count > 0.0)
                 .collect::<Vec<_>>();
             let Some(median_ms2) = median(&ms2) else {
                 continue;
             };
-            let in_range =
-                |row: &Row<'_>| row.number("ms2_acquired").unwrap_or(0.0) >= 0.1 * median_ms2;
+            let in_range = |row: &Row<'_>| row.number(elution).unwrap_or(0.0) >= 0.1 * median_ms2;
             let (Some(first), Some(last)) = (
                 rows.iter().position(in_range),
                 rows.iter().rposition(in_range),
@@ -1195,9 +1366,16 @@ impl Checker<'_> {
             // and loading), never outside the MS2 range. Validated: clean
             // files keep at least 0.34 of their typical MS2 count in every
             // such bin; an outage spanning most of a bin leaves 0.07.
+            let low = |index: usize| count(index) < IO002_MS2_FRACTION * typical;
+            // A dip, not an edge: a bin above the cut on both sides of it
+            // within the range, so a slow ramp-up or ramp-down is not one.
             let dead = (first + 1..last)
                 .filter(|&index| index > 0 && index + 1 < rows.len())
-                .filter(|&index| count(index) < IO002_MS2_FRACTION * typical)
+                .filter(|&index| low(index))
+                .filter(|&index| {
+                    (first..index).any(|before| !low(before))
+                        && (index + 1..=last).any(|after| !low(after))
+                })
                 .collect::<Vec<_>>();
             let Some(lowest) = dead
                 .iter()
@@ -1244,6 +1422,17 @@ impl Checker<'_> {
     /// SP-MASS-001: the precursor errors the confident PSMs need reach the
     /// configured window, so real matches are probably cut off.
     fn precursor_window(&mut self) -> Outcome {
+        if self.wide_window() {
+            return Err("wide-window (DIA) search: a precursor error is the distance from the isolation window's centre, not a mass error".into());
+        }
+        let (dia, all_dia) = self.dia_acquired();
+        if all_dia {
+            let first = &dia[0];
+            return Err(format!(
+                "every file is a DIA acquisition searched as DDA ({}: {} MS2 spectra cycle through {} isolation windows), so its precursor errors are not mass errors (see SP-ID-002)",
+                first.file, first.spectra, first.precursors
+            ));
+        }
         let summary = &self.sources.summary;
         let estimate = summary
             .pointer("/recommended_tolerances/precursor")
@@ -1274,12 +1463,22 @@ impl Checker<'_> {
             return Ok(());
         }
         let widened = recommended.max(required).max(half).ceil();
+        // DIA files searched as DDA put window distances into the run's
+        // estimate: the DDA files may still be clipped, but the width it
+        // asks for is not theirs, so no patch.
+        let mixed = match dia.is_empty() {
+            true => String::new(),
+            false => format!(
+                "; the estimate includes DIA acquisitions searched as DDA ({}), whose precursor errors are distances from the window centre, so the width needed is uncertain: search those files apart",
+                dia.iter().map(|acquired| acquired.file.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        };
         self.push(Finding {
             code: "SP-MASS-001".into(),
             title: "The precursor window clips real mass errors".into(),
             severity: Severity::Info,
             message: format!(
-                "confident PSMs need {required:.1} ppm, and precursor_tol allows {half:.1} ppm on its narrower side; matches beyond it are lost"
+                "confident PSMs need {required:.1} ppm, and precursor_tol allows {half:.1} ppm on its narrower side; matches beyond it are lost{mixed}"
             ),
             scope: run_scope(),
             measured: measured("precursor_required_ppm", required, "ppm"),
@@ -1293,9 +1492,12 @@ impl Checker<'_> {
                 pointer_evidence("/recommended_tolerances/precursor"),
                 pointer_evidence("/provenance/metadata/config/precursor_tol"),
             ],
-            suggested_change: vec![json!({
-                "op": "replace", "path": "/precursor_tol", "value": {"ppm": [-widened, widened]}
-            })],
+            suggested_change: match dia.is_empty() {
+                true => vec![json!({
+                    "op": "replace", "path": "/precursor_tol", "value": {"ppm": [-widened, widened]}
+                })],
+                false => Vec::new(),
+            },
             requires_rerun: true,
             docs: docs("SP-MASS-001"),
         });
@@ -1311,7 +1513,13 @@ impl Checker<'_> {
             .unwrap_or("off")
             .to_string();
         let mut estimated = false;
+        // A wide-window or DIA-as-DDA precursor error is the distance from
+        // the isolation window's centre, not a mass error.
+        let windows = self.wide_window() || self.dia_acquired().1;
         for kind in ["precursor", "fragment"] {
+            if kind == "precursor" && windows {
+                continue;
+            }
             let Some(estimate) = summary
                 .pointer(&format!("/recommended_tolerances/{kind}"))
                 .filter(|value| !value.is_null())
@@ -1369,6 +1577,74 @@ impl Checker<'_> {
             true => Ok(()),
             false => Err("no mass error estimate (too few confident PSMs)".into()),
         }
+    }
+
+    /// SP-MASS-007: the fragment errors the confident PSMs need reach well
+    /// past the configured fragment window, so real fragment matches are cut
+    /// off. The fragment twin of SP-MASS-001, at twice the half-width: clean
+    /// timsTOF runs need up to 1.69 x a +-20 ppm window.
+    fn fragment_window(&mut self) -> Outcome {
+        let summary = &self.sources.summary;
+        let estimate = summary
+            .pointer("/recommended_tolerances/fragment")
+            .filter(|value| !value.is_null())
+            .ok_or_else(|| "no fragment tolerance estimate (too few confident PSMs)".to_string())?;
+        let psms = summary
+            .pointer("/recommended_tolerances/psms")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        if psms < MASS007_MIN_PSMS {
+            return Err(format!(
+                "{psms} confident PSMs; the fragment estimate needs {MASS007_MIN_PSMS}"
+            ));
+        }
+        let tolerance = config(summary)
+            .and_then(|config| config.get("fragment_tol"))
+            .ok_or_else(|| "the run's configuration was not recorded".to_string())?;
+        let (lo, hi) =
+            ppm_half_widths(tolerance).ok_or_else(|| "fragment_tol is not in ppm".to_string())?;
+        if lo <= 0.0 || hi <= 0.0 {
+            return Err("fragment_tol does not straddle 0 ppm (an offset window)".into());
+        }
+        let required = estimate
+            .get("required_ppm")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "no required_ppm in the fragment estimate".to_string())?;
+        let recommended = estimate
+            .get("recommended_ppm")
+            .and_then(Value::as_f64)
+            .unwrap_or(required);
+        let half = lo.min(hi);
+        if required < MASS007_RATIO * half {
+            return Ok(());
+        }
+        let widened = recommended.max(required).max(half).ceil();
+        self.push(Finding {
+            code: "SP-MASS-007".into(),
+            title: "The fragment window clips real mass errors".into(),
+            severity: Severity::Info,
+            message: format!(
+                "confident PSMs need {required:.1} ppm fragment errors, and fragment_tol allows {half:.1} ppm on its narrower side; fragment matches beyond it are lost, and with them PSMs"
+            ),
+            scope: run_scope(),
+            measured: measured("fragment_required_ppm", required, "ppm"),
+            threshold: threshold(
+                ">=",
+                MASS007_RATIO * half,
+                "2 x the configured fragment_tol half-width; clean runs reach 1.69 x (timsTOF at +-20 ppm), a timsTOF run searched at +-8 ppm 2.31 x; not validated",
+            ),
+            confidence: None,
+            evidence: vec![
+                pointer_evidence("/recommended_tolerances/fragment"),
+                pointer_evidence("/provenance/metadata/config/fragment_tol"),
+            ],
+            suggested_change: vec![json!({
+                "op": "replace", "path": "/fragment_tol", "value": {"ppm": [-widened, widened]}
+            })],
+            requires_rerun: true,
+            docs: docs("SP-MASS-007"),
+        });
+        Ok(())
     }
 
     /// SP-DIG-001: many missed cleavages, absolutely or against the run's
@@ -2893,34 +3169,81 @@ impl Checker<'_> {
     }
 
     /// SP-ID-002: few MS2 spectra identified, with the likely cause taken
-    /// from the other findings of the run.
+    /// from the other findings of the run. A file whose spectra repeat their
+    /// precursors is judged against its distinct precursors; a file with no
+    /// identification at all is a `warning`, and an `error` when no file of
+    /// the run has one.
     fn low_identification(&mut self) -> Outcome {
-        let summary = &self.sources.summary;
-        let wide = config(summary)
-            .and_then(|config| config.get("wide_window"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if wide {
-            return Err("wide-window (DIA) search: identified share is not comparable".into());
-        }
+        // A wide-window search's identified share is not comparable, but a
+        // file that identified nothing is still reported.
+        let wide = self.wide_window();
         let qc = self.qc()?.clone();
         let rows = qc.rows().collect::<Vec<_>>();
-        // Files with no MS2 at all are SP-IO-001's, and not in the reference.
-        let pct = rows
+        let acquired = self.spectra_per_precursor();
+        let acquired_of = |file: &str| acquired.iter().find(|entry| entry.file == file);
+        // Distinct identified precursors of each file: confident PSMs with
+        // the same observed mass are repeats of one precursor (one m/z and
+        // charge give one mass).
+        let identified_precursors = |file: &str| {
+            self.sources.psms.as_ref().map(|psms| {
+                psms.iter()
+                    .filter(|psm| psm.file == file)
+                    .map(|psm| psm.expmass.to_bits())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            })
+        };
+        // (identified percent, spectra per precursor when it decided the
+        // denominator, whether anything was identified) of each file.
+        // Files with no MS2 at all are SP-IO-001's, and not in the
+        // reference.
+        let rates = rows
             .iter()
             .map(|row| {
-                row.number("ms2_identified_pct")
-                    .filter(|_| row.number("ms2_spectra").is_some_and(|count| count > 0.0))
+                row.number("ms2_spectra").filter(|&count| count > 0.0)?;
+                let pct = row.number("ms2_identified_pct")?;
+                // The count, not the percent written to three decimals,
+                // says whether anything was identified.
+                let any = match row.number("ms2_identified") {
+                    Some(count) => count > 0.0,
+                    None => pct > 0.0,
+                };
+                let file = row.text("file").unwrap_or_default();
+                let repeated = acquired_of(file)
+                    .filter(|entry| entry.repeats())
+                    .zip(identified_precursors(file));
+                Some(match repeated {
+                    Some((entry, identified)) => (
+                        (100.0 * identified as f64 / entry.precursors as f64).min(100.0),
+                        Some(entry.per_precursor()),
+                        any,
+                    ),
+                    None => (pct, None, any),
+                })
             })
             .collect::<Vec<_>>();
+        let pct = rates
+            .iter()
+            .map(|rate| rate.map(|(pct, _, _)| pct))
+            .collect::<Vec<_>>();
         let z = robust_z_known(&pct);
+        // Every judged file identified nothing: the results are empty.
+        let none_identified =
+            rates.iter().flatten().count() > 0 && rates.iter().flatten().all(|&(_, _, any)| !any);
         let causes = |file: &str, findings: &[Finding]| {
             let mut codes = findings
                 .iter()
                 .filter(|finding| {
                     matches!(
                         finding.code.as_str(),
-                        "SP-MASS-001" | "SP-MASS-002" | "SP-MOD-001" | "SP-MOD-002" | "SP-IO-002"
+                        "SP-MASS-001"
+                            | "SP-MASS-002"
+                            | "SP-MASS-005"
+                            | "SP-MASS-007"
+                            | "SP-MOD-001"
+                            | "SP-MOD-002"
+                            | "SP-IO-002"
+                            | "SP-IO-007"
                     ) && finding
                         .scope
                         .file
@@ -2936,12 +3259,22 @@ impl Checker<'_> {
         for (file_id, row) in rows.iter().enumerate() {
             let file = row.text("file").unwrap_or_default().to_string();
             // Files with no MS2 at all are SP-IO-001's.
-            let Some(rate) = pct[file_id] else {
+            let Some((rate, repeats, any)) = rates[file_id] else {
                 continue;
             };
-            let (measure, cut) = if rate < 10.0 {
+            if wide && any {
+                continue;
+            }
+            let (measure, cut) = if rate < 10.0 || !any {
                 (
-                    measured("ms2_identified_pct", rate, "percent"),
+                    measured(
+                        match repeats {
+                            Some(_) => "ms2_identified_per_precursor_pct",
+                            None => "ms2_identified_pct",
+                        },
+                        rate,
+                        "percent",
+                    ),
                     threshold(
                         "<",
                         10.0,
@@ -2960,19 +3293,48 @@ impl Checker<'_> {
             } else {
                 continue;
             };
+            let mut named = Vec::new();
+            if let Some(entry) = acquired_of(&file).filter(|entry| entry.is_dia() && !wide) {
+                named.push(format!(
+                    "its {} MS2 spectra cycle through {} isolation windows without a precursor charge, a DIA acquisition searched as DDA: search it with wide_window or the DIA mode",
+                    entry.spectra, entry.precursors
+                ));
+            }
             let found = causes(&file, &self.findings);
-            let cause = match found.is_empty() {
+            if !found.is_empty() {
+                named.push(format!(
+                    "likely causes, from other findings: {}",
+                    found.join(", ")
+                ));
+            }
+            let cause = match named.is_empty() {
                 true => "no other check names a cause: check the database (species), the enzyme and the instrument settings".to_string(),
-                false => format!("likely causes, from other findings: {}", found.join(", ")),
+                false => named.join("; "),
+            };
+            let share = match repeats {
+                Some(ratio) => format!(
+                    "{rate:.1}% of its distinct precursors identified at 1% FDR (its MS2 spectra repeat their precursors, {ratio:.1} spectra each, so distinct identified precursors are counted against distinct precursors)"
+                ),
+                None => format!("{rate:.1}% of MS2 spectra identified at 1% FDR"),
+            };
+            // No identification at all is a fact about the results, not a
+            // threshold: they are empty for the file, or for the whole run.
+            let (severity, message) = match !any {
+                true if none_identified => (
+                    Severity::Error,
+                    format!("{file}: no MS2 spectrum identified at 1% FDR, and no file of the run has an identification, so the results are empty; {cause}"),
+                ),
+                true => (
+                    Severity::Warning,
+                    format!("{file}: no MS2 spectrum identified at 1% FDR, so the file contributes nothing to the results; {cause}"),
+                ),
+                false => (Severity::Info, format!("{file}: {share}; {cause}")),
             };
             self.push(Finding {
                 code: "SP-ID-002".into(),
                 title: "Few MS2 spectra were identified".into(),
-                severity: Severity::Info,
-                message: format!(
-                    "{file}: {:.1}% of MS2 spectra identified at 1% FDR; {cause}",
-                    rate
-                ),
+                severity,
+                message,
                 scope: file_scope(&file, file_id),
                 measured: measure,
                 threshold: cut,

@@ -619,6 +619,34 @@
                       "minimum": 0
                     }
                   },
+                  "ms2_precursors": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Distinct precursors (selected m/z and charge) among the MS2 spectra. About one MS2 spectrum per precursor in DDA; many per precursor when a DIA acquisition cycles through its isolation windows, or when a conversion keeps every repeat of a precursor. Absent in summaries written before it was counted."
+                  },
+                  "ms2_with_charge": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "MS2 spectra whose precursor states a charge. DIA isolation windows have none; DDA and targeted (PRM) precursors do. Absent in summaries written before it was counted."
+                  },
+                  "unreadable_spectra": {
+                    "type": "object",
+                    "description": "Spectra the reader could not decode and left out of the file, by MS level (only the Bruker TDF reader skips spectra). Absent when none was.",
+                    "properties": {
+                      "ms1": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ms2": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "ms1",
+                      "ms2"
+                    ]
+                  },
                   "isolation": {
                     "type": "object",
                     "description": "Precursor isolation purity: the share of the MS1 intensity inside each MS2 isolation window that belongs to the precursor's own isotopes, in the MS1 spectrum before it. Absent when no MS2 spectrum could be judged (no decoded MS1, an ion-trap or ion-mobility MS1, no charge or isolation window).",

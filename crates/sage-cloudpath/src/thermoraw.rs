@@ -177,14 +177,20 @@ impl ThermoRawReader {
                 None if ms_level > 2 && value.master_scan_number.is_some() => 0.0,
                 None => return None,
             };
+            // The width is centred on the isolation target; the window is
+            // kept relative to the selected m/z, often an isotope below it.
+            let shift = value
+                .target_mz
+                .filter(|&target| plausible_precursor_mz(target) && mz > 0.0)
+                .map_or(0.0, |target| target as f32 - mz);
             let isolation_window = value.isolation_width.map(|width| {
                 let half_width = width as f32 / 2.0;
-                Tolerance::Da(-half_width, half_width)
+                Tolerance::Da(shift - half_width, shift + half_width)
             });
 
             Some(Precursor {
                 mz,
-                charge: value.charge.and_then(|charge| u8::try_from(charge).ok()),
+                charge: crate::known_charge(value.charge),
                 spectrum_ref: value
                     .master_scan_number
                     .map(|scan| format!("controllerType=0 controllerNumber=1 scan={scan}")),

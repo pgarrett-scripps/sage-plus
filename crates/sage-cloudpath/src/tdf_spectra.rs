@@ -191,7 +191,8 @@ pub fn quad_groups(rows: &[DiaFrameMsMsWindow]) -> Result<Vec<QuadGroup>, String
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Expansion {
     None,
-    /// `n` overlapping halves: pieces of two `(end - start) / (n + 1)` steps.
+    /// `n` overlapping halves: pieces of two `(end - start) / (n + 1)` steps,
+    /// the last running to the end of the range.
     Even(usize),
     /// Pieces `span` wide in 1/K0, `step` apart, on the uncalibrated linear scale.
     UniformMobility {
@@ -225,8 +226,17 @@ pub fn subsplit(
         Expansion::None => vec![(start, end)],
         Expansion::Even(splits) => {
             let width = end.saturating_sub(start) / (splits + 1);
+            // The last piece runs to `end`: when the range does not divide,
+            // timsrust drops its remainder scans.
             (0..splits)
-                .map(|split| (start + width * split, start + width * (split + 2)))
+                .map(|split| {
+                    let stop = if split + 1 == splits {
+                        end
+                    } else {
+                        start + width * (split + 2)
+                    };
+                    (start + width * split, stop)
+                })
                 .collect()
         }
         Expansion::UniformMobility { span, step } => {
@@ -323,7 +333,9 @@ pub fn dia_slices(
             let mut total_scan_width = 0.0;
             for (k, window) in group.windows.iter().enumerate() {
                 let (gss, gse) = (group.scan_starts[k], group.scan_ends[k]);
-                if swe <= gse || gss <= sws {
+                // Half-open ranges: skip a window the piece does not overlap
+                // (timsrust's test is inverted and skips those it does).
+                if swe <= gss || gse <= sws {
                     continue;
                 }
                 let half_isolation_width = window.width() / 2.0;
@@ -333,6 +345,10 @@ pub fn dia_slices(
                 let scan_width = gse.min(swe).saturating_sub(gss.max(sws)) as f64;
                 nce_sum += window.collision_energy * scan_width;
                 total_scan_width += scan_width;
+            }
+            // A piece that overlaps no window isolated nothing.
+            if total_scan_width == 0.0 {
+                continue;
             }
             slices.push(DiaSlice {
                 frame: info.frame,

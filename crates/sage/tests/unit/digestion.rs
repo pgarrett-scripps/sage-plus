@@ -216,3 +216,35 @@ fn custom_cleavage_termini_are_enzymatic() {
         (0, 0, 0)
     );
 }
+
+#[test]
+fn a_blocked_site_is_not_a_missed_cleavage() {
+    // Sweep T17: a diGly (K-GG) enrichment searched with GlyGly showed
+    // 69.4% missed cleavages; trypsin does not cut after a K-GG.
+    let enzyme = trypsin();
+    let sites = || vec![occurrence(Some(b'K'), Some(b'A'))];
+    let modified = peptide("PEPKTIDEK", false, sites());
+    let other = peptide("AAKAAKR", false, sites());
+    let blocked_at_3 =
+        |peptide: &Peptide, index: usize| peptide.sequence.as_bytes() == b"PEPKTIDEK" && index == 3;
+    let plain = summarize(Some(&enzyme), true, [&modified, &other]);
+    assert_eq!(plain.missed_cleavages_1 + plain.missed_cleavages_2_plus, 2);
+    let blocked =
+        summarize_with_blocked_sites(Some(&enzyme), true, None, blocked_at_3, [&modified, &other]);
+    // PEPK(GG)TIDEK has no missed cleavage left; AAKAAKR keeps its two.
+    assert_eq!(blocked.missed_cleavages_0, 1);
+    assert_eq!(blocked.missed_cleavages_2_plus, 1);
+    // A sequence seen unblocked and blocked counts its fewest.
+    let never = |_: &Peptide, _: usize| false;
+    let unblocked =
+        summarize_with_blocked_sites(Some(&enzyme), true, None, never, [&modified, &other]);
+    assert_eq!(unblocked.missed_cleavages_0, plain.missed_cleavages_0);
+    let both = summarize_with_blocked_sites(
+        Some(&enzyme),
+        true,
+        None,
+        |peptide: &Peptide, index| std::ptr::eq(peptide, &modified) && index == 3,
+        [&peptide("PEPKTIDEK", false, sites()), &modified],
+    );
+    assert_eq!(both.missed_cleavages_0, 1);
+}

@@ -106,7 +106,14 @@ fn cli_batch_override_wins_over_configuration() -> anyhow::Result<()> {
     let mut config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(workspace.join("tests/config.json"))?)?;
     config["batch_size"] = 3.into();
-    config["mzml_paths"] = serde_json::json!(vec!["tests/LQSRPAAPPAPGPGQLTLR.mzML"; 3]);
+    // Three copies under their own names: the same file name twice is an error.
+    let mut copies = Vec::new();
+    for n in 0..3 {
+        let copy = root.join(format!("copy{n}.mzML"));
+        std::fs::copy(workspace.join("tests/LQSRPAAPPAPGPGQLTLR.mzML"), &copy)?;
+        copies.push(copy.to_string_lossy().into_owned());
+    }
+    config["mzml_paths"] = serde_json::json!(copies);
     std::fs::write(root.join("config.json"), serde_json::to_vec(&config)?)?;
     let result = Command::new(env!("CARGO_BIN_EXE_sage"))
         .current_dir(&workspace)

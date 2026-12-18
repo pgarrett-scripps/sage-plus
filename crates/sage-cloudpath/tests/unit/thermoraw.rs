@@ -50,9 +50,13 @@ fn converts_raw_record() {
     assert_eq!(spectrum.representation, Representation::Centroid);
     assert_eq!(spectrum.precursors[0].mz, 500.25);
     assert_eq!(spectrum.precursors[0].charge, Some(2));
-    assert_eq!(
-        spectrum.precursors[0].isolation_window,
-        Some(Tolerance::Da(-0.8, 0.8))
+    // 1.6 wide around the target 500.2, relative to the selected 500.25.
+    let Some(Tolerance::Da(lo, hi)) = spectrum.precursors[0].isolation_window else {
+        panic!("{:?}", spectrum.precursors[0].isolation_window)
+    };
+    assert!(
+        (lo + 0.85).abs() < 1e-3 && (hi - 0.75).abs() < 1e-3,
+        "{lo} {hi}"
     );
     assert_eq!(spectrum.mz, vec![100.1, 200.2]);
     assert_eq!(spectrum.intensity, vec![10.0, 20.0]);
@@ -359,4 +363,52 @@ fn the_isolation_target_is_kept_beside_the_selected_mz() {
             .map(|p| (p.mz, p.isolation_target))
             .collect::<Vec<_>>()
     );
+    // Every window, relative to the selected m/z, is centred on the target.
+    for p in &precursors {
+        let Some(Tolerance::Da(lo, hi)) = p.isolation_window else {
+            panic!("{:?}", p.isolation_window)
+        };
+        let centre = p.mz + (lo + hi) / 2.0;
+        assert!((centre - p.isolation_target.unwrap()).abs() < 1e-3, "{p:?}");
+    }
+}
+
+#[test]
+fn a_thermo_charge_of_zero_is_an_unknown_charge() {
+    let record = SpectrumRecord {
+        index: 41,
+        scan_number: 42,
+        ms_level: 2,
+        is_ms1: false,
+        is_dia: false,
+        is_wideband: false,
+        polarity: None,
+        // The reader retains the nominal instrument mode even when asked
+        // to return the centroid list.
+        scan_mode: Some(ScanMode::Profile),
+        filter: None,
+        retention_time_min: 12.5,
+        total_ion_current: 1234.0,
+        base_peak_mz: 200.0,
+        base_peak_intensity: 1000.0,
+        low_mz: 100.0,
+        high_mz: 1000.0,
+        ion_injection_time_ms: Some(8.25),
+        faims_cv: None,
+        precursor: Some(PrecursorInfo {
+            target_mz: Some(500.2),
+            selected_mz: Some(500.25),
+            isolation_width: Some(1.6),
+            charge: Some(0),
+            master_scan_number: Some(40),
+            ..Default::default()
+        }),
+        mz: vec![100.1, 200.2],
+        intensity: vec![10.0, 20.0],
+        dropped_peaks: 0,
+    };
+
+    let spectrum =
+        ThermoRawReader::with_file_id(7).convert(&record, &record.mz, record.intensity.clone());
+    assert_eq!(spectrum.precursors[0].charge, None);
 }

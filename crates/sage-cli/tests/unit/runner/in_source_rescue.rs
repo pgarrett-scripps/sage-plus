@@ -19,6 +19,32 @@ fn fixture() -> String {
     format!("{}/tests/LQSRPAAPPAPGPGQLTLR.mzML", workspace())
 }
 
+/// `count` copies of the spectra file at `path`, each under its own name:
+/// inputs with the same file name are rejected, since the outputs could not
+/// tell them apart.
+fn distinct_copies(path: &str, count: usize) -> Vec<String> {
+    let directory = std::env::temp_dir().join(format!(
+        "sage-rescue-copies-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    (0..count)
+        .map(|n| {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy();
+            let copy = directory.join(format!("{n}-{name}"));
+            std::fs::copy(path, &copy).unwrap();
+            copy.to_string_lossy().into_owned()
+        })
+        .collect()
+}
+
 /// A runner over `files` copies of the fixture (or `paths` when given), whose
 /// database holds the parent and, with `keep_product`, the product too.
 fn fixture_runner(paths: &[String], keep_product: bool) -> (Runner, std::path::PathBuf) {
@@ -302,7 +328,7 @@ fn a_file_that_cannot_be_read_again_is_recorded_as_an_error() {
 
 #[test]
 fn rescued_psms_of_several_files_share_one_registered_peptide_and_stay_out_of_the_search() {
-    let (mut runner, directory) = fixture_runner(&[fixture(), fixture()], false);
+    let (mut runner, directory) = fixture_runner(&distinct_copies(&fixture(), 2), false);
     let (_, rt) = fixture_spectrum();
     let features = [parent_psm(&runner, 0, 0, rt), parent_psm(&runner, 1, 7, rt)];
     let before = features.clone();
@@ -409,7 +435,7 @@ fn an_open_precursor_tolerance_is_refused() {
 
 #[test]
 fn a_failure_on_one_file_keeps_every_files_rescue_out() {
-    let (mut runner, directory) = fixture_runner(&[fixture(), fixture()], false);
+    let (mut runner, directory) = fixture_runner(&distinct_copies(&fixture(), 2), false);
     let (_, rt) = fixture_spectrum();
     let features = [parent_psm(&runner, 0, 0, rt), parent_psm(&runner, 1, 7, rt)];
     let indexed = runner.database.peptides.len();
@@ -499,7 +525,7 @@ fn whole_run(name: &str, files: usize, rescue: bool, fail: Option<usize>) -> Who
         "isotope_errors": [-1, 3],
         "min_peaks": 15,
         "min_matched_peaks": 4,
-        "mzml_paths": vec![spectra_path.to_string_lossy().into_owned(); files],
+        "mzml_paths": distinct_copies(&spectra_path.to_string_lossy(), files),
         "in_source": {"rescue": rescue, "rt_tolerance": 0.5},
         "predict_rt": false,
         "quant": {"lfq": true},

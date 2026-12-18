@@ -395,6 +395,14 @@ impl Parameters {
                 peptide_bytes.saturating_add(variants.saturating_mul(bytes_per_variant));
         }
         estimate.modified_peak_bytes = with_estimation_margin(peptide_bytes);
+        let fragment_bytes = estimate
+            .fragments
+            .saturating_mul(std::mem::size_of::<PackedFragment>() as u64);
+        estimate.fragment_peak_bytes = with_estimation_margin(
+            peptide_bytes
+                .saturating_add(fragment_bytes)
+                .saturating_add(self.estimated_bucket_bytes(estimate.fragments)),
+        );
         estimate
     }
 
