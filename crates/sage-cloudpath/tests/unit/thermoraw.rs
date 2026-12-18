@@ -50,9 +50,13 @@ fn converts_raw_record() {
     assert_eq!(spectrum.representation, Representation::Centroid);
     assert_eq!(spectrum.precursors[0].mz, 500.25);
     assert_eq!(spectrum.precursors[0].charge, Some(2));
-    assert_eq!(
-        spectrum.precursors[0].isolation_window,
-        Some(Tolerance::Da(-0.8, 0.8))
+    // 1.6 wide around the target 500.2, relative to the selected 500.25.
+    let Some(Tolerance::Da(lo, hi)) = spectrum.precursors[0].isolation_window else {
+        panic!("{:?}", spectrum.precursors[0].isolation_window)
+    };
+    assert!(
+        (lo + 0.85).abs() < 1e-3 && (hi - 0.75).abs() < 1e-3,
+        "{lo} {hi}"
     );
     assert_eq!(spectrum.mz, vec![100.1, 200.2]);
     assert_eq!(spectrum.intensity, vec![10.0, 20.0]);
@@ -359,4 +363,12 @@ fn the_isolation_target_is_kept_beside_the_selected_mz() {
             .map(|p| (p.mz, p.isolation_target))
             .collect::<Vec<_>>()
     );
+    // Every window, relative to the selected m/z, is centred on the target.
+    for p in &precursors {
+        let Some(Tolerance::Da(lo, hi)) = p.isolation_window else {
+            panic!("{:?}", p.isolation_window)
+        };
+        let centre = p.mz + (lo + hi) / 2.0;
+        assert!((centre - p.isolation_target.unwrap()).abs() < 1e-3, "{p:?}");
+    }
 }

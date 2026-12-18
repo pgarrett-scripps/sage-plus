@@ -71,9 +71,11 @@ fn reads_mzmlb_spectra_and_precursor_metadata() -> io::Result<()> {
     assert_eq!(spectrum.fragment_charges, Some(vec![2, 0]));
     assert_eq!(spectrum.precursors[0].mz, 500.25);
     assert_eq!(spectrum.precursors[0].charge, Some(2));
+    // The written bounds 499.5-500.75, relative to the selected 500.25 (not
+    // to the target 500.0).
     assert_eq!(
         spectrum.precursors[0].isolation_window,
-        Some(Tolerance::Da(-0.5, 0.75))
+        Some(Tolerance::Da(-0.75, 0.5))
     );
     Ok(())
 }

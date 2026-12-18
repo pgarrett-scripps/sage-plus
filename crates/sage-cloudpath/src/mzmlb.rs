@@ -152,12 +152,14 @@ impl MzMLbReader {
                 .precursor_iter()
                 .flat_map(|precursor| {
                     let window = precursor.isolation_window();
-                    let isolation_window = (!window.is_empty()).then_some({
-                        Tolerance::Da(
-                            window.lower_bound - window.target,
-                            window.upper_bound - window.target,
-                        )
-                    });
+                    // The window's bounds, kept relative to each selected
+                    // m/z (which may sit an isotope or more from the target).
+                    let isolation_window = |mz: f32| {
+                        (!window.is_empty()).then_some(Tolerance::Da(
+                            window.lower_bound - mz,
+                            window.upper_bound - mz,
+                        ))
+                    };
                     let spectrum_ref = precursor.precursor_id().cloned();
                     let ions = precursor
                         .iter()
@@ -166,7 +168,7 @@ impl MzMLbReader {
                             intensity: Some(ion.intensity),
                             charge: ion.charge.and_then(|charge| u8::try_from(charge).ok()),
                             spectrum_ref: spectrum_ref.clone(),
-                            isolation_window,
+                            isolation_window: isolation_window(ion.mz as f32),
                             inverse_ion_mobility: ion
                                 .ion_mobility()
                                 .map(|value| value as f32)
@@ -178,7 +180,7 @@ impl MzMLbReader {
                         vec![Precursor {
                             mz: window.target,
                             spectrum_ref,
-                            isolation_window,
+                            isolation_window: isolation_window(window.target),
                             isolation_target: Some(window.target),
                             inverse_ion_mobility: scan_mobility,
                             ..Precursor::default()

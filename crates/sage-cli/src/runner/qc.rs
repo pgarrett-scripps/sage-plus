@@ -135,9 +135,9 @@ pub fn isolation_purity(spectra: &[RawSpectrum]) -> Option<IsolationStats> {
             continue;
         }
         let mz = f64::from(precursor.mz);
-        // The window's offsets are relative to its target, which may sit an
-        // isotope or more from the selected m/z.
-        let centre = precursor.isolation_target.map(f64::from).unwrap_or(mz);
+        // The readers give the window relative to the selected m/z, already
+        // placed where the isolation target put it.
+        let centre = mz;
         let (lo, hi) = match window {
             Tolerance::Da(lo, hi) => (centre + f64::from(lo), centre + f64::from(hi)),
             Tolerance::Ppm(lo, hi) => (

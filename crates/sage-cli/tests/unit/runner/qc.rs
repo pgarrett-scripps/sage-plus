@@ -913,9 +913,9 @@ fn the_isolation_window_is_centred_on_its_target() {
     use sage_core::mass::Tolerance;
     use sage_core::spectrum::{AcquisitionGroup, MassAnalyzer, Precursor};
     // A 2+ precursor whose monoisotopic m/z (500.0) was selected while the
-    // window (+-0.75) was set on its second isotope (500.5017). A foreign
-    // ion at 499.4 lies outside that window, inside one wrongly centred
-    // on 500.0.
+    // window (+-0.75) was set on its second isotope (500.5017): the readers
+    // give it relative to 500.0, from -0.2483 to +1.2517. A foreign ion at
+    // 499.4 lies outside it, inside one wrongly centred on 500.0.
     let spectra = vec![
         RawSpectrum {
             ms_level: 1,
@@ -932,7 +932,7 @@ fn the_isolation_window_is_centred_on_its_target() {
             precursors: vec![Precursor {
                 mz: 500.0,
                 charge: Some(2),
-                isolation_window: Some(Tolerance::Da(-0.75, 0.75)),
+                isolation_window: Some(Tolerance::Da(-0.2483, 1.2517)),
                 isolation_target: Some(500.5017),
                 ..Default::default()
             }],
@@ -941,42 +941,6 @@ fn the_isolation_window_is_centred_on_its_target() {
     ];
     let stats = isolation_purity(&spectra).unwrap();
     assert!((stats.median_purity_pct - 100.0).abs() < 1e-9, "{stats:?}");
-}
-
-/// A real Thermo run where the selected m/z is often away from the isolation
-/// target: the PXD018176 Lumos file. Not in the repository; run with
-/// `SAGE_PLUS_LUMOS_RAW=<path> cargo test -- --ignored`.
-#[test]
-#[ignore = "needs the PXD018176 Lumos .raw; set SAGE_PLUS_LUMOS_RAW"]
-fn isolation_purity_on_a_thermo_run_with_offset_targets() {
-    let path = std::env::var("SAGE_PLUS_LUMOS_RAW").expect("SAGE_PLUS_LUMOS_RAW");
-    let url = url::Url::from_file_path(path).unwrap();
-    let spectra = sage_cloudpath::util::read_spectra(
-        &url,
-        0,
-        None,
-        sage_cloudpath::tdf::BrukerProcessingConfig::default(),
-        true,
-    )
-    .unwrap();
-    let offset = spectra
-        .iter()
-        .filter_map(|spectrum| spectrum.precursors.first())
-        .filter(|p| p.isolation_target.is_some_and(|t| (t - p.mz).abs() > 0.1))
-        .count();
-    assert!(offset > 1000, "{offset}");
-    let target = isolation_purity(&spectra).unwrap();
-    let mut selected = spectra;
-    for spectrum in &mut selected {
-        for precursor in &mut spectrum.precursors {
-            precursor.isolation_target = None;
-        }
-    }
-    let around_selected = isolation_purity(&selected).unwrap();
-    eprintln!("offset targets {offset}\ntarget   {target:?}\nselected {around_selected:?}");
-    // Centred on the selected m/z, the window takes in foreign peaks below
-    // the precursor and loses its own isotopes above.
-    assert!(target.ms2_below_75_pct < around_selected.ms2_below_75_pct);
 }
 
 #[test]

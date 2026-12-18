@@ -299,3 +299,13 @@ fn empty_charge_is_unknown_charge() -> Result<(), MgfError> {
     assert_eq!(spectra[0].precursors[0].charge, None);
     Ok(())
 }
+
+#[test]
+fn a_charge_of_zero_is_an_unknown_charge() -> Result<(), MgfError> {
+    let s = "BEGIN IONS\nTITLE=zero\nPEPMASS=600.0\nCHARGE=0+\nRTINSECONDS=60\n\
+             100.0 10.0\n200.0 20.0\nEND IONS\n";
+    let spectra = MgfReader::with_file_id(0).parse(s.to_string())?;
+    assert_eq!(spectra[0].precursors.len(), 1);
+    assert_eq!(spectra[0].precursors[0].charge, None);
+    Ok(())
+}

@@ -127,6 +127,9 @@ fn decode_batch(
                         }
                     }
                 }
+                if spectrum.mz.len() != spectrum.intensity.len() {
+                    return Err(MzMLError::ArrayLengths(spectrum.id));
+                }
                 if spectrum.mobility.as_ref().is_some_and(|mobility| {
                     mobility.len() != spectrum.mz.len()
                         || mobility.len() != spectrum.intensity.len()
@@ -615,7 +618,12 @@ impl MzMLReader {
                         _ => {}
                     },
                     Some(State::SelectedIon) => match param.accession.as_slice() {
-                        SELECTED_ION_CHARGE => precursor.charge = Some(param.parse_value()?),
+                        SELECTED_ION_CHARGE => {
+                            // A charge of 0 is the converter's "unknown": the
+                            // search then tries its charge range.
+                            let charge: u8 = param.parse_value()?;
+                            precursor.charge = (charge > 0).then_some(charge);
+                        }
                         SELECTED_ION_MZ => {
                             let value = param.parse_value()?;
                             if value != 0.0 {
@@ -664,6 +672,8 @@ impl MzMLReader {
             }};
         }
 
+        // Whether the spectrum list was opened, and closed.
+        let mut spectrum_list = (false, false);
         loop {
             match reader.read_event_into_async(&mut buf).await {
                 Ok(Event::Start(ref ev)) => {
@@ -678,6 +688,7 @@ impl MzMLReader {
                         _ => state,
                     };
                     match ev.name().into_inner() {
+                        "spectrumList" => spectrum_list.0 = true,
                         "spectrum" => {
                             let id = extract!(ev, "id");
                             let id = &*id;
@@ -807,20 +818,36 @@ impl MzMLReader {
                     return Err(MzMLError::BinaryEntityReference);
                 }
                 Ok(Event::End(ev)) => {
+                    if ev.name().into_inner() == "spectrumList" {
+                        spectrum_list.1 = true;
+                    }
                     state = match (state, ev.name().into_inner()) {
                         (Some(State::Binary), "binary") => Some(State::BinaryDataArray),
                         (Some(State::BinaryDataArray), "binaryDataArray") => Some(State::Spectrum),
                         (Some(State::SelectedIon), "selectedIon") => Some(State::Precursor),
                         (Some(State::Precursor), "precursor") => {
-                            if precursor.mz != 0.0 {
+                            // An MS3 reporter scan (SPS-MS3) may name its MS2 scan
+                            // without an m/z; the link is all quantification needs.
+                            let ms3_link =
+                                spectrum.ms_level > 2 && precursor.spectrum_ref.is_some();
+                            if precursor.mz != 0.0 || ms3_link {
+                                // The offsets are relative to the isolation target;
+                                // the window is kept relative to the selected m/z,
+                                // which may sit an isotope or more from it.
+                                let shift = precursor
+                                    .isolation_target
+                                    .filter(|_| precursor.mz != 0.0)
+                                    .map_or(0.0, |target| target - precursor.mz);
                                 precursor.isolation_window = match (iso_window_lo, iso_window_hi) {
-                                    (Some(lo), Some(hi)) => Some(Tolerance::Da(-lo, hi)),
+                                    (Some(lo), Some(hi)) => {
+                                        Some(Tolerance::Da(shift - lo, shift + hi))
+                                    }
                                     _ => None,
                                 };
                                 spectrum.precursors.push(precursor);
                             }
-                            // Precursors without an m/z are dropped whole, so their
-                            // charge, spectrumRef, and mobility cannot leak onward.
+                            // Other precursors without an m/z are dropped whole, so
+                            // their charge, spectrumRef, and mobility cannot leak onward.
                             precursor = Precursor::default();
                             iso_window_lo = None;
                             iso_window_hi = None;
@@ -924,11 +951,16 @@ impl MzMLReader {
                         _ => state,
                     };
                 }
-                Ok(Event::Eof) => break,
-                Ok(_) => {}
-                Err(err) => {
-                    log::error!("unhandled XML error while parsing mzML: {}", err)
+                Ok(Event::Eof) => {
+                    if spectrum_list == (true, false) {
+                        return Err(MzMLError::Truncated);
+                    }
+                    break;
                 }
+                Ok(_) => {}
+                // A read error is not the end of the file: a partial file must
+                // not pass as a complete search.
+                Err(err) => return Err(err.into()),
             }
             buf.clear();
         }
@@ -947,6 +979,10 @@ impl MzMLReader {
 pub enum MzMLError {
     #[error("malformed MzML")]
     Malformed,
+    #[error("spectrum {0}: its m/z and intensity arrays differ in length")]
+    ArrayLengths(String),
+    #[error("the file ends inside its spectrum list: it is truncated")]
+    Truncated,
     #[error("unsupported cvParam {0}")]
     UnsupportedCV(String),
     #[error("m/z, intensity, and noise arrays must use floating-point values")]

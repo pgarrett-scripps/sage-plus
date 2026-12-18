@@ -410,6 +410,8 @@ fn parse_charges(regex_for_charge: &Regex, value: &str) -> Option<Vec<u8>> {
     let charges = regex_for_charge
         .captures_iter(value)
         .filter_map(|cap| cap[1].parse().ok())
+        // `CHARGE=0+` is an unknown charge: the search tries its range.
+        .filter(|&charge: &u8| charge > 0)
         .collect::<Vec<_>>();
     (!charges.is_empty()).then_some(charges)
 }
