@@ -1443,3 +1443,101 @@ fn gly_gly_sites_on_n_terminal_lysines_are_reported_as_possible_over_alkylation(
     }
     assert_eq!(codes(&run(&named), "SP-MOD-007").len(), 1);
 }
+
+/// Confident PSMs for `proteins` proteins of a species, each with
+/// `peptides` peptides.
+fn species_psms(species: &str, proteins: usize, peptides: usize, q: f64) -> Vec<Psm> {
+    let mut psms = Vec::new();
+    for protein in 0..proteins {
+        for peptide in 0..peptides {
+            psms.push(Psm {
+                file: "a.mzML".into(),
+                peptide: format!("{species}PEP{protein}X{peptide}K"),
+                stripped: format!("{species}PEP{protein}X{peptide}K"),
+                proteins: format!("sp|Q{protein:05}|P{protein}_{species}"),
+                rt: 10.0,
+                precursor_ppm: 0.5,
+                expmass: 1500.0,
+                protein_q: q,
+                contaminant: false,
+            });
+        }
+    }
+    psms
+}
+
+#[test]
+fn a_minor_species_resting_on_single_peptides_is_reported() {
+    let mut sources = sources();
+    // 400 human proteins with 3 peptides each; 30 E. coli proteins, 24 of
+    // them on one peptide.
+    let mut psms = species_psms("HUMAN", 400, 3, 0.001);
+    psms.extend(species_psms("ECOLI", 24, 1, 0.008));
+    psms.extend(
+        species_psms("ECOLI", 6, 2, 0.002)
+            .into_iter()
+            .map(|mut psm| {
+                psm.proteins = psm.proteins.replace("|Q", "|R");
+                psm.peptide += "R";
+                psm.stripped += "R";
+                psm
+            }),
+    );
+    sources.psms = Some(psms.clone());
+    let found = codes(&run(&sources), "SP-DB-005");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 80.0);
+    assert!(found[0].message.contains("ECOLI"), "{}", found[0].message);
+    assert!(
+        found[0].message.contains("30 proteins"),
+        "{}",
+        found[0].message
+    );
+    // Contaminant PSMs and proteins above 1% protein FDR do not count.
+    let mut contaminated = psms.clone();
+    for psm in contaminated
+        .iter_mut()
+        .filter(|psm| psm.proteins.ends_with("_ECOLI"))
+    {
+        psm.contaminant = true;
+    }
+    sources.psms = Some(contaminated);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+    let mut above_fdr = psms.clone();
+    for psm in above_fdr.iter_mut().filter(|psm| psm.protein_q == 0.008) {
+        psm.protein_q = 0.05;
+    }
+    sources.psms = Some(above_fdr);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+    // The same species well supported: no finding.
+    let mut supported = species_psms("HUMAN", 400, 3, 0.001);
+    supported.extend(species_psms("ECOLI", 30, 3, 0.001));
+    sources.psms = Some(supported);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+    // Weak everywhere: the largest species is 70% single-peptide too, so
+    // the minor one's 80% is not singled out.
+    let mut everywhere = species_psms("HUMAN", 280, 1, 0.001);
+    everywhere.extend(
+        species_psms("HUMAN", 120, 3, 0.001)
+            .into_iter()
+            .map(|mut psm| {
+                psm.proteins = psm.proteins.replace("|Q", "|S");
+                psm.peptide += "S";
+                psm.stripped += "S";
+                psm
+            }),
+    );
+    everywhere.extend(
+        psms.iter()
+            .filter(|psm| psm.proteins.ends_with("_ECOLI"))
+            .cloned(),
+    );
+    sources.psms = Some(everywhere);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+    // A species with too few proteins to judge.
+    let mut few = species_psms("HUMAN", 400, 3, 0.001);
+    few.extend(species_psms("ECOLI", 9, 1, 0.008));
+    sources.psms = Some(few);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+}

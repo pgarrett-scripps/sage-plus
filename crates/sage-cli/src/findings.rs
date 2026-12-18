@@ -307,6 +307,7 @@ const CHECKS: &[&str] = &[
     "SP-ID-009",
     "SP-IO-006",
     "SP-DB-004",
+    "SP-DB-005",
     "SP-QNT-006",
 ];
 
@@ -348,6 +349,13 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-DB-005: proteins a species needs before it is judged.
+const DB005_MIN_PROTEINS: usize = 10;
+/// SP-DB-005: a species with at most this share of the run's proteins is
+/// minor.
+const DB005_MINOR_PCT: f64 = 10.0;
+/// SP-DB-005: a single-peptide share this high or higher is reported.
+const DB005_ONE_PEPTIDE_PCT: f64 = 50.0;
 /// Gly-Gly remnant on K (Unimod 121), and two carbamidomethyl groups.
 const GLY_GLY: f64 = 114.042927;
 /// SP-MOD-007: Gly-Gly lysine PSMs needed before the pattern is judged.
@@ -580,6 +588,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-ID-009" => checker.search_space(),
             "SP-IO-006" => checker.mobility_not_used(),
             "SP-DB-004" => checker.contaminants_overlap_targets(),
+            "SP-DB-005" => checker.minor_species(),
             "SP-QNT-006" => checker.tmt_impurities(),
             _ => unreachable!("every code in CHECKS has a check"),
         };
@@ -1894,6 +1903,107 @@ impl Checker<'_> {
             requires_rerun: false,
             docs: docs("SP-MOD-007"),
         });
+        Ok(())
+    }
+
+    /// SP-DB-005: in a multi-species database, a minor species whose
+    /// identified proteins rest mostly on a single peptide. Proteins are
+    /// those of confident, non-contaminant PSMs at protein q-value <= 0.01,
+    /// grouped by the species of the UniProt entry name (`P12345_ECOLI`).
+    /// A species is judged with [`DB005_MIN_PROTEINS`] proteins or more,
+    /// and reported when it holds at most [`DB005_MINOR_PCT`] of the
+    /// proteins, at least [`DB005_ONE_PEPTIDE_PCT`] of them rest on one
+    /// peptide, and that share is 1.25 times the largest species'.
+    fn minor_species(&mut self) -> Outcome {
+        let psms = self
+            .sources
+            .psms
+            .as_ref()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        // species -> protein -> (peptides, protein q-value)
+        let mut species: BTreeMap<
+            String,
+            BTreeMap<String, (std::collections::BTreeSet<&str>, f64)>,
+        > = BTreeMap::new();
+        for psm in psms
+            .iter()
+            .filter(|psm| !psm.contaminant && psm.protein_q <= 0.01)
+        {
+            for protein in psm.proteins.split(';') {
+                let Some(name) = protein
+                    .rsplit('|')
+                    .next()
+                    .and_then(|entry| entry.rsplit_once('_'))
+                else {
+                    continue;
+                };
+                let entry = species
+                    .entry(name.1.to_string())
+                    .or_default()
+                    .entry(protein.to_string())
+                    .or_insert_with(|| (Default::default(), psm.protein_q));
+                entry.0.insert(psm.stripped.as_str());
+                entry.1 = entry.1.min(psm.protein_q);
+            }
+        }
+        if species.len() < 2 {
+            return Ok(());
+        }
+        let total = species.values().map(BTreeMap::len).sum::<usize>() as f64;
+        let one_peptide = |proteins: &BTreeMap<String, (std::collections::BTreeSet<&str>, f64)>| {
+            100.0
+                * proteins
+                    .values()
+                    .filter(|(peptides, _)| peptides.len() == 1)
+                    .count() as f64
+                / proteins.len() as f64
+        };
+        let largest = species
+            .values()
+            .max_by_key(|proteins| proteins.len())
+            .map(&one_peptide)
+            .unwrap_or(0.0);
+        let mut found = Vec::new();
+        for (name, proteins) in &species {
+            let share_of_run = 100.0 * proteins.len() as f64 / total;
+            let share = one_peptide(proteins);
+            if proteins.len() < DB005_MIN_PROTEINS
+                || share_of_run > DB005_MINOR_PCT
+                || share < DB005_ONE_PEPTIDE_PCT
+                || share < 1.25 * largest
+            {
+                continue;
+            }
+            let q = median(&proteins.values().map(|(_, q)| *q).collect::<Vec<_>>()).unwrap_or(0.0);
+            found.push((name.clone(), proteins.len(), share_of_run, share, q));
+        }
+        for (name, proteins, share_of_run, share, q) in found {
+            self.push(Finding {
+                code: "SP-DB-005".into(),
+                title: "A minor species rests on weak evidence".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{name}: {proteins} proteins ({share_of_run:.1}% of the run's), {share:.0}% of them on a single peptide against {largest:.0}% for the largest species, median protein q-value {q:.4}; such a species may be in the sample at a low level, or its proteins may be false matches that a shared or homologous sequence lets through"
+                ),
+                scope: run_scope(),
+                measured: measured("one_peptide_proteins", share, "%"),
+                threshold: threshold(
+                    ">=",
+                    DB005_ONE_PEPTIDE_PCT,
+                    "convention: at most 10% of the run's proteins, at least 10 of them, and 1.25 times the largest species' single-peptide share; not cut from data",
+                ),
+                confidence: None,
+                evidence: vec![Evidence {
+                    path: self.results_table(),
+                    pointer: None,
+                    row: None,
+                    columns: vec!["proteins".into(), "stripped_peptide".into(), "protein_q".into()],
+                }],
+                suggested_change: Vec::new(),
+                requires_rerun: false,
+                docs: docs("SP-DB-005"),
+            });
+        }
         Ok(())
     }
 

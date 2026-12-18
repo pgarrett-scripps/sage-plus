@@ -319,6 +319,19 @@ A fact: `info`, no confidence. Evidence: `/provenance/metadata/database_inputs`,
 `/provenance/metadata/fasta`. Fix: remove those entries from the contaminant FASTA, or keep
 them and do not filter on `is_contaminant` for those proteins; a rerun to clear the flag.
 
+### SP-DB-005
+
+**A minor species rests on weak evidence.** In a database of several species, the proteins of the
+confident PSMs (rank 1, target, spectrum q-value <= 0.01, not contaminant, protein q-value
+<= 0.01) are grouped by the species of their UniProt entry name (`P0A6F5_ECOLI` is ECOLI;
+accessions without one are not counted). A species is reported when it has at least 10 proteins,
+holds at most 10% of the run's proteins, at least 50% of them rest on a single peptide, and that
+share is at least 1.25 times the largest species'. The message gives the counts and the median
+protein q-value, and names both readings: the species may be in the sample at a low level, or its
+proteins may be false matches let through by shared or homologous sequences. Conventions: `info`,
+no confidence. Evidence: the results table (`proteins`, `stripped_peptide`, `protein_q`). Fix: none
+from the configuration; require two peptides for that species' proteins, or check the sample.
+
 ### SP-QNT-006
 
 **TMT reporter intensities are not corrected for isotope impurities.** Sage Plus reports
