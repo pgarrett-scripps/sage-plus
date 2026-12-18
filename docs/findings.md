@@ -143,9 +143,10 @@ check the file (an incomplete copy, a damaged acquisition).
 (`recommended_tolerances.precursor.required_ppm`) reaches 1.25 times the configured
 `precursor_tol` on its narrower side, so real matches beyond the window are lost. Only for ppm
 tolerances; skipped for Da and for a window that does not straddle 0 ppm. Skipped for a
-wide-window (DIA) search and for a file whose MS2 spectra cycle through a few isolation windows (a
-DIA acquisition searched as DDA, see SP-ID-002): there a precursor error is the distance from the
-isolation window's centre, not a mass error, and widening `precursor_tol` fixes nothing.
+wide-window (DIA) search and when every file is a DIA acquisition searched as DDA (see SP-ID-002):
+there a precursor error is the distance from the isolation window's centre, not a mass error, and
+widening `precursor_tol` fixes nothing. When only some files are, the run's estimate mixes in
+those distances: the finding still reports, names them and gives no patch.
 `warning` (confidence 0.8). Evidence:
 `/recommended_tolerances/precursor`, `/provenance/metadata/config/precursor_tol`. Fix: a symmetric
 window of the recommended width (patch given).
@@ -154,7 +155,7 @@ window of the recommended width (patch given).
 
 **Masses are systematically offset.** The precursor or fragment errors of the confident PSMs are
 centred more than 1.5 times max(2 ppm, half their spread) from zero. Precursor errors are not
-judged when SP-MASS-001 skips for a wide-window or DIA acquisition. `warning` (confidence 0.75);
+judged when SP-MASS-001 skips for a wide-window search or an all-DIA run. `warning` (confidence 0.75);
 `info` when `mass_recalibration` is already on, which corrects the offset during the search.
 Evidence: `/recommended_tolerances/precursor` or `/fragment`. Fix: `mass_recalibration: "auto"`
 (patch given when it is off).
@@ -270,20 +271,24 @@ causes from the run's other findings (SP-MASS-001, SP-MASS-002, SP-MASS-005, SP-
 SP-MOD-001, SP-MOD-002, SP-IO-002, SP-IO-007), or, when none fired, the database (species), the
 enzyme and the instrument settings.
 
-Two acquisitions are judged differently, from `run-summary.json`
-`/qc/acquisition/files/<n>/ms2_precursors` (distinct precursors: selected m/z and charge). A file
-with 1.5 to 20 MS2 spectra per distinct precursor repeats its precursors (a timsTOF conversion
-that keeps every repeat of a PASEF precursor, several activations of one precursor), so its
-identified spectra are counted against its distinct precursors, capped at 100%: a converted
-timsTOF file identifying 9.8% of its spectra identifies 26% of its precursors, as the same
-acquisition read from the `.d` does (24.7%). A file with 20 or more MS2 spectra per distinct
-precursor cycles through a few isolation windows: a DIA acquisition searched as DDA, which the
-message names first, with `wide_window` or the DIA mode as the fix. Summaries written before the
-count existed are judged on spectra.
+Two acquisitions are judged differently, from `run-summary.json` `/qc/acquisition/files/<n>`
+(`ms2_precursors`: distinct precursors, selected m/z and charge; `ms2_with_charge`: MS2 spectra
+whose precursor states a charge). A file with 20 or more MS2 spectra per distinct precursor and
+fewer than half of them with a charge cycles through a few isolation windows: a DIA acquisition
+searched as DDA, which the message names first, with `wide_window` or the DIA mode as the fix.
+Repeated targeted scans (PRM) state their charge and are not called DIA. Any other file with 1.5
+or more MS2 spectra per distinct precursor repeats its precursors (a timsTOF conversion that keeps
+every repeat of a PASEF precursor, several activations of one precursor, repeated targeted
+scans): its distinct identified precursors (confident PSMs with distinct observed precursor
+masses) are counted against its distinct precursors. A converted timsTOF file identifying 9.8% of
+its spectra so identifies about a quarter of its precursors, as the same acquisition read from
+the `.d` does (24.7%). Summaries written before the counts existed, and runs whose results table
+cannot be read, are judged on spectra.
 
-A file that identified nothing is a fact, not a threshold: a `warning` (the file contributes
-nothing to the results), and an `error` when no file of the run identified anything (the results
-are empty). Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. Any
+A file that identified nothing (`ms2_identified` 0) is a fact, not a threshold: a `warning` (the
+file contributes nothing to the results), and an `error` when no file of the run identified
+anything (the results are empty); this holds for wide-window searches too. A low rate above zero
+is not judged for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. Any
 other low rate is `info` (confidence 0.94): it caught every file searched against the wrong
 species but not a wrong enzyme (tryptic data searched as Arg-C kept 13% identified; clean files go
 as low as 16.7%). Evidence: `qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.

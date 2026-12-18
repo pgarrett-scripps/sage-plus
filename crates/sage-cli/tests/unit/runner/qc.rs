@@ -840,6 +840,7 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
         file: "a.raw".into(),
         ms2_by_analyzer: [(MassAnalyzer::IonTrap, 3)].into_iter().collect(),
         ms2_precursors: Some(3),
+        ms2_with_charge: Some(3),
         unreadable_spectra: None,
         isolation: None,
     })
@@ -879,6 +880,7 @@ fn census_counts_distinct_precursors_of_the_ms2_spectra() {
     ]);
     assert_eq!(census.ms2_spectra, 6);
     assert_eq!(census.ms2_precursors, 3);
+    assert_eq!(census.ms2_with_charge, 3);
 }
 
 #[test]

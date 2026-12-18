@@ -219,6 +219,9 @@ pub struct SpectrumCensus {
     /// precursor; a DIA file cycles through a few isolation windows, and a
     /// conversion that keeps each repeat of a precursor writes several.
     pub ms2_precursors: usize,
+    /// MS2 spectra whose precursor states a charge. DIA windows have none;
+    /// DDA and targeted (PRM) precursors do.
+    pub ms2_with_charge: usize,
 }
 
 /// One retention-time bin of a file's acquisition.
@@ -309,6 +312,7 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
                         .or_default() += 1;
                     if let Some(precursor) = spectrum.precursors.first() {
                         precursors.insert((precursor.mz.to_bits(), precursor.charge));
+                        census.ms2_with_charge += usize::from(precursor.charge.is_some());
                     }
                 }
             }
@@ -366,6 +370,10 @@ pub struct AcquisitionFileStats {
     /// absent in summaries written before it was counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ms2_precursors: Option<usize>,
+    /// MS2 spectra whose precursor states a charge; absent in summaries
+    /// written before it was counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms2_with_charge: Option<usize>,
     /// Spectra the reader could not decode and left out, by MS level;
     /// absent when none was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -812,6 +820,7 @@ impl Runner {
                     file: file.clone(),
                     ms2_by_analyzer: qc.census.ms2_by_analyzer.clone(),
                     ms2_precursors: Some(qc.census.ms2_precursors),
+                    ms2_with_charge: Some(qc.census.ms2_with_charge),
                     unreadable_spectra: Some(qc.unreadable)
                         .filter(|counts| counts.ms1 + counts.ms2 > 0),
                     isolation: qc.isolation.clone(),

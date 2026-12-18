@@ -657,6 +657,38 @@ struct Checker<'a> {
     findings: Vec<Finding>,
 }
 
+/// One file's MS2 spectra, distinct precursors (selected m/z and charge)
+/// and spectra with a charged precursor, from `qc.acquisition`.
+#[derive(Debug, Clone)]
+struct Acquired {
+    file: String,
+    spectra: u64,
+    precursors: u64,
+    charged: Option<u64>,
+}
+
+impl Acquired {
+    fn per_precursor(&self) -> f64 {
+        self.spectra as f64 / self.precursors as f64
+    }
+
+    /// A DIA acquisition: many spectra per isolation window, and most
+    /// without a charge. Repeated targeted scans (PRM) state their charge.
+    /// A summary without the charge count is judged on the ratio alone.
+    fn is_dia(&self) -> bool {
+        self.per_precursor() >= DIA_SPECTRA_PER_PRECURSOR
+            && self
+                .charged
+                .is_none_or(|charged| (charged as f64) < 0.5 * self.spectra as f64)
+    }
+
+    /// Spectra repeat their precursors (a conversion that keeps every
+    /// repeat, several activations, repeated targeted scans).
+    fn repeats(&self) -> bool {
+        self.per_precursor() >= REPEATED_PRECURSOR_RATIO && !self.is_dia()
+    }
+}
+
 /// Run every check on `sources`.
 pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
     let mut checker = Checker {
@@ -883,9 +915,10 @@ impl Checker<'_> {
             .unwrap_or(false)
     }
 
-    /// Each file's MS2 spectra and distinct precursors, from
-    /// `qc.acquisition`, when both were counted.
-    fn spectra_per_precursor(&self) -> Vec<(String, u64, u64)> {
+    /// Each file's MS2 spectra, distinct precursors and spectra with a
+    /// charged precursor, from `qc.acquisition`, when the precursors were
+    /// counted.
+    fn spectra_per_precursor(&self) -> Vec<Acquired> {
         let Some(files) = self
             .sources
             .summary
@@ -905,19 +938,34 @@ impl Checker<'_> {
                     .values()
                     .filter_map(Value::as_u64)
                     .sum::<u64>();
-                (precursors > 0).then_some((file, spectra, precursors))
+                let charged = entry.get("ms2_with_charge").and_then(Value::as_u64);
+                (precursors > 0).then_some(Acquired {
+                    file,
+                    spectra,
+                    precursors,
+                    charged,
+                })
             })
             .collect()
     }
 
-    /// The first file whose MS2 spectra cycle through a few isolation
-    /// windows, as (file, spectra, distinct precursors).
-    fn dia_acquired(&self) -> Option<(String, u64, u64)> {
-        self.spectra_per_precursor()
-            .into_iter()
-            .find(|(_, spectra, precursors)| {
-                *spectra as f64 >= DIA_SPECTRA_PER_PRECURSOR * *precursors as f64
-            })
+    /// The files whose MS2 spectra cycle through a few isolation windows
+    /// without a charge, and whether every file of the run does.
+    fn dia_acquired(&self) -> (Vec<Acquired>, bool) {
+        let files = self.spectra_per_precursor();
+        let dia = files
+            .iter()
+            .filter(|acquired| acquired.is_dia())
+            .cloned()
+            .collect::<Vec<_>>();
+        let all = !dia.is_empty()
+            && dia.len() == files.len()
+            && self
+                .sources
+                .qc
+                .as_ref()
+                .is_none_or(|qc| qc.rows().count() <= files.len());
+        (dia, all)
     }
 
     fn qc(&self) -> Result<&Table, String> {
@@ -1329,9 +1377,12 @@ impl Checker<'_> {
         if self.wide_window() {
             return Err("wide-window (DIA) search: a precursor error is the distance from the isolation window's centre, not a mass error".into());
         }
-        if let Some((file, spectra, precursors)) = self.dia_acquired() {
+        let (dia, all_dia) = self.dia_acquired();
+        if all_dia {
+            let first = &dia[0];
             return Err(format!(
-                "{file}: {spectra} MS2 spectra cycle through {precursors} isolation windows, a DIA acquisition searched as DDA, so its precursor errors are not mass errors (see SP-ID-002)"
+                "every file is a DIA acquisition searched as DDA ({}: {} MS2 spectra cycle through {} isolation windows), so its precursor errors are not mass errors (see SP-ID-002)",
+                first.file, first.spectra, first.precursors
             ));
         }
         let summary = &self.sources.summary;
@@ -1364,12 +1415,22 @@ impl Checker<'_> {
             return Ok(());
         }
         let widened = recommended.max(required).max(half).ceil();
+        // DIA files searched as DDA put window distances into the run's
+        // estimate: the DDA files may still be clipped, but the width it
+        // asks for is not theirs, so no patch.
+        let mixed = match dia.is_empty() {
+            true => String::new(),
+            false => format!(
+                "; the estimate includes DIA acquisitions searched as DDA ({}), whose precursor errors are distances from the window centre, so the width needed is uncertain: search those files apart",
+                dia.iter().map(|acquired| acquired.file.as_str()).collect::<Vec<_>>().join(", ")
+            ),
+        };
         self.push(Finding {
             code: "SP-MASS-001".into(),
             title: "The precursor window clips real mass errors".into(),
             severity: Severity::Info,
             message: format!(
-                "confident PSMs need {required:.1} ppm, and precursor_tol allows {half:.1} ppm on its narrower side; matches beyond it are lost"
+                "confident PSMs need {required:.1} ppm, and precursor_tol allows {half:.1} ppm on its narrower side; matches beyond it are lost{mixed}"
             ),
             scope: run_scope(),
             measured: measured("precursor_required_ppm", required, "ppm"),
@@ -1383,9 +1444,12 @@ impl Checker<'_> {
                 pointer_evidence("/recommended_tolerances/precursor"),
                 pointer_evidence("/provenance/metadata/config/precursor_tol"),
             ],
-            suggested_change: vec![json!({
-                "op": "replace", "path": "/precursor_tol", "value": {"ppm": [-widened, widened]}
-            })],
+            suggested_change: match dia.is_empty() {
+                true => vec![json!({
+                    "op": "replace", "path": "/precursor_tol", "value": {"ppm": [-widened, widened]}
+                })],
+                false => Vec::new(),
+            },
             requires_rerun: true,
             docs: docs("SP-MASS-001"),
         });
@@ -1403,7 +1467,7 @@ impl Checker<'_> {
         let mut estimated = false;
         // A wide-window or DIA-as-DDA precursor error is the distance from
         // the isolation window's centre, not a mass error.
-        let windows = self.wide_window() || self.dia_acquired().is_some();
+        let windows = self.wide_window() || self.dia_acquired().1;
         for kind in ["precursor", "fragment"] {
             if kind == "precursor" && windows {
                 continue;
@@ -3064,50 +3128,62 @@ impl Checker<'_> {
     /// identification at all is a `warning`, and an `error` when no file of
     /// the run has one.
     fn low_identification(&mut self) -> Outcome {
-        if self.wide_window() {
-            return Err("wide-window (DIA) search: identified share is not comparable".into());
-        }
+        // A wide-window search's identified share is not comparable, but a
+        // file that identified nothing is still reported.
+        let wide = self.wide_window();
         let qc = self.qc()?.clone();
         let rows = qc.rows().collect::<Vec<_>>();
         let acquired = self.spectra_per_precursor();
-        let precursors_of = |file: &str| {
-            acquired
-                .iter()
-                .find(|(name, _, _)| name == file)
-                .map(|&(_, spectra, precursors)| (spectra, precursors))
+        let acquired_of = |file: &str| acquired.iter().find(|entry| entry.file == file);
+        // Distinct identified precursors of each file: confident PSMs with
+        // the same observed mass are repeats of one precursor (one m/z and
+        // charge give one mass).
+        let identified_precursors = |file: &str| {
+            self.sources.psms.as_ref().map(|psms| {
+                psms.iter()
+                    .filter(|psm| psm.file == file)
+                    .map(|psm| psm.expmass.to_bits())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            })
         };
         // (identified percent, spectra per precursor when it decided the
-        // denominator) of each file. Files with no MS2 at all are
-        // SP-IO-001's, and not in the reference.
+        // denominator, whether anything was identified) of each file.
+        // Files with no MS2 at all are SP-IO-001's, and not in the
+        // reference.
         let rates = rows
             .iter()
             .map(|row| {
-                let ms2 = row.number("ms2_spectra").filter(|&count| count > 0.0)?;
+                row.number("ms2_spectra").filter(|&count| count > 0.0)?;
                 let pct = row.number("ms2_identified_pct")?;
+                // The count, not the percent written to three decimals,
+                // says whether anything was identified.
+                let any = match row.number("ms2_identified") {
+                    Some(count) => count > 0.0,
+                    None => pct > 0.0,
+                };
                 let file = row.text("file").unwrap_or_default();
-                match precursors_of(file) {
-                    Some((spectra, precursors))
-                        if spectra as f64 >= REPEATED_PRECURSOR_RATIO * precursors as f64
-                            && (spectra as f64) < DIA_SPECTRA_PER_PRECURSOR * precursors as f64 =>
-                    {
-                        let identified = row.number("ms2_identified").unwrap_or(pct / 100.0 * ms2);
-                        Some((
-                            (100.0 * identified / precursors as f64).min(100.0),
-                            Some(spectra as f64 / precursors as f64),
-                        ))
-                    }
-                    _ => Some((pct, None)),
-                }
+                let repeated = acquired_of(file)
+                    .filter(|entry| entry.repeats())
+                    .zip(identified_precursors(file));
+                Some(match repeated {
+                    Some((entry, identified)) => (
+                        (100.0 * identified as f64 / entry.precursors as f64).min(100.0),
+                        Some(entry.per_precursor()),
+                        any,
+                    ),
+                    None => (pct, None, any),
+                })
             })
             .collect::<Vec<_>>();
         let pct = rates
             .iter()
-            .map(|rate| rate.map(|(pct, _)| pct))
+            .map(|rate| rate.map(|(pct, _, _)| pct))
             .collect::<Vec<_>>();
         let z = robust_z_known(&pct);
         // Every judged file identified nothing: the results are empty.
         let none_identified =
-            pct.iter().flatten().count() > 0 && pct.iter().flatten().all(|&rate| rate == 0.0);
+            rates.iter().flatten().count() > 0 && rates.iter().flatten().all(|&(_, _, any)| !any);
         let causes = |file: &str, findings: &[Finding]| {
             let mut codes = findings
                 .iter()
@@ -3137,10 +3213,13 @@ impl Checker<'_> {
         for (file_id, row) in rows.iter().enumerate() {
             let file = row.text("file").unwrap_or_default().to_string();
             // Files with no MS2 at all are SP-IO-001's.
-            let Some((rate, repeats)) = rates[file_id] else {
+            let Some((rate, repeats, any)) = rates[file_id] else {
                 continue;
             };
-            let (measure, cut) = if rate < 10.0 {
+            if wide && any {
+                continue;
+            }
+            let (measure, cut) = if rate < 10.0 || !any {
                 (
                     measured(
                         match repeats {
@@ -3169,13 +3248,10 @@ impl Checker<'_> {
                 continue;
             };
             let mut named = Vec::new();
-            if let Some((spectra, precursors)) =
-                precursors_of(&file).filter(|&(spectra, precursors)| {
-                    spectra as f64 >= DIA_SPECTRA_PER_PRECURSOR * precursors as f64
-                })
-            {
+            if let Some(entry) = acquired_of(&file).filter(|entry| entry.is_dia() && !wide) {
                 named.push(format!(
-                    "its {spectra} MS2 spectra cycle through {precursors} isolation windows, a DIA acquisition searched as DDA: search it with wide_window or the DIA mode"
+                    "its {} MS2 spectra cycle through {} isolation windows without a precursor charge, a DIA acquisition searched as DDA: search it with wide_window or the DIA mode",
+                    entry.spectra, entry.precursors
                 ));
             }
             let found = causes(&file, &self.findings);
@@ -3191,13 +3267,13 @@ impl Checker<'_> {
             };
             let share = match repeats {
                 Some(ratio) => format!(
-                    "{rate:.1}% of its distinct precursors identified at 1% FDR (its MS2 spectra repeat their precursors, {ratio:.1} spectra each, so identified spectra are counted against distinct precursors)"
+                    "{rate:.1}% of its distinct precursors identified at 1% FDR (its MS2 spectra repeat their precursors, {ratio:.1} spectra each, so distinct identified precursors are counted against distinct precursors)"
                 ),
                 None => format!("{rate:.1}% of MS2 spectra identified at 1% FDR"),
             };
             // No identification at all is a fact about the results, not a
             // threshold: they are empty for the file, or for the whole run.
-            let (severity, message) = match rate == 0.0 {
+            let (severity, message) = match !any {
                 true if none_identified => (
                     Severity::Error,
                     format!("{file}: no MS2 spectrum identified at 1% FDR, and no file of the run has an identification, so the results are empty; {cause}"),

@@ -68,15 +68,17 @@ entries are retained below for provenance.
   window centre), and `SP-MASS-002` no longer judges their precursor errors; `SP-IO-002` bounds
   the gradient by identified MS2 spectra and needs a dip, so a ramp-up or the wash after elution
   is not a dead stretch (4 of 24 DDA runs); `SP-ID-002` judges a file whose MS2 spectra repeat
-  their precursors (msconvert timsTOF mzML, 2.7 spectra per precursor) against its distinct
-  precursors, names a DIA acquisition searched as DDA, lists `SP-MASS-005` among the causes, and
-  reports a file with no identification as a `warning` (an `error` when the whole run has none);
+  their precursors (msconvert timsTOF mzML, 2.7 spectra per precursor) by its distinct identified
+  precursors over its distinct precursors, names a DIA acquisition searched as DDA, lists
+  `SP-MASS-005` among the causes, and reports a file with no identification as a `warning` (an
+  `error` when the whole run has none, wide-window searches included);
   `SP-DIG-001` and the digestion QC (`digestion.tsv`, `qc.tsv`, `/qc/digestion`) no longer count a
   cleavage site carrying a variable modification (Gly-Gly or acetyl on lysine) as missed, so a
   diGly enrichment is not reported as under-digested. New: `SP-MASS-007`, a fragment window
   that clips real errors (`info`), and `SP-IO-007`, spectra the reader could not decode and
   left out (`warning`). `qc.acquisition` gains each file's distinct MS2 precursors
-  (`ms2_precursors`) and the spectra left out (`unreadable_spectra`, absent when none were).
+  (`ms2_precursors`), the MS2 spectra with a precursor charge (`ms2_with_charge`) and the
+  spectra left out (`unreadable_spectra`, absent when none were).
 - A timsTOF frame that fails to decode was logged one line each and silently dropped; the
   count is now logged once with the first reason, recorded per file and reported (`SP-IO-007`).
 - A search whose database is estimated to need more memory than the run has (`max_memory_gb`,

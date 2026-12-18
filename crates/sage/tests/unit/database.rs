@@ -1025,6 +1025,12 @@ fn estimates_variable_modification_expansion_before_allocation() {
     let digests = parameters.digest_unmodified(&fasta);
     let modification_estimate = parameters.estimate_modified_memory(&digests);
     assert_eq!(modification_estimate.modified_peptides, 1_161);
+    // The fragment index is part of it: a run warned before the build must
+    // see the index, which is most of the memory.
+    assert!(
+        modification_estimate.fragment_peak_bytes > modification_estimate.modified_peak_bytes,
+        "{modification_estimate:?}"
+    );
     assert_eq!(parameters.modify_digests(digests).len(), 1_161);
 }
 

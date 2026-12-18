@@ -533,12 +533,9 @@ fn a_low_identification_rate_names_the_causes_other_checks_found() {
         "{}",
         findings[0].message
     );
-    // A wide-window search is not judged.
+    // A wide-window search's low rate is not judged (only none at all).
     sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(true);
-    assert!(run(&sources)
-        .checks_skipped
-        .iter()
-        .any(|skip| skip.code == "SP-ID-002"));
+    assert!(codes(&run(&sources), "SP-ID-002").is_empty());
 }
 
 #[test]
@@ -1982,16 +1979,13 @@ fn a_wide_window_search_is_not_told_to_widen_its_precursor_window() {
 fn a_dia_acquisition_searched_as_dda_is_named_and_not_patched() {
     // Sweep T11: 74,557 MS2 spectra cycling through a few hundred windows,
     // searched without wide_window. SP-MASS-001 patched the precursor
-    // window to +-50 ppm, which fixes nothing.
+    // window to +-50 ppm, which fixes nothing. A single-file run.
     let mut sources = sources();
-    sources.qc = Some(Table::parse(&qc_tsv(&[
-        ("a.mzML", 74557, 5e10, 683, 0.9),
-        ("b.mzML", 21000, 5.2e10, 8100, 38.6),
-    ])));
+    sources.qc = Some(Table::parse(&qc_tsv(&[("a.mzML", 74557, 5e10, 683, 0.9)])));
     sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(23.3);
-    sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"astral": 74557});
-    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(300);
-    sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(20900);
+    sources.summary["qc"]["acquisition"]["files"] = json!([
+        {"file": "a.mzML", "ms2_by_analyzer": {"astral": 74557}, "ms2_precursors": 300, "ms2_with_charge": 0}
+    ]);
     let findings = run(&sources);
     assert!(codes(&findings, "SP-MASS-001").is_empty(), "{findings:#?}");
     assert!(findings
@@ -2098,6 +2092,17 @@ fn repeated_precursors_are_judged_against_distinct_precursors() {
     sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"tof": 112891});
     sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(42324);
     sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(20950);
+    // Confident PSMs of `n` distinct precursors (observed masses) in a.mzML.
+    let psms = |n: usize| {
+        let template = clean_psms()[0].clone();
+        (0..n)
+            .map(|i| Psm {
+                expmass: 800.0 + i as f64 * 0.01,
+                ..template.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    sources.psms = Some(psms(11000));
     assert!(codes(&run(&sources), "SP-ID-002").is_empty());
     // A low rate is still found, against the precursors, and says so.
     sources.qc = Some(Table::parse(
@@ -2105,6 +2110,7 @@ fn repeated_precursors_are_judged_against_distinct_precursors() {
          a.mzML\t112891\t5e10\t2000\t2000\t1.8\n\
          b.mzML\t21000\t5.2e10\t8100\t8100\t38.6\n",
     ));
+    sources.psms = Some(psms(2000));
     let found = codes(&run(&sources), "SP-ID-002");
     assert_eq!(found.len(), 1);
     let measure = found[0].measured.as_ref().unwrap();
@@ -2267,4 +2273,88 @@ fn without_identifications_a_low_bin_at_the_ramp_is_an_edge_not_a_dip() {
     sources.gradient = Some(Table::parse(&text));
     let findings = codes(&run(&sources), "SP-IO-002");
     assert!(findings.is_empty(), "{findings:#?}");
+}
+
+#[test]
+fn one_identification_in_a_million_spectra_is_not_an_empty_run() {
+    // `ms2_identified_pct` is written to three decimals: 1 of 1,000,000
+    // reads 0.000. The count decides whether anything was identified.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(
+        "file\tms2_spectra\tms1_tic\tpsms\tms2_identified\tms2_identified_pct\n\
+         a.mzML\t1000000\t5e10\t1\t1\t0.000\n",
+    ));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info, "{found:#?}");
+}
+
+#[test]
+fn a_wide_window_run_with_no_identification_is_still_reported() {
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(true);
+    sources.qc = Some(Table::parse(&qc_tsv(&[("a.mzML", 10000, 5e10, 0, 0.0)])));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Error);
+    // A low rate above zero is still not judged in a wide-window search.
+    sources.qc = Some(Table::parse(&qc_tsv(&[("a.mzML", 10000, 5e10, 100, 1.0)])));
+    assert!(codes(&run(&sources), "SP-ID-002").is_empty());
+}
+
+#[test]
+fn a_dia_file_does_not_hide_a_clipped_window_in_the_dda_files() {
+    let mut sources = sources();
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(25.0);
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"astral": 100000});
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(100);
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_with_charge"] = json!(0);
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(20900);
+    let found = codes(&run(&sources), "SP-MASS-001");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    // The run's estimate mixes in window distances: named, and no patch.
+    assert!(found[0].message.contains("a.mzML"), "{}", found[0].message);
+    assert!(found[0].suggested_change.is_empty());
+    // Every file DIA: skipped.
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(100);
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_with_charge"] = json!(0);
+    assert!(codes(&run(&sources), "SP-MASS-001").is_empty());
+}
+
+#[test]
+fn repeated_scans_count_identified_precursors_not_spectra() {
+    // 100 precursors scanned 10 times each; all 10 scans of 5 precursors
+    // identified: 50 spectra, 5% of the precursors.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(
+        "file\tms2_spectra\tms1_tic\tpsms\tms2_identified\tms2_identified_pct\n\
+         a.mzML\t1000\t5e10\t50\t50\t5.0\n",
+    ));
+    sources.summary["qc"]["acquisition"]["files"] = json!([
+        {"file": "a.mzML", "ms2_by_analyzer": {"orbitrap": 1000}, "ms2_precursors": 100, "ms2_with_charge": 1000}
+    ]);
+    let mut psms = clean_psms();
+    psms.retain(|psm| psm.file == "a.mzML");
+    psms.truncate(50);
+    for (n, psm) in psms.iter_mut().enumerate() {
+        psm.expmass = 1500.0 + (n / 10) as f64;
+    }
+    sources.psms = Some(psms);
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let measure = found[0].measured.as_ref().unwrap();
+    assert_eq!(measure.name, "ms2_identified_per_precursor_pct");
+    assert!((measure.value - 5.0).abs() < 1e-9, "{measure:?}");
+}
+
+#[test]
+fn repeated_targeted_scans_with_a_charge_are_not_dia() {
+    // PRM: each target fragmented 30 times, each scan with its charge.
+    let mut sources = sources();
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(25.0);
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(600);
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_with_charge"] = json!(20000);
+    let found = codes(&run(&sources), "SP-MASS-001");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(!found[0].suggested_change.is_empty());
 }
