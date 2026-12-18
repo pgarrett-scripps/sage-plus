@@ -70,8 +70,15 @@ fn configured_batching_overrides_legacy_api_parallelism() -> anyhow::Result<()> 
         .to_string_lossy()
         .into_owned()
         .into();
-    config["mzml_paths"] =
-        serde_json::json!(vec![workspace.join("tests/LQSRPAAPPAPGPGQLTLR.mzML"); 3]);
+    // Three copies under their own names: the same file name twice is an error.
+    std::fs::create_dir_all(&root)?;
+    let mut copies = Vec::new();
+    for n in 0..3 {
+        let copy = root.join(format!("copy{n}.mzML"));
+        std::fs::copy(workspace.join("tests/LQSRPAAPPAPGPGQLTLR.mzML"), &copy)?;
+        copies.push(copy.to_string_lossy().into_owned());
+    }
+    config["mzml_paths"] = serde_json::json!(copies);
     let mut result_bytes = None;
     for batch in [1, 2] {
         config["batch_size"] = batch.into();
