@@ -605,6 +605,14 @@ fn vendor_config_is_omitted_unless_set_and_recorded_when_set() {
         .unwrap()
         .get("vendor_config")
         .is_none());
+    let explicit = build_lqsr_with(
+        Some((
+            "vendor_config",
+            serde_json::json!({ "peak_picking": false }),
+        )),
+        "vendor-default",
+    );
+    assert_eq!(explicit.vendor_config, None);
     let search = build_lqsr_with(
         Some(("vendor_config", serde_json::json!({ "peak_picking": true }))),
         "vendor-on",

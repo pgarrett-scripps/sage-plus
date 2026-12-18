@@ -1022,7 +1022,10 @@ impl Input {
             output_paths: Vec::new(),
             write_pin: self.write_pin.unwrap_or(false),
             bruker_config: self.bruker_config.unwrap_or_default(),
-            vendor_config: self.vendor_config,
+            // The default reads as no setting, so naming it changes no output.
+            vendor_config: self
+                .vendor_config
+                .filter(|config| *config != VendorConfig::default()),
             write_report: self.write_report.unwrap_or(false),
             findings: self.findings.unwrap_or(true),
             protein_grouping: self.protein_grouping.unwrap_or(true),
