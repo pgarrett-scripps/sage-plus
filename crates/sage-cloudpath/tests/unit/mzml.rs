@@ -1753,3 +1753,43 @@ async fn a_truncated_or_malformed_file_is_an_error() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn arrays_shorter_than_the_declared_length_are_an_error() {
+    // defaultArrayLength 3; one m/z and one intensity decoded.
+    let spectrum = |declared: usize| {
+        format!(
+            r#"<mzML><run><spectrumList count="1">
+      <spectrum id="scan=short" defaultArrayLength="{declared}">
+        <cvParam accession="MS:1000511" value="2"/>
+        <cvParam accession="MS:1000127"/>
+        <cvParam accession="MS:1000285" value="60"/>
+        <binaryDataArrayList count="2">
+          <binaryDataArray>
+            <cvParam accession="MS:1000514"/>
+            <cvParam accession="MS:1000523"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAAAAAAeUA=</binary>
+          </binaryDataArray>
+          <binaryDataArray>
+            <cvParam accession="MS:1000515"/>
+            <cvParam accession="MS:1000521"/>
+            <cvParam accession="MS:1000576"/>
+            <binary>AAAgQQ==</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+    </spectrumList></run></mzML>"#
+        )
+    };
+    let reader = MzMLReader::with_file_id(0);
+    assert!(reader.parse(spectrum(1).as_bytes()).await.is_ok());
+    // Arrays that state their own length override the spectrum's.
+    let own = spectrum(3).replace("<binaryDataArray>", r#"<binaryDataArray arrayLength="1">"#);
+    assert!(reader.parse(own.as_bytes()).await.is_ok());
+    let result = reader.parse(spectrum(3).as_bytes()).await;
+    assert!(
+        matches!(result, Err(MzMLError::ArrayLengths(ref id)) if id == "scan=short"),
+        "{result:?}"
+    );
+}

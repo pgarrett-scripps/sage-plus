@@ -478,10 +478,7 @@ impl TdfReader {
                     let inverse_ion_mobility = scale.precursor(*id as usize, parent as usize, scan);
                     let precursor = Precursor {
                         mz: dda_precursor_mz(precursor.monoisotopic_mz, last.isolation_mz) as f32,
-                        charge: precursor
-                            .charge
-                            .and_then(|charge| i8::try_from(charge).ok())
-                            .map(|charge| charge as u8),
+                        charge: crate::known_charge(precursor.charge),
                         intensity: Some(precursor.intensity as f32),
                         spectrum_ref: Some(parent.to_string()),
                         inverse_ion_mobility: Some(inverse_ion_mobility),

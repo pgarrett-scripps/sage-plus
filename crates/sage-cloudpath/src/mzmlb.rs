@@ -168,13 +168,25 @@ impl MzMLbReader {
                         .map(|ion| Precursor {
                             mz: ion.mz as f32,
                             intensity: Some(ion.intensity),
-                            charge: ion.charge.and_then(|charge| u8::try_from(charge).ok()),
+                            charge: crate::known_charge(ion.charge),
                             spectrum_ref: spectrum_ref.clone(),
                             isolation_window: isolation_window(ion.mz as f32),
                             inverse_ion_mobility: inverse_reduced_mobility(ion).or(scan_mobility),
                             isolation_target: (window.target > 0.0).then_some(window.target),
                         })
                         .collect::<Vec<_>>();
+                    // An SPS-MS3 scan may name its MS2 scan without an m/z;
+                    // the link is all quantification needs.
+                    if ions.is_empty() && window.target <= 0.0 && ms_level > 2 {
+                        return spectrum_ref
+                            .map(|spectrum_ref| Precursor {
+                                spectrum_ref: Some(spectrum_ref),
+                                inverse_ion_mobility: scan_mobility,
+                                ..Precursor::default()
+                            })
+                            .into_iter()
+                            .collect();
+                    }
                     if ions.is_empty() && window.target > 0.0 {
                         vec![Precursor {
                             mz: window.target,

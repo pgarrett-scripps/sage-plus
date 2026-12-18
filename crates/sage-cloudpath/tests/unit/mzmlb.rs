@@ -294,3 +294,35 @@ fn an_arrayless_empty_spectrum_is_kept_empty() -> io::Result<()> {
     assert_eq!(spectra[1].mz.len(), 2);
     Ok(())
 }
+
+#[test]
+fn an_mzmlb_charge_of_zero_is_unknown_and_an_ms3_keeps_its_link() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("charges.mzMLb");
+    let mut zero = written_spectrum("scan=1", 2, 1.0, 300.0);
+    zero.description.precursor[0].ions[0].charge = Some(0);
+    // An SPS-MS3 scan that names its MS2 scan, with no selected ion and no
+    // isolation target.
+    let mut ms3 = written_spectrum("scan=2", 3, 2.0, 400.0);
+    ms3.description.precursor = vec![MzDataPrecursor {
+        precursor_id: Some("scan=1".into()),
+        ..MzDataPrecursor::default()
+    }];
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(&path).create()?;
+    writer.write(&zero)?;
+    writer.write(&ms3)?;
+    writer.close().map_err(io::Error::from)?;
+    let spectra = MzMLbReader::with_file_id(0).parse(&path)?;
+    assert_eq!(spectra[0].precursors[0].charge, None);
+    assert_eq!(
+        spectra[1].precursors.len(),
+        1,
+        "{:?}",
+        spectra[1].precursors
+    );
+    assert_eq!(
+        spectra[1].precursors[0].spectrum_ref.as_deref(),
+        Some("scan=1")
+    );
+    Ok(())
+}

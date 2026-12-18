@@ -190,7 +190,7 @@ impl ThermoRawReader {
 
             Some(Precursor {
                 mz,
-                charge: value.charge.and_then(|charge| u8::try_from(charge).ok()),
+                charge: crate::known_charge(value.charge),
                 spectrum_ref: value
                     .master_scan_number
                     .map(|scan| format!("controllerType=0 controllerNumber=1 scan={scan}")),

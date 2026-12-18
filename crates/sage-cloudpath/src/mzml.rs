@@ -71,6 +71,9 @@ struct PendingArray {
 struct PendingSpectrum {
     spectrum: RawSpectrum,
     arrays: Vec<PendingArray>,
+    /// The spectrum's `defaultArrayLength`, when its arrays should hold
+    /// that many values (no array states its own `arrayLength`).
+    declared: Option<usize>,
 }
 
 /// Decode one batch of spectra in parallel and append them in file order.
@@ -96,6 +99,7 @@ fn decode_batch(
                 let PendingSpectrum {
                     mut spectrum,
                     arrays,
+                    declared,
                 } = pending;
                 let mut noise_array = Vec::new();
                 for array in &arrays {
@@ -127,7 +131,16 @@ fn decode_batch(
                         }
                     }
                 }
-                if spectrum.mz.len() != spectrum.intensity.len() {
+                // Arrays shorter than the spectrum declares lost peaks in
+                // transfer or conversion. A spectrum with no arrays at all
+                // (an excerpt, or metadata only) is not judged.
+                if spectrum.mz.len() != spectrum.intensity.len()
+                    || declared.is_some_and(|declared| {
+                        !arrays.is_empty()
+                            && !spectrum.metadata_only
+                            && spectrum.mz.len() != declared
+                    })
+                {
                     return Err(MzMLError::ArrayLengths(spectrum.id));
                 }
                 if spectrum.mobility.as_ref().is_some_and(|mobility| {
@@ -674,6 +687,7 @@ impl MzMLReader {
 
         // Whether the spectrum list was opened, and closed.
         let mut spectrum_list = (false, false);
+        let mut declared_length: Option<usize> = None;
         loop {
             match reader.read_event_into_async(&mut buf).await {
                 Ok(Event::Start(ref ev)) => {
@@ -693,8 +707,16 @@ impl MzMLReader {
                             let id = extract!(ev, "id");
                             let id = &*id;
                             spectrum.id = id.to_string();
+                            declared_length = ev
+                                .try_get_attribute("defaultArrayLength")?
+                                .and_then(|length| length.value.parse::<usize>().ok());
                         }
                         "binaryDataArray" => {
+                            // An array with its own length overrides the
+                            // spectrum's; the check is left to the pairing.
+                            if ev.try_get_attribute("arrayLength")?.is_some() {
+                                declared_length = None;
+                            }
                             // Each array declares its own kind, compression, and
                             // dtype. Unknown or empty arrays must not inherit them.
                             binary_array = None;
@@ -928,6 +950,7 @@ impl MzMLReader {
                                 pending.push(PendingSpectrum {
                                     spectrum,
                                     arrays: std::mem::take(&mut pending_arrays),
+                                    declared: declared_length.take(),
                                 });
                             } else {
                                 pending_arrays.clear();

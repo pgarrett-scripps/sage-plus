@@ -63,6 +63,15 @@ fn gzip_heuristic(url: &Url) -> bool {
     p.ends_with("gz") || p.ends_with("gzip")
 }
 
+/// A precursor charge as the readers keep it: `None` unless the file states
+/// a positive charge that fits a `u8`. Converters write 0 for an unknown
+/// charge, which must leave the search to try its charge range.
+pub(crate) fn known_charge(charge: Option<impl TryInto<u8>>) -> Option<u8> {
+    charge
+        .and_then(|charge| charge.try_into().ok())
+        .filter(|&charge| charge > 0)
+}
+
 /// Return the filename portion of a URL path. If the filename ends with `.tdf`,
 /// return the parent directory name instead (Bruker `.d` convention).
 pub fn filename(url: &Url) -> Option<&str> {

@@ -147,3 +147,15 @@ fn cargo_config_sets_the_cmake_policy_floor() {
         "`.cargo/config.toml` must set CMAKE_POLICY_VERSION_MINIMUM"
     );
 }
+
+#[test]
+fn only_a_positive_charge_is_a_known_charge() {
+    assert_eq!(crate::known_charge(Some(2)), Some(2));
+    assert_eq!(crate::known_charge(Some(255)), Some(255));
+    // 0 is the converters' "unknown"; a negative or oversized value is not
+    // a charge either (Bruker's i8 cast wrapped -1 to 255).
+    assert_eq!(crate::known_charge(Some(0)), None);
+    assert_eq!(crate::known_charge(Some(-1)), None);
+    assert_eq!(crate::known_charge(Some(300)), None);
+    assert_eq!(crate::known_charge(None::<i64>), None);
+}
