@@ -52,6 +52,10 @@ fn identify_format_edge_cases() {
     assert_eq!(FileFormat::from("foo.raw.gz"), FileFormat::Unidentified);
     assert_eq!(FileFormat::from("foo.mzml.bz2"), FileFormat::Unidentified);
     assert_eq!(FileFormat::from("foo"), FileFormat::Unidentified);
+    // Vendor formats with an extension of their own.
+    assert_eq!(FileFormat::from("run.wiff"), FileFormat::Vendor);
+    assert_eq!(FileFormat::from("run.WIFF2"), FileFormat::Vendor);
+    assert_eq!(FileFormat::from("run.lcd"), FileFormat::Vendor);
     assert_eq!(FileFormat::from(""), FileFormat::Unidentified);
 }
 
@@ -63,6 +67,7 @@ fn only_bruker_reads_within_file_in_parallel() {
         (FileFormat::MGF, false),
         (FileFormat::TDF, true),
         (FileFormat::ThermoRaw, false),
+        (FileFormat::Vendor, false),
         (FileFormat::Unidentified, false),
     ] {
         assert_eq!(format.within_file_parallel(), expected, "{format:?}");
@@ -162,4 +167,37 @@ fn read_fasta_honours_decoy_generation() {
     let fasta = read_fasta(&url, "rev_", false).unwrap();
     assert_eq!(fasta.targets.len(), 2);
     assert_eq!(fasta.targets[1].1.as_str(), "KLLTKM");
+}
+
+/// A `.raw` or `.d` is told apart by its content; a path rawbridge cannot
+/// read, a cloud path and an mzML keep their extension's format.
+#[test]
+fn detect_reads_the_content_of_local_vendor_files() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let thermo = Url::from_file_path(data.join("thermo/Angiotensin_325-CID.raw")).unwrap();
+    assert_eq!(FileFormat::detect(&thermo), FileFormat::ThermoRaw);
+    // A Thermo file named like a Bruker directory is still Thermo.
+    let dir = tempfile::tempdir().unwrap();
+    let renamed = dir.path().join("misnamed.d");
+    std::fs::copy(data.join("thermo/Angiotensin_325-CID.raw"), &renamed).unwrap();
+    assert_eq!(
+        FileFormat::detect(&Url::from_file_path(&renamed).unwrap()),
+        FileFormat::ThermoRaw
+    );
+    // A Waters-style .raw directory is a vendor file, not Thermo.
+    let waters = dir.path().join("waters.raw");
+    std::fs::create_dir(&waters).unwrap();
+    std::fs::write(waters.join("_FUNC001.DAT"), b"").unwrap();
+    std::fs::write(waters.join("_FUNC001.IDX"), b"").unwrap();
+    std::fs::write(waters.join("_HEADER.TXT"), b"").unwrap();
+    assert_eq!(
+        FileFormat::detect(&Url::from_file_path(&waters).unwrap()),
+        FileFormat::Vendor
+    );
+    let missing = Url::parse("file:///nonexistent/run.raw").unwrap();
+    assert_eq!(FileFormat::detect(&missing), FileFormat::ThermoRaw);
+    let cloud = Url::parse("s3://bucket/run.d").unwrap();
+    assert_eq!(FileFormat::detect(&cloud), FileFormat::TDF);
+    let mzml = Url::parse("file:///nonexistent/run.mzML").unwrap();
+    assert_eq!(FileFormat::detect(&mzml), FileFormat::MzML);
 }

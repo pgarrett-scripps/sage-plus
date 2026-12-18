@@ -842,14 +842,42 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
         ms2_precursors: Some(3),
         ms2_with_charge: Some(3),
         unreadable_spectra: None,
+        read_report: None,
         isolation: None,
     })
     .unwrap();
     assert_eq!(block["ms2_by_analyzer"]["ion_trap"], 3);
     assert_eq!(block["ms2_precursors"], 3);
-    // No isolation purity, nothing left out: no keys, as before they existed.
+    // No isolation purity, nothing left out, no rawbridge read: no keys, as
+    // before they existed.
     assert!(block.get("isolation").is_none());
     assert!(block.get("unreadable_spectra").is_none());
+    assert!(block.get("read_report").is_none());
+}
+
+#[test]
+fn a_rawbridge_read_report_is_written_beside_the_acquisition() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../sage-cloudpath/tests/data/thermo/Angiotensin_325-CID.raw");
+    let report = sage_cloudpath::thermoraw::ThermoRawReader::with_file_id(0)
+        .parse_counted(path, true)
+        .unwrap()
+        .report;
+    assert_eq!((report.spectra, report.read, report.failed), (10, 10, 0));
+    let block = serde_json::to_value(AcquisitionFileStats {
+        file: "a.raw".into(),
+        read_report: Some(report),
+        ..Default::default()
+    })
+    .unwrap();
+    let written = &block["read_report"];
+    assert_eq!(written["format"], "thermo");
+    assert_eq!(written["spectra"], 10);
+    assert_eq!(written["by_ms_level"]["2"], 10);
+    assert_eq!(written["dropped_peaks"], 0);
+    // It reads back, so a summary written with it can be checked again.
+    let back: AcquisitionFileStats = serde_json::from_value(block).unwrap();
+    assert_eq!(back.read_report.unwrap().read, 10);
 }
 
 #[test]

@@ -5,16 +5,25 @@ use sage_core::{
         Representation,
     },
 };
-use sage_plus_raw::{PrecursorInfo, SpectrumReader, SpectrumRecord};
 use std::path::Path;
 
-/// Reads a local Thermo Fisher `.raw` file directly into Sage spectra.
+/// Reads a local Thermo Fisher `.raw` file into Sage spectra through
+/// rawbridge, whose Thermo reader is the one sage-plus-raw became.
 ///
-/// sage-plus-raw resolves profile-mode scans to their centroid peak lists
-/// when `include_profile` is false, which matches Sage's search input
-/// requirements.
+/// rawbridge's Thermo defaults (`centroid = true`, `include_sim = true`,
+/// `precursors = "reader"`) read what sage-plus-raw 0.3.0 read: profile-mode
+/// scans resolve to their centroid peak lists, which matches Sage's search
+/// input requirements, and every scan of the file is a spectrum.
 pub struct ThermoRawReader {
     file_id: usize,
+}
+
+/// The spectra of a file, and how rawbridge read it.
+pub struct ThermoRead {
+    pub spectra: Vec<RawSpectrum>,
+    /// Scans that failed to decode and were left out, by MS level.
+    pub unreadable: crate::UnreadableSpectra,
+    pub report: rawbridge::ReadReport,
 }
 
 impl ThermoRawReader {
@@ -30,83 +39,82 @@ impl ThermoRawReader {
         &self,
         path: impl AsRef<Path>,
         requires_ms1: bool,
-    ) -> sage_plus_raw::Result<Vec<RawSpectrum>> {
-        let path = path.as_ref();
-        // One handle for the structure and the scans, and one m/z buffer and
-        // one block buffer (inside the reader) for the whole file, instead of
-        // a second open and three allocations per scan. Each scan is turned
-        // into its Sage spectrum as it is read, so the f64 m/z arrays of the
-        // whole file are never alive at once.
-        let mut reader = SpectrumReader::open_path(path)?;
-        let expected = reader.num_scans() as usize;
+    ) -> Result<Vec<RawSpectrum>, rawbridge::Error> {
+        self.parse_counted(path, requires_ms1)
+            .map(|read| read.spectra)
+    }
 
-        let mut spectra = Vec::with_capacity(expected);
-        let mut mz = Vec::new();
-        let mut intensity = Vec::new();
-        let mut dropped = 0usize;
+    /// [`Self::parse`], also returning the scans left out and rawbridge's
+    /// read report.
+    pub fn parse_counted(
+        &self,
+        path: impl AsRef<Path>,
+        requires_ms1: bool,
+    ) -> Result<ThermoRead, rawbridge::Error> {
+        let path = path.as_ref();
+        let mut settings = rawbridge::Settings::default();
+        // An MS1 scan the run will not search is not decoded: its peak block
+        // is not read, parsed or centroided, and on a 3 GB DDA file those are
+        // most of the bytes. It still dates the file: quality control takes a
+        // file's retention-time span, and the gradient bins over it, from the
+        // scans it is given, so the spectrum is kept with its metadata and
+        // without peaks.
+        settings.thermo.decode_ms1 = requires_ms1;
+        let run = rawbridge::open_with(path, &settings)?;
+        if run.format() != rawbridge::Format::Thermo {
+            return Err(rawbridge::Error::Unsupported {
+                path: path.to_path_buf(),
+                format: Some(run.format()),
+                reason: "not a Thermo .raw file".into(),
+            });
+        }
+
+        let mut spectra = Vec::with_capacity(run.len());
+        let mut unreadable = crate::UnreadableSpectra::default();
+        let mut skipped: Option<(usize, rawbridge::Error)> = None;
         let mut unsearchable = 0usize;
-        let mut skipped: Option<(usize, sage_plus_raw::Error)> = None;
-        let mut undecoded_ms1 = 0usize;
-        for idx in 0..reader.num_scans() {
-            // The MS level and the scan's own metadata are in the scan index
-            // and the scan event, so a scan the run will not search is never
-            // decoded: its peak block is not read, parsed or centroided, and
-            // on a 3 GB DDA file those are most of the bytes. `requires_ms1`
-            // is tested first, so a run that reads MS1 does not pay for a
-            // metadata lookup per scan.
-            if !requires_ms1 {
-                let metadata = sage_plus_raw::scan_metadata(reader.raw(), idx);
-                if !decodes_scan(metadata.as_ref().map(|meta| meta.ms_level), false) {
-                    // The scan still dates the file. Quality control takes a
-                    // file's retention-time span, and the gradient bins over
-                    // it, from the scans it is given, so the spectrum is kept
-                    // with its metadata and without peaks: it says when the
-                    // instrument scanned and measures nothing, and nothing
-                    // counts it as an MS1 spectrum that was read.
-                    if let Some(metadata) = metadata {
-                        spectra.push(self.undecoded(&metadata));
-                    }
-                    undecoded_ms1 += 1;
-                    continue;
-                }
-            }
-            match reader.read_spectrum_into(idx, false, &mut mz, &mut intensity) {
-                Ok(header) => {
-                    dropped += header.dropped_peaks;
-                    // The arrays stay in the buffers: `into_record` takes the
-                    // metadata, the m/z buffer is read again next scan, and
-                    // the intensities move into the spectrum, which holds
-                    // exactly the `Vec<f32>` the reader filled.
-                    let record = header.into_record(Vec::new(), Vec::new());
-                    if record.ms_level == 2 && precursor_mz(&record).is_none() {
+        for index in 0..run.len() {
+            match run.get(index) {
+                Ok(spectrum) => {
+                    let spectrum = self.convert(spectrum);
+                    if spectrum.ms_level == 2 && spectrum.precursors.is_empty() {
                         unsearchable += 1;
                     }
-                    spectra.push(self.convert(&record, &mz, std::mem::take(&mut intensity)));
+                    spectra.push(spectrum);
                 }
-                Err(error) => note_skipped(&mut skipped, error),
+                Err(error) => {
+                    // The scan index says which level failed; a scan without
+                    // one counts as MS2, the level a search reads.
+                    match run.get_metadata(index).map(|meta| meta.ms_level) {
+                        Ok(1) => unreadable.ms1 += 1,
+                        _ => unreadable.ms2 += 1,
+                    }
+                    note_skipped(&mut skipped, error);
+                }
             }
         }
 
-        if undecoded_ms1 > 0 {
+        let report = run.read_report();
+        if report.metadata_only > 0 {
             log::debug!(
                 "{}: {} MS1 scans were not decoded; this search reads only MS2",
                 path.display(),
-                undecoded_ms1
+                report.metadata_only
             );
         }
         if let Some((failed, error)) = skipped {
             log::warn!(
                 "skipped {} of {} scans in {} that could not be decoded; first error: {}",
                 failed,
-                expected,
+                run.len(),
                 path.display(),
                 error
             );
         }
-        if dropped > 0 {
+        if report.dropped_peaks > 0 {
             log::warn!(
                 "dropped {} peaks with an invalid m/z or intensity from {}",
-                dropped,
+                report.dropped_peaks,
                 path.display()
             );
         }
@@ -118,139 +126,89 @@ impl ThermoRawReader {
                 path.display()
             );
         }
-        Ok(spectra)
+        Ok(ThermoRead {
+            spectra,
+            unreadable,
+            report,
+        })
     }
 
-    /// A kept scan whose peaks were not decoded: the same fields
-    /// [`Self::convert`] fills from a decoded scan's record, taken from the
-    /// scan metadata that decided to skip it, and no peaks. It dates the file
-    /// for quality control and measures nothing.
-    fn undecoded(&self, metadata: &sage_plus_raw::ScanMetadata) -> RawSpectrum {
+    /// Build a Sage spectrum from one rawbridge Thermo spectrum. A scan
+    /// whose peaks were not decoded (`metadata_only`) keeps its metadata and
+    /// no peaks: it dates the file for quality control and measures nothing.
+    fn convert(&self, spectrum: rawbridge::Spectrum) -> RawSpectrum {
+        let ms_level = spectrum.ms_level;
+        let filter = spectrum.filter_string.as_deref();
+        let precursor = spectrum
+            .precursors
+            .first()
+            .filter(|_| !spectrum.metadata_only)
+            .and_then(|value| self.precursor(value, ms_level));
+
         RawSpectrum {
             file_id: self.file_id,
-            ms_level: metadata.ms_level as u8,
-            id: scan_id(metadata.scan_number),
-            precursors: Vec::new(),
+            ms_level,
+            id: spectrum.native_id.clone(),
+            precursors: precursor.into_iter().collect(),
+            // Scans are read with `centroid` set, which resolves every scan
+            // to its centroid peak list even when the nominal mode is
+            // profile.
             representation: Representation::Centroid,
-            scan_start_time: metadata.retention_time_min as f32,
-            ion_injection_time: metadata.ion_injection_time_ms.unwrap_or_default() as f32,
-            total_ion_current: metadata.total_ion_current as f32,
-            mz: Vec::new(),
-            intensity: Vec::new(),
+            scan_start_time: spectrum.rt_minutes() as f32,
+            ion_injection_time: spectrum.injection_time_ms.unwrap_or_default() as f32,
+            total_ion_current: spectrum.tic.unwrap_or_default() as f32,
+            mz: spectrum.mz.iter().map(|&mz| mz as f32).collect(),
+            intensity: spectrum.intensity,
             fragment_charges: None,
             mobility: None,
-            acquisition: metadata
-                .filter
-                .as_deref()
+            acquisition: filter
                 .map(AcquisitionGroup::from_thermo_filter)
                 .unwrap_or_default(),
-            ms1_scan: metadata
-                .filter
-                .as_deref()
-                .map(Ms1Scan::from_thermo_filter)
-                .unwrap_or_default(),
-            scan_window: metadata
-                .filter
-                .as_deref()
-                .and_then(thermo_filter_scan_window),
-            metadata_only: true,
+            ms1_scan: filter.map(Ms1Scan::from_thermo_filter).unwrap_or_default(),
+            scan_window: filter.and_then(thermo_filter_scan_window),
+            metadata_only: spectrum.metadata_only,
         }
     }
 
-    /// Build a Sage spectrum from one decoded scan. The peak arrays are
-    /// passed apart from the scan's metadata so the read loop can keep its
-    /// m/z buffer across scans and hand the intensities over without a copy:
-    /// `RawSpectrum` holds exactly the `Vec<f32>` the reader filled.
-    fn convert(&self, record: &SpectrumRecord, mz: &[f64], intensity: Vec<f32>) -> RawSpectrum {
-        let ms_level = record.ms_level;
-        let acquisition = record
-            .filter
-            .as_deref()
-            .map(AcquisitionGroup::from_thermo_filter)
-            .unwrap_or_default();
-        let precursor = record.precursor.as_ref().and_then(|value| {
-            // MS3 reporter-ion quantification (SPS-MS3 TMT) needs only the
-            // link to the MS2 scan, which the reader keeps even when the m/z
-            // is unknown.
-            let mz = match plausible_mz(value) {
-                Some(mz) => mz as f32,
-                None if ms_level > 2 && value.master_scan_number.is_some() => 0.0,
-                None => return None,
-            };
-            // The width is centred on the isolation target; the window is
-            // kept relative to the selected m/z, often an isotope below it.
-            let shift = value
-                .target_mz
-                .filter(|&target| plausible_precursor_mz(target) && mz > 0.0)
-                .map_or(0.0, |target| target as f32 - mz);
-            let isolation_window = value.isolation_width.map(|width| {
-                let half_width = width as f32 / 2.0;
-                Tolerance::Da(shift - half_width, shift + half_width)
-            });
-
-            Some(Precursor {
-                mz,
-                charge: crate::known_charge(value.charge),
-                spectrum_ref: value
-                    .master_scan_number
-                    .map(|scan| format!("controllerType=0 controllerNumber=1 scan={scan}")),
-                isolation_window,
-                isolation_target: value
-                    .target_mz
-                    .filter(|&mz| plausible_precursor_mz(mz))
-                    .map(|mz| mz as f32),
-                ..Default::default()
-            })
+    fn precursor(&self, value: &rawbridge::Precursor, ms_level: u8) -> Option<Precursor> {
+        // MS3 reporter-ion quantification (SPS-MS3 TMT) needs only the link
+        // to the MS2 scan, which the reader keeps even when the m/z is
+        // unknown.
+        let mz = match plausible_mz(value) {
+            Some(mz) => mz as f32,
+            None if ms_level > 2 && value.spectrum_ref.is_some() => 0.0,
+            None => return None,
+        };
+        let target = value
+            .isolation_target_mz
+            .filter(|&target| plausible_precursor_mz(target));
+        // The width is centred on the isolation target; the window is kept
+        // relative to the selected m/z, often an isotope below it.
+        let shift = target
+            .filter(|_| mz > 0.0)
+            .map_or(0.0, |target| target as f32 - mz);
+        // rawbridge gives half the isolation width on each side; the width
+        // is rebuilt exactly (halving and doubling are exact in binary) so
+        // the window is computed as it was from the width itself.
+        let isolation_window = value.isolation_lower_offset.map(|half| {
+            let half_width = (half * 2.0) as f32 / 2.0;
+            Tolerance::Da(shift - half_width, shift + half_width)
         });
 
-        RawSpectrum {
-            file_id: self.file_id,
-            ms_level: record.ms_level as u8,
-            id: scan_id(record.scan_number),
-            precursors: precursor.into_iter().collect(),
-            // Scans are read with `include_profile` false, which resolves
-            // every scan to its centroid peak list even when the nominal
-            // mode is profile.
-            representation: Representation::Centroid,
-            scan_start_time: record.retention_time_min as f32,
-            ion_injection_time: record.ion_injection_time_ms.unwrap_or_default() as f32,
-            total_ion_current: record.total_ion_current as f32,
-            mz: mz.iter().map(|&mz| mz as f32).collect(),
-            intensity,
-            fragment_charges: None,
-            mobility: None,
-            acquisition,
-            ms1_scan: record
-                .filter
-                .as_deref()
-                .map(Ms1Scan::from_thermo_filter)
-                .unwrap_or_default(),
-            scan_window: record.filter.as_deref().and_then(thermo_filter_scan_window),
-            metadata_only: false,
-        }
+        Some(Precursor {
+            mz,
+            charge: crate::known_charge(value.charge),
+            spectrum_ref: value.spectrum_ref.clone(),
+            isolation_window,
+            isolation_target: target.map(|mz| mz as f32),
+            ..Default::default()
+        })
     }
 }
 
 /// Record a scan that could not be decoded: how many failed, and the first
 /// error. A scan that fails is skipped rather than failing the whole file.
-/// A scan's Thermo native identifier.
-fn scan_id(scan_number: u32) -> String {
-    format!("controllerType=0 controllerNumber=1 scan={scan_number}")
-}
-
-/// Whether the scan at an index must be decoded, from its MS level alone.
-///
-/// A run that reads MS1 decodes every scan. Otherwise an MS1 scan is passed
-/// over, and a scan whose metadata could not be read is decoded, so nothing is
-/// dropped on a guess.
-fn decodes_scan(level: Option<u32>, requires_ms1: bool) -> bool {
-    requires_ms1 || level != Some(1)
-}
-
-pub(crate) fn note_skipped(
-    skipped: &mut Option<(usize, sage_plus_raw::Error)>,
-    error: sage_plus_raw::Error,
-) {
+pub(crate) fn note_skipped<E>(skipped: &mut Option<(usize, E)>, error: E) {
     match skipped {
         Some((failed, _)) => *failed += 1,
         None => *skipped = Some((1, error)),
@@ -262,15 +220,13 @@ pub(crate) fn plausible_precursor_mz(mz: f64) -> bool {
 }
 
 /// The selected m/z, or else the isolation target, when it is plausible.
-fn plausible_mz(precursor: &PrecursorInfo) -> Option<f64> {
-    [precursor.selected_mz, precursor.target_mz]
+/// rawbridge's `selected_mz` is the reader's selected m/z, or the isolation
+/// target when the reader has none.
+fn plausible_mz(precursor: &rawbridge::Precursor) -> Option<f64> {
+    [precursor.selected_mz, precursor.isolation_target_mz]
         .into_iter()
         .flatten()
         .find(|&mz| plausible_precursor_mz(mz))
-}
-
-fn precursor_mz(record: &SpectrumRecord) -> Option<f64> {
-    record.precursor.as_ref().and_then(plausible_mz)
 }
 
 #[cfg(test)]

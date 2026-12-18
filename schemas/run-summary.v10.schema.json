@@ -631,7 +631,7 @@
                   },
                   "unreadable_spectra": {
                     "type": "object",
-                    "description": "Spectra the reader could not decode and left out of the file, by MS level (only the Bruker TDF reader skips spectra). Absent when none was.",
+                    "description": "Spectra the reader could not decode and left out of the file, by MS level (the Bruker TDF reader and the readers rawbridge provides skip spectra; the mzML, mzMLb and MGF readers stop instead). Absent when none was.",
                     "properties": {
                       "ms1": {
                         "type": "integer",
@@ -646,6 +646,23 @@
                       "ms1",
                       "ms2"
                     ]
+                  },
+                  "read_report": {
+                    "type": "object",
+                    "description": "How rawbridge read the file (Thermo .raw, Waters, SCIEX, Agilent, Bruker BAF, Shimadzu): spectra in the run and read, metadata-only spectra (MS1 not decoded for a search that reads only MS2), spectra read by MS level, spectra that failed to decode with each failure kind and count, peaks dropped for an invalid m/z or intensity, MSn spectra without a precursor m/z, scans the file holds that are not spectra of the run (excluded) and notes. Absent for a file not read through rawbridge (timsTOF TDF, mzML, mzMLb, MGF).",
+                    "properties": {
+                      "format": { "type": ["string", "null"] },
+                      "spectra": { "type": "integer", "minimum": 0 },
+                      "read": { "type": "integer", "minimum": 0 },
+                      "metadata_only": { "type": "integer", "minimum": 0 },
+                      "by_ms_level": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+                      "failed": { "type": "integer", "minimum": 0 },
+                      "failures": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+                      "dropped_peaks": { "type": "integer", "minimum": 0 },
+                      "msn_without_precursor_mz": { "type": "integer", "minimum": 0 },
+                      "excluded": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+                      "notes": { "type": "array", "items": { "type": "string" } }
+                    }
                   },
                   "isolation": {
                     "type": "object",

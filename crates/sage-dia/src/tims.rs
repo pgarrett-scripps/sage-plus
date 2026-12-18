@@ -25,7 +25,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use sage_plus_tdf::{AcquisitionType, Frame, LinearMobilityScale, LinearMzScale, TdfReader};
+use rawbridge::bruker::tdf::{
+    AcquisitionType, Frame, LinearMobilityScale, LinearMzScale, TdfReader,
+};
 
 /// Guard against pathological frames (same cap as dnoise).
 const MAX_CENTROIDS: usize = 100_000;

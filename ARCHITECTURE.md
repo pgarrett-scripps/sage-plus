@@ -46,18 +46,23 @@ empirical library entries after FDR, which `sage-cloudpath/src/parquet/spectral_
 
 ## Where the reader crates plug in
 
-The Bruker timsTOF and Thermo readers are separate repositories, consumed here as published
-crates.io dependencies:
+Every vendor format is read through [rawbridge](https://github.com/pgarrett-scripps/rawbridge),
+one spectra API over the vendor reader crates (pinned to a git revision until it is published on
+crates.io). `sage-cloudpath/src/util.rs` (`FileFormat::detect`) tells formats apart by content,
+so a Waters `.raw` is not read as Thermo and an Agilent or BAF `.d` is not read as timsTOF:
 
-- `sage-plus-tdf` (Bruker `.d`/TDF, miniTDF, TSF) is used by `sage-cloudpath/src/tdf.rs`,
-  `tdf_spectra.rs`, `bruker_formats.rs` and `tims_mobility.rs`, and by `sage-dia/src/tims.rs`.
+- timsTOF frames (`rawbridge::bruker::tdf`, the reader `sage-plus-tdf` became) are used by
+  `sage-cloudpath/src/tdf.rs`, `tdf_spectra.rs`, `bruker_formats.rs` and `tims_mobility.rs`, and
+  by `sage-dia/src/tims.rs`; Sage Plus keeps its own timsTOF processing on top of them.
   `sage-cloudpath/src/denoise.rs` holds the optional MS1 denoising.
-- `sage-plus-raw` (Thermo `.raw`) is used by `sage-cloudpath/src/thermoraw.rs`.
+- Thermo `.raw` (`rawbridge::open`, read by the reader `sage-plus-raw` became) is used by
+  `sage-cloudpath/src/thermoraw.rs`.
+- Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu `.lcd` go through
+  rawbridge's msconvert adapters in `sage-cloudpath/src/vendor.rs`.
 
-Both are converted into `sage_core::spectrum::RawSpectrum` at that boundary, so nothing above
-`sage-cloudpath` knows which format a spectrum came from. A reader change reaches Sage Plus only
-through a crates.io release; to try an unreleased reader locally, use a `[patch.crates-io]`
-section or a path override and never commit it.
+All are converted into `sage_core::spectrum::RawSpectrum` at that boundary, so nothing above
+`sage-cloudpath` knows which format a spectrum came from. rawbridge's read report for each file
+is written to `run-summary.json` (`qc.acquisition.files[].read_report`).
 
 ## Where tests live
 

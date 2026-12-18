@@ -1293,7 +1293,7 @@ impl Checker<'_> {
                 title: "Spectra could not be read and were left out".into(),
                 severity: Severity::Warning,
                 message: format!(
-                    "{file}: {ms1} MS1 and {ms2} MS2 spectra could not be decoded and were left out of the search, quantification and quality control; the log names the first reason. A timsTOF frame that holds no peaks fails this way too (sage-plus-tdf 0.3.0), and then nothing is lost"
+                    "{file}: {ms1} MS1 and {ms2} MS2 spectra could not be decoded and were left out of the search, quantification and quality control; the log names the first reason"
                 ),
                 scope: file_scope(&file, file_id),
                 measured: measured("unreadable_spectra", (ms1 + ms2) as f64, "spectra"),

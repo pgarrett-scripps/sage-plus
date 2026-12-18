@@ -1,4 +1,4 @@
-//! Bruker TSF and ProteoScape miniTDF spectra, read through `sage-plus-tdf`.
+//! Bruker TSF and ProteoScape miniTDF spectra, read through rawbridge's timsTOF reader (formerly `sage-plus-tdf`).
 //!
 //! TSF (`analysis.tsf` + `analysis.tsf_bin`, one centroided spectrum per frame
 //! and no ion mobility) is read with its calibrated m/z model; its MS/MS frames
@@ -9,11 +9,11 @@
 //! with their precursors; it is read as timsrust 0.6 did, with the m/z values
 //! and isolation widths that reader reported.
 use crate::tdf::TIMS_TOF;
+use rawbridge::bruker::tdf::{MiniTdfPrecursor, MiniTdfReader, TsfReader};
 use sage_core::{
     mass::Tolerance,
     spectrum::{Precursor, RawSpectrum, Representation},
 };
-use sage_plus_tdf::{MiniTdfPrecursor, MiniTdfReader, TsfReader};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -60,7 +60,7 @@ pub fn read_tsf(
             path.display()
         )));
     }
-    let msms: HashMap<u64, sage_plus_tdf::TsfFrameMsMsInfo> = reader
+    let msms: HashMap<u64, rawbridge::bruker::tdf::TsfFrameMsMsInfo> = reader
         .frame_msms_info()?
         .into_iter()
         .map(|row| (row.frame, row))

@@ -3,6 +3,7 @@ use crate::tdf_spectra::{self, DiaSlice, Expansion, IsolationWindow};
 use crate::tims_mobility::{
     analysis_tdf, BrukerMobilityScale, LinearMobilityScale, MobilityCalibration,
 };
+use rawbridge::bruker::tdf::{AcquisitionType, Frame, LinearMzScale};
 use rayon::prelude::*;
 use sage_core::{
     mass::Tolerance,
@@ -10,7 +11,6 @@ use sage_core::{
         AcquisitionGroup, Activation, MassAnalyzer, Precursor, RawSpectrum, Representation,
     },
 };
-use sage_plus_tdf::{AcquisitionType, Frame, LinearMzScale};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Mutex;
@@ -270,7 +270,7 @@ impl TdfReader {
             )));
         };
         let directory = tdf.parent().expect("analysis.tdf lives in a .d directory");
-        let reader = sage_plus_tdf::TdfReader::open(directory)?;
+        let reader = rawbridge::bruker::tdf::TdfReader::open(directory)?;
         let scale = MobilityScale::new(path, config.ion_mobility_scale)?;
         let mz_scale = reader.linear_mz_scale()?;
         let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
@@ -310,7 +310,7 @@ impl TdfReader {
         &self,
         path: &Path,
         file_id: usize,
-        reader: &sage_plus_tdf::TdfReader,
+        reader: &rawbridge::bruker::tdf::TdfReader,
         mz_scale: &LinearMzScale,
         config: BrukerMS1CentoidingConfig,
         denoise: BrukerDenoiseConfig,
@@ -440,7 +440,7 @@ impl TdfReader {
         &self,
         path: &Path,
         file_id: usize,
-        reader: &sage_plus_tdf::TdfReader,
+        reader: &rawbridge::bruker::tdf::TdfReader,
         mz_scale: &LinearMzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,
@@ -449,7 +449,7 @@ impl TdfReader {
         let rows = reader.pasef_frame_msms_info()?;
         // timsrust paired the n-th spectrum with the n-th Precursors row; pairing by
         // Id is the same when every precursor has PASEF rows, and correct otherwise.
-        let precursors: HashMap<u64, sage_plus_tdf::Precursor> = reader
+        let precursors: HashMap<u64, rawbridge::bruker::tdf::Precursor> = reader
             .precursors()?
             .into_iter()
             .map(|precursor| (precursor.id, precursor))
@@ -546,7 +546,7 @@ impl TdfReader {
         &self,
         path: &Path,
         file_id: usize,
-        reader: &sage_plus_tdf::TdfReader,
+        reader: &rawbridge::bruker::tdf::TdfReader,
         mz_scale: &LinearMzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,

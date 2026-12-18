@@ -70,9 +70,10 @@ is a place where Sage Plus and upstream solve the same problem differently.
 
 ## The reader crates
 
-`sage-plus-tdf` (Bruker timsTOF `.d`/TDF) and `sage-plus-raw` (Thermo `.raw`) are separate
-repositories, consumed here as published crates.io dependencies. A reader change reaches Sage
-Plus only through a crates.io release.
+Every vendor format is read through rawbridge (timsTOF frames, Thermo, Waters, SCIEX, Agilent,
+Bruker BAF, Shimadzu), a separate repository. Until it is published it is a git dependency pinned
+to a revision; a reader change reaches Sage Plus only by moving that pin (later, a crates.io
+release).
 
 To try an unreleased reader locally, add a `[patch.crates-io]` section or a path override —
 and never commit it. A committed override breaks the build for everyone who does not have that

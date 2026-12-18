@@ -1,55 +1,79 @@
 use super::*;
-use sage_plus_raw::{PrecursorInfo, ScanMode, SpectrumRecord};
+use rawbridge::{Precursor as RbPrecursor, Spectrum};
 
-/// `ThermoRawReader::convert` for a record that already owns its arrays,
-/// which is how these tests build their scans.
-fn converted(reader: &ThermoRawReader, record: &SpectrumRecord) -> RawSpectrum {
-    reader.convert(record, &record.mz, record.intensity.clone())
+const SCAN: &str = "controllerType=0 controllerNumber=1 scan=";
+
+/// A rawbridge Thermo spectrum as the reader returns it, at MS level
+/// `ms_level` with no precursor, filter or peaks.
+fn record(scan_number: u32, ms_level: u8) -> Spectrum {
+    Spectrum {
+        index: scan_number as usize - 1,
+        native_id: format!("{SCAN}{scan_number}"),
+        ms_level,
+        ..Default::default()
+    }
+}
+
+/// A precursor as rawbridge's Thermo reader states it: `selected_mz` is the
+/// reader's selected m/z, else the isolation target, and the isolation width
+/// is split evenly between the two offsets.
+fn thermo_precursor(
+    selected: Option<f64>,
+    target: Option<f64>,
+    width: Option<f64>,
+    charge: Option<i32>,
+    master: Option<u32>,
+) -> RbPrecursor {
+    RbPrecursor {
+        selected_mz: selected.or(target),
+        isolation_target_mz: target,
+        isolation_lower_offset: width.map(|w| w / 2.0),
+        isolation_upper_offset: width.map(|w| w / 2.0),
+        charge: charge.filter(|&c| c != 0),
+        spectrum_ref: master.map(|n| format!("{SCAN}{n}")),
+        ..Default::default()
+    }
+}
+
+fn converted(reader: &ThermoRawReader, spectrum: &Spectrum) -> RawSpectrum {
+    reader.convert(spectrum.clone())
 }
 
 #[test]
 fn converts_raw_record() {
-    let record = SpectrumRecord {
-        index: 41,
-        scan_number: 42,
-        ms_level: 2,
-        is_ms1: false,
-        is_dia: false,
-        is_wideband: false,
-        polarity: None,
-        // The reader retains the nominal instrument mode even when asked
-        // to return the centroid list.
-        scan_mode: Some(ScanMode::Profile),
-        filter: None,
-        retention_time_min: 12.5,
-        total_ion_current: 1234.0,
-        base_peak_mz: 200.0,
-        base_peak_intensity: 1000.0,
-        low_mz: 100.0,
-        high_mz: 1000.0,
-        ion_injection_time_ms: Some(8.25),
-        faims_cv: None,
-        precursor: Some(PrecursorInfo {
-            target_mz: Some(500.2),
-            selected_mz: Some(500.25),
-            isolation_width: Some(1.6),
-            charge: Some(2),
-            master_scan_number: Some(40),
-            ..Default::default()
-        }),
-        mz: vec![100.1, 200.2],
-        intensity: vec![10.0, 20.0],
-        dropped_peaks: 0,
-    };
+    let mut spectrum = record(42, 2);
+    spectrum.rt = 12.5 * 60.0;
+    spectrum.tic = Some(1234.0);
+    spectrum.injection_time_ms = Some(8.25);
+    // The reader keeps the nominal instrument mode even when it returns the
+    // centroid list.
+    spectrum.centroided = false;
+    spectrum.mz = vec![100.1, 200.2];
+    spectrum.intensity = vec![10.0, 20.0];
+    spectrum.precursors = vec![thermo_precursor(
+        Some(500.25),
+        Some(500.2),
+        Some(1.6),
+        Some(2),
+        Some(40),
+    )];
 
-    let spectrum =
-        ThermoRawReader::with_file_id(7).convert(&record, &record.mz, record.intensity.clone());
+    let spectrum = ThermoRawReader::with_file_id(7).convert(spectrum);
     assert_eq!(spectrum.file_id, 7);
     assert_eq!(spectrum.id, "controllerType=0 controllerNumber=1 scan=42");
     assert_eq!(spectrum.ms_level, 2);
     assert_eq!(spectrum.representation, Representation::Centroid);
+    assert_eq!(spectrum.scan_start_time, 12.5);
+    assert_eq!(spectrum.total_ion_current, 1234.0);
+    assert_eq!(spectrum.ion_injection_time, 8.25);
+    assert!(!spectrum.metadata_only);
     assert_eq!(spectrum.precursors[0].mz, 500.25);
     assert_eq!(spectrum.precursors[0].charge, Some(2));
+    assert_eq!(spectrum.precursors[0].isolation_target, Some(500.2));
+    assert_eq!(
+        spectrum.precursors[0].spectrum_ref.as_deref(),
+        Some("controllerType=0 controllerNumber=1 scan=40")
+    );
     // 1.6 wide around the target 500.2, relative to the selected 500.25.
     let Some(Tolerance::Da(lo, hi)) = spectrum.precursors[0].isolation_window else {
         panic!("{:?}", spectrum.precursors[0].isolation_window)
@@ -62,34 +86,40 @@ fn converts_raw_record() {
     assert_eq!(spectrum.intensity, vec![10.0, 20.0]);
 }
 
+/// The half-width rawbridge reports is turned back into the window
+/// sage-plus-raw's width gave, to the bit.
+#[test]
+fn the_isolation_window_is_the_one_the_width_gave() {
+    for width in [1.6f64, 0.7, 2.0, 1.2000000476837158, 3.3] {
+        let mut spectrum = record(1, 2);
+        spectrum.precursors = vec![thermo_precursor(
+            Some(600.0),
+            Some(600.0),
+            Some(width),
+            None,
+            None,
+        )];
+        let window =
+            converted(&ThermoRawReader::with_file_id(0), &spectrum).precursors[0].isolation_window;
+        let half = width as f32 / 2.0;
+        assert_eq!(window, Some(Tolerance::Da(-half, half)), "{width}");
+    }
+}
+
 #[test]
 fn implausible_precursor_mz_is_not_searched() {
-    let record = |selected_mz: f64, target_mz: Option<f64>| SpectrumRecord {
-        index: 0,
-        scan_number: 217,
-        ms_level: 2,
-        is_ms1: false,
-        is_dia: false,
-        is_wideband: false,
-        polarity: None,
-        scan_mode: None,
-        filter: None,
-        retention_time_min: 1.0,
-        total_ion_current: 1.0,
-        base_peak_mz: 200.0,
-        base_peak_intensity: 1.0,
-        low_mz: 100.0,
-        high_mz: 1000.0,
-        ion_injection_time_ms: None,
-        faims_cv: None,
-        precursor: Some(PrecursorInfo {
-            selected_mz: Some(selected_mz),
+    let record = |selected_mz: f64, target_mz: Option<f64>| {
+        let mut spectrum = record(217, 2);
+        spectrum.mz = vec![200.0];
+        spectrum.intensity = vec![1.0];
+        spectrum.precursors = vec![thermo_precursor(
+            Some(selected_mz),
             target_mz,
-            ..Default::default()
-        }),
-        mz: vec![200.0],
-        intensity: vec![1.0],
-        dropped_peaks: 0,
+            None,
+            None,
+            None,
+        )];
+        spectrum
     };
     let reader = ThermoRawReader::with_file_id(0);
     // A denormal precursor m/z is not searched.
@@ -99,27 +129,26 @@ fn implausible_precursor_mz_is_not_searched() {
     let target_only = record(0.0, Some(810.16));
     let spectrum = converted(&reader, &target_only);
     assert_eq!(spectrum.precursors[0].mz, 810.16);
+    // An implausible target is not kept as the target either.
+    let spectrum = converted(&reader, &record(810.16, Some(1e-300)));
+    assert_eq!(spectrum.precursors[0].isolation_target, None);
 }
 
-/// MS1 scans are decoded only for a run that reads them; a scan whose
-/// metadata could not be read is decoded either way.
+/// A scan whose peaks were not decoded keeps its metadata, says so, and
+/// carries no precursor.
 #[test]
-fn only_a_run_that_reads_ms1_decodes_ms1_scans() {
-    use super::decodes_scan;
-
-    // A search that reads MS1 (quantification, DIA) takes every scan.
-    assert!(decodes_scan(Some(1), true));
-    assert!(decodes_scan(Some(2), true));
-    assert!(decodes_scan(None, true));
-
-    // A search that does not pays for the MS2 scans alone.
-    assert!(!decodes_scan(Some(1), false));
-    assert!(decodes_scan(Some(2), false));
-    assert!(decodes_scan(Some(3), false));
-    assert!(
-        decodes_scan(None, false),
-        "a scan whose level is unknown is decoded, not dropped on a guess"
-    );
+fn an_undecoded_scan_keeps_its_metadata_only() {
+    let mut ms1 = record(3, 1);
+    ms1.metadata_only = true;
+    ms1.rt = 90.0;
+    ms1.filter_string = Some("FTMS + p NSI Full ms [350.00-1650.00]".into());
+    ms1.precursors = vec![thermo_precursor(Some(500.0), None, None, None, None)];
+    let spectrum = converted(&ThermoRawReader::with_file_id(0), &ms1);
+    assert!(spectrum.metadata_only);
+    assert!(spectrum.precursors.is_empty());
+    assert!(spectrum.mz.is_empty());
+    assert_eq!(spectrum.scan_start_time, 1.5);
+    assert_eq!(spectrum.scan_window, Some((350.0, 1650.0)));
 }
 
 /// The same MS2 spectra reach the search whether or not MS1 is read.
@@ -175,44 +204,16 @@ fn parses_real_raw_file() {
     assert_eq!(first.precursors[0].charge, Some(1));
 }
 
-fn record(scan_number: u32, ms_level: u32) -> SpectrumRecord {
-    SpectrumRecord {
-        index: scan_number as usize - 1,
-        scan_number,
-        ms_level,
-        is_ms1: ms_level == 1,
-        is_dia: false,
-        is_wideband: false,
-        polarity: None,
-        scan_mode: None,
-        filter: None,
-        retention_time_min: 0.0,
-        total_ion_current: 0.0,
-        base_peak_mz: 0.0,
-        base_peak_intensity: 0.0,
-        low_mz: 0.0,
-        high_mz: 0.0,
-        ion_injection_time_ms: None,
-        faims_cv: None,
-        precursor: None,
-        mz: Vec::new(),
-        intensity: Vec::new(),
-        dropped_peaks: 0,
-    }
-}
-
 #[test]
 fn undecodable_scans_are_skipped() {
     // The read loop keeps going past a scan it cannot decode, counting the
     // failures and keeping the first error for the warning it logs.
     let mut skipped = None;
-    assert!(skipped.is_none());
-
-    note_skipped(&mut skipped, sage_plus_raw::Error::CorruptData("scan 2"));
-    note_skipped(&mut skipped, sage_plus_raw::Error::CorruptData("scan 4"));
+    note_skipped(&mut skipped, "scan 2");
+    note_skipped(&mut skipped, "scan 4");
     let (failed, error) = skipped.unwrap();
     assert_eq!(failed, 2);
-    assert_eq!(error.to_string(), "corrupt data: scan 2");
+    assert_eq!(error, "scan 2");
 }
 
 #[test]
@@ -225,23 +226,17 @@ fn plausible_precursor_bounds() {
 #[test]
 fn ms3_without_precursor_mz_keeps_its_parent_scan() {
     let mut ms3 = record(9, 3);
-    ms3.precursor = Some(PrecursorInfo {
-        master_scan_number: Some(8),
-        ..Default::default()
-    });
+    ms3.precursors = vec![thermo_precursor(None, None, None, None, Some(8))];
     let spectrum = converted(&ThermoRawReader::with_file_id(0), &ms3);
     assert_eq!(
         spectrum.precursors[0].spectrum_ref.as_deref(),
         Some("controllerType=0 controllerNumber=1 scan=8")
     );
+    assert_eq!(spectrum.precursors[0].mz, 0.0);
 
     let mut ms2 = record(8, 2);
-    ms2.precursor = Some(PrecursorInfo {
-        master_scan_number: Some(7),
-        ..Default::default()
-    });
-    assert!(ThermoRawReader::with_file_id(0)
-        .convert(&ms2, &ms2.mz, ms2.intensity.clone())
+    ms2.precursors = vec![thermo_precursor(None, None, None, None, Some(7))];
+    assert!(converted(&ThermoRawReader::with_file_id(0), &ms2)
         .precursors
         .is_empty());
 }
@@ -312,12 +307,12 @@ fn the_filter_names_a_narrow_ms1_scan_and_its_window() {
     use sage_core::spectrum::Ms1Scan;
     let reader = ThermoRawReader::with_file_id(0);
     let mut sim = record(1, 1);
-    sim.filter = Some("FTMS + p NSI SIM ms [500.00-510.00]".into());
+    sim.filter_string = Some("FTMS + p NSI SIM ms [500.00-510.00]".into());
     let spectrum = converted(&reader, &sim);
     assert_eq!(spectrum.ms1_scan, Ms1Scan::SelectedIonMonitoring);
     assert_eq!(spectrum.scan_window, Some((500.0, 510.0)));
     let mut full = record(2, 1);
-    full.filter = Some("FTMS + p NSI Full ms [350.00-1650.00]".into());
+    full.filter_string = Some("FTMS + p NSI Full ms [350.00-1650.00]".into());
     let spectrum = converted(&reader, &full);
     assert_eq!(spectrum.ms1_scan, Ms1Scan::Full);
     assert_eq!(spectrum.scan_window, Some((350.0, 1650.0)));
@@ -375,40 +370,46 @@ fn the_isolation_target_is_kept_beside_the_selected_mz() {
 
 #[test]
 fn a_thermo_charge_of_zero_is_an_unknown_charge() {
-    let record = SpectrumRecord {
-        index: 41,
-        scan_number: 42,
-        ms_level: 2,
-        is_ms1: false,
-        is_dia: false,
-        is_wideband: false,
-        polarity: None,
-        // The reader retains the nominal instrument mode even when asked
-        // to return the centroid list.
-        scan_mode: Some(ScanMode::Profile),
-        filter: None,
-        retention_time_min: 12.5,
-        total_ion_current: 1234.0,
-        base_peak_mz: 200.0,
-        base_peak_intensity: 1000.0,
-        low_mz: 100.0,
-        high_mz: 1000.0,
-        ion_injection_time_ms: Some(8.25),
-        faims_cv: None,
-        precursor: Some(PrecursorInfo {
-            target_mz: Some(500.2),
-            selected_mz: Some(500.25),
-            isolation_width: Some(1.6),
-            charge: Some(0),
-            master_scan_number: Some(40),
-            ..Default::default()
-        }),
-        mz: vec![100.1, 200.2],
-        intensity: vec![10.0, 20.0],
-        dropped_peaks: 0,
-    };
-
-    let spectrum =
-        ThermoRawReader::with_file_id(7).convert(&record, &record.mz, record.intensity.clone());
+    let mut spectrum = record(42, 2);
+    // rawbridge already reports a charge of 0 as unknown; a 0 that reached
+    // the conversion would be unknown too.
+    spectrum.precursors = vec![RbPrecursor {
+        charge: Some(0),
+        ..thermo_precursor(Some(500.25), Some(500.2), Some(1.6), None, Some(40))
+    }];
+    let spectrum = ThermoRawReader::with_file_id(7).convert(spectrum);
     assert_eq!(spectrum.precursors[0].charge, None);
+}
+
+/// A Thermo file reports how rawbridge read it, and an MS2-only read keeps
+/// the MS1 scans as metadata only.
+#[test]
+fn a_thermo_read_carries_its_read_report() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/thermo/IsolationMzOffset-ReportedMassOffset.raw");
+    let read = ThermoRawReader::with_file_id(0)
+        .parse_counted(&path, false)
+        .unwrap();
+    // The fixtures in the repository hold MS2 scans only, so no scan is
+    // left undecoded here.
+    let ms1 = read.spectra.iter().filter(|s| s.ms_level == 1).count();
+    assert!(read
+        .spectra
+        .iter()
+        .all(|s| s.metadata_only == (s.ms_level == 1)));
+    assert_eq!(read.report.format, Some(rawbridge::Format::Thermo));
+    assert_eq!(read.report.spectra, read.spectra.len());
+    assert_eq!(read.report.metadata_only, ms1);
+    assert_eq!(
+        read.report.read + read.report.metadata_only,
+        read.spectra.len()
+    );
+    assert_eq!(read.unreadable, crate::UnreadableSpectra::default());
+}
+
+/// A file that is not a Thermo `.raw` is refused, not misread.
+#[test]
+fn a_file_that_is_not_thermo_is_refused() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/thermo");
+    assert!(ThermoRawReader::with_file_id(0).parse(&path, true).is_err());
 }

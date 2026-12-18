@@ -30,12 +30,13 @@ object_store = { version = "0.14.1", features = ["aws", "gcp", "azure"], optiona
 tokio = { version = "1.0", features = ["fs", "io-util", "rt", "macros"] }
 tokio-util = { version = "0.7", features = ["io"] }
 quick-xml = { version = "0.42.0", features = ["async-tokio"] }
-# Bruker TDF reader (pure Rust, no SQLite C library).
-sage-plus-tdf = { version = "0.3.0", features = ["minitdf"] }
+# Every vendor reader, through rawbridge: Thermo .raw and timsTOF frames
+# directly (the readers sage-plus-raw and sage-plus-tdf became), Waters,
+# SCIEX, Agilent, Bruker BAF and Shimadzu through msconvert-rs's adapters.
+# A git dependency until rawbridge is on crates.io.
+rawbridge = { git = "https://github.com/pgarrett-scripps/rawbridge", rev = "720fbdc64734365f017465b9e30700b334a214a9", default-features = false, features = ["thermo", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu"] }
 # Only the MS1 denoiser (denoise.rs) still opens analysis.tdf with SQLite.
 rusqlite = { version = "0.41", features = ["bundled"] }
-# Thermo RAW reader.
-sage-plus-raw = "0.3.0"
 # Opt-in timsTOF MS1 denoising (bruker_config.denoise).
 dnoise-core = "0.5.0"
 rayon = "1.5"

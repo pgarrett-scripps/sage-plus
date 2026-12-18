@@ -2,7 +2,7 @@
 
 use super::*;
 use fnv::FnvHashMap;
-use sage_cloudpath::UnreadableSpectra;
+use sage_cloudpath::{ReadOutcome, ReadReport, UnreadableSpectra};
 use sage_core::chromatography::{
     quantification_by_file, repeat_psm_spread, ChromatographyStats, PeakWidth, RepeatRts,
 };
@@ -71,6 +71,8 @@ pub struct FileQc {
     pub isolation: Option<IsolationStats>,
     /// Spectra the reader could not decode and left out.
     pub unreadable: UnreadableSpectra,
+    /// rawbridge's read report, for a file read through rawbridge.
+    pub read_report: Option<ReadReport>,
 }
 
 /// Precursor isolation purity of one file's MS2 spectra: the share of the
@@ -378,6 +380,13 @@ pub struct AcquisitionFileStats {
     /// absent when none was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreadable_spectra: Option<UnreadableSpectra>,
+    /// How rawbridge read the file: spectra read and by MS level, failures
+    /// by kind, dropped peaks, MSn spectra without a precursor m/z, scans
+    /// the file holds that are not spectra of the run (`excluded`), and
+    /// notes. Absent for a file not read through rawbridge (timsTOF TDF,
+    /// mzML, mzMLb, MGF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_report: Option<ReadReport>,
     /// Precursor isolation purity; absent when no MS2 spectrum could be
     /// judged (no decoded MS1, an ion-trap or ion-mobility MS1, no charge or
     /// isolation window).
@@ -786,6 +795,7 @@ impl Runner {
             scan_ms: start.elapsed().as_millis(),
             excluded_ms1,
             unreadable: UnreadableSpectra::default(),
+            read_report: None,
         };
         log::debug!("- file {file_id}: QC scan {} ms", qc.scan_ms);
         self.file_qc
@@ -796,13 +806,14 @@ impl Runner {
 
     /// Record the spectra the reader left out of a file, once its QC scan
     /// exists; a reread does not add to them.
-    pub(super) fn record_unreadable(&self, file_id: usize, unreadable: UnreadableSpectra) {
-        if unreadable.ms1 + unreadable.ms2 == 0 {
-            return;
-        }
+    pub(super) fn record_unreadable(&self, file_id: usize, outcome: ReadOutcome) {
+        let ReadOutcome { unreadable, report } = outcome;
         if let Some(qc) = self.file_qc.lock().expect("file QC lock").get_mut(&file_id) {
-            if qc.unreadable.ms1 + qc.unreadable.ms2 == 0 {
+            if unreadable.ms1 + unreadable.ms2 > 0 && qc.unreadable.ms1 + qc.unreadable.ms2 == 0 {
                 qc.unreadable = unreadable;
+            }
+            if qc.read_report.is_none() {
+                qc.read_report = report;
             }
         }
     }
@@ -823,6 +834,7 @@ impl Runner {
                     ms2_with_charge: Some(qc.census.ms2_with_charge),
                     unreadable_spectra: Some(qc.unreadable)
                         .filter(|counts| counts.ms1 + counts.ms2 > 0),
+                    read_report: qc.read_report.clone(),
                     isolation: qc.isolation.clone(),
                 })
             })

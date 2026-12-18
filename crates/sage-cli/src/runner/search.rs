@@ -825,7 +825,7 @@ impl Runner {
                     Err(e) => Err(e),
                 }
             } else {
-                let mut unreadable = sage_cloudpath::UnreadableSpectra::default();
+                let mut unreadable = sage_cloudpath::ReadOutcome::default();
                 let mut res = sage_cloudpath::util::read_spectra_counted(
                     path,
                     file_id,

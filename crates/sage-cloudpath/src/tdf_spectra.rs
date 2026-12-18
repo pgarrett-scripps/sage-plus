@@ -1,6 +1,6 @@
 //! MS2 spectrum assembly for Bruker TDF input.
 //!
-//! `sage-plus-tdf` only reads frames and metadata tables. Everything here
+//! rawbridge's timsTOF reader (formerly `sage-plus-tdf`) only reads frames and metadata tables. Everything here
 //! reproduces the spectrum reader of timsrust 0.6.6 (`timsrust-tdf`), which
 //! Sage Plus used through Beta 16, so search results do not change with the
 //! reader:
@@ -13,7 +13,7 @@
 //! Each spectrum's TOF indices are summed per index, smoothed and centroided in
 //! integer TOF space, exactly as timsrust does.
 
-use sage_plus_tdf::{
+use rawbridge::bruker::tdf::{
     DiaFrameMsMsInfo, DiaFrameMsMsWindow, LinearMobilityScale, PasefFrameMsMsInfo,
 };
 

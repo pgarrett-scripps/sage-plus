@@ -23,11 +23,14 @@ pub mod tdf_spectra;
 pub mod thermoraw;
 pub mod tims_mobility;
 pub mod util;
-pub use util::FileFormat;
+pub mod vendor;
+pub use rawbridge::ReadReport;
+pub use util::{FileFormat, ReadOutcome};
 
 /// Spectra a reader could not decode and left out of a file, by MS level.
-/// Only the Bruker TDF reader skips spectra; every other reader stops on an
-/// unreadable spectrum, and reports none here.
+/// The Bruker TDF reader and the readers rawbridge provides (Thermo and the
+/// other vendors) skip spectra they cannot decode; the mzML, mzMLb and MGF
+/// readers stop on an unreadable spectrum, and report none here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UnreadableSpectra {
     pub ms1: usize,
@@ -318,13 +321,13 @@ pub enum Error {
     #[error("MzML error: {0}")]
     MzML(#[from] mzml::MzMLError),
     #[error("TDF error: {0}")]
-    TDF(#[from] sage_plus_tdf::Error),
+    TDF(#[from] rawbridge::bruker::tdf::Error),
     #[error(transparent)]
     MobilityCalibration(#[from] tims_mobility::MobilityCalibrationError),
     #[error(transparent)]
     Denoise(#[from] denoise::DenoiseError),
-    #[error("Thermo RAW error: {0}")]
-    ThermoRaw(#[from] sage_plus_raw::Error),
+    #[error("{0}")]
+    Rawbridge(#[from] rawbridge::Error),
     #[error("MGF error: {0}")]
     MGF(#[from] mgf::MgfError),
     #[error("FASTA error: {0}")]

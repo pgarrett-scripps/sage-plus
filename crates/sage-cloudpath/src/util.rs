@@ -10,6 +10,9 @@ pub enum FileFormat {
     MGF,
     TDF,
     ThermoRaw,
+    /// Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` or
+    /// Shimadzu `.lcd`, read through rawbridge's msconvert adapters.
+    Vendor,
     Unidentified,
 }
 
@@ -26,6 +29,7 @@ impl FileFormat {
             FileFormat::MGF => false,
             FileFormat::TDF => true,
             FileFormat::ThermoRaw => false,
+            FileFormat::Vendor => false,
             FileFormat::Unidentified => false,
         }
     }
@@ -44,10 +48,62 @@ impl From<&str> for FileFormat {
             FileFormat::MzMLb
         } else if path_lower.ends_with(".mzml.gz") || path_lower.ends_with(".mzml") {
             FileFormat::MzML
+        } else if [".wiff", ".wiff2", ".lcd"]
+            .iter()
+            .any(|ext| path_lower.ends_with(ext))
+        {
+            FileFormat::Vendor
         } else {
             FileFormat::Unidentified
         }
     }
+}
+
+impl FileFormat {
+    /// The format of an input: its extension, then, for a local vendor
+    /// file, its content. A `.raw` may be Thermo or Waters and a `.d` Bruker
+    /// TDF/TSF, Bruker BAF or Agilent; rawbridge tells them apart by what the
+    /// file holds. Cloud paths, mzML, mzMLb and MGF keep their extension's
+    /// format, and so does a file rawbridge does not recognise (a miniTDF
+    /// spectrum table, a path that does not exist yet), which its reader
+    /// then reports.
+    pub fn detect(url: &Url) -> Self {
+        let by_extension = Self::from(url.as_ref());
+        if !matches!(
+            by_extension,
+            FileFormat::TDF | FileFormat::ThermoRaw | FileFormat::Vendor
+        ) || url.scheme() != "file"
+        {
+            return by_extension;
+        }
+        let Ok(path) = url.to_file_path() else {
+            return by_extension;
+        };
+        match rawbridge::detect(&path) {
+            Ok(rawbridge::Format::Thermo) => FileFormat::ThermoRaw,
+            Ok(rawbridge::Format::BrukerTdf | rawbridge::Format::BrukerTsf) => FileFormat::TDF,
+            Ok(
+                rawbridge::Format::Waters
+                | rawbridge::Format::BrukerBaf
+                | rawbridge::Format::Agilent
+                | rawbridge::Format::SciexWiff
+                | rawbridge::Format::SciexWiff2
+                | rawbridge::Format::Shimadzu,
+            ) => FileFormat::Vendor,
+            Ok(rawbridge::Format::MzML) => FileFormat::MzML,
+            Ok(rawbridge::Format::MzMLb) => FileFormat::MzMLb,
+            Ok(rawbridge::Format::Mgf) => FileFormat::MGF,
+            Ok(_) | Err(_) => by_extension,
+        }
+    }
+}
+
+/// How a file was read, beside its spectra: the spectra the reader left out
+/// and, for a file read through rawbridge, rawbridge's read report.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReadOutcome {
+    pub unreadable: crate::UnreadableSpectra,
+    pub report: Option<rawbridge::ReadReport>,
 }
 
 const BRUKER_EXTENSIONS: [&str; 8] = [
@@ -85,29 +141,64 @@ pub fn read_spectra(
 }
 
 /// [`read_spectra`], also returning the spectra the reader could not decode
-/// and left out.
+/// and left out, and rawbridge's read report for a file it read.
 pub fn read_spectra_counted(
     url: &Url,
     file_id: usize,
     sn: Option<u8>,
     bruker_processor: BrukerProcessingConfig,
     requires_ms1: bool,
-) -> Result<(Vec<RawSpectrum>, crate::UnreadableSpectra), Error> {
-    if FileFormat::from(url.as_ref()) == FileFormat::TDF {
-        return read_tdf_counted(url, file_id, bruker_processor, requires_ms1);
-    }
-    let none = crate::UnreadableSpectra::default();
-    match FileFormat::from(url.as_ref()) {
-        FileFormat::MzML => read_mzml_spectra(url, file_id, sn, requires_ms1),
-        FileFormat::MzMLb => read_mzmlb_spectra(url, file_id, sn, requires_ms1),
-        FileFormat::MGF => read_mgf(url, file_id),
-        FileFormat::TDF => read_tdf(url, file_id, bruker_processor, requires_ms1),
-        FileFormat::ThermoRaw => read_thermoraw(url, file_id, sn, requires_ms1),
+) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
+    let plain = |spectra| (spectra, ReadOutcome::default());
+    match FileFormat::detect(url) {
+        FileFormat::TDF => read_tdf_counted(url, file_id, bruker_processor, requires_ms1).map(
+            |(spectra, unreadable)| {
+                (
+                    spectra,
+                    ReadOutcome {
+                        unreadable,
+                        report: None,
+                    },
+                )
+            },
+        ),
+        FileFormat::MzML => read_mzml_spectra(url, file_id, sn, requires_ms1).map(plain),
+        FileFormat::MzMLb => read_mzmlb_spectra(url, file_id, sn, requires_ms1).map(plain),
+        FileFormat::MGF => read_mgf(url, file_id).map(plain),
+        FileFormat::ThermoRaw => read_thermoraw_counted(url, file_id, sn, requires_ms1),
+        FileFormat::Vendor => read_vendor(url, file_id, sn, requires_ms1),
         FileFormat::Unidentified => Err(Error::Unsupported(format!(
             "unable to determine the spectra format for `{url}`"
         ))),
     }
-    .map(|spectra| (spectra, none))
+}
+
+/// Read a local vendor file that only rawbridge's msconvert adapters read
+/// (Waters, SCIEX, Agilent, Bruker BAF, Shimadzu).
+fn read_vendor(
+    url: &Url,
+    file_id: usize,
+    signal_to_noise: Option<u8>,
+    requires_ms1: bool,
+) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
+    if signal_to_noise.is_some() {
+        return Err(Error::Unsupported(
+            "TMT signal-to-noise quantification is not yet available for vendor input".into(),
+        ));
+    }
+    if url.scheme() != "file" {
+        log::error!("Vendor files must be local: {}", url);
+        return Err(Error::InvalidUri);
+    }
+    let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
+    let read = crate::vendor::read(&path, file_id, requires_ms1)?;
+    Ok((
+        read.spectra,
+        ReadOutcome {
+            unreadable: read.unreadable,
+            report: Some(read.report),
+        },
+    ))
 }
 
 /// Read every spectrum of a local mzMLb file, MS1 arrays included.
@@ -166,6 +257,15 @@ pub fn read_thermoraw(
     signal_to_noise: Option<u8>,
     requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
+    read_thermoraw_counted(url, file_id, signal_to_noise, requires_ms1).map(|(spectra, _)| spectra)
+}
+
+fn read_thermoraw_counted(
+    url: &Url,
+    file_id: usize,
+    signal_to_noise: Option<u8>,
+    requires_ms1: bool,
+) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
     if signal_to_noise.is_some() {
         return Err(Error::Unsupported(
             "TMT signal-to-noise quantification is not yet available for Thermo RAW input"
@@ -178,9 +278,15 @@ pub fn read_thermoraw(
     }
 
     let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
-    crate::thermoraw::ThermoRawReader::with_file_id(file_id)
-        .parse(path, requires_ms1)
-        .map_err(Error::ThermoRaw)
+    let read = crate::thermoraw::ThermoRawReader::with_file_id(file_id)
+        .parse_counted(path, requires_ms1)?;
+    Ok((
+        read.spectra,
+        ReadOutcome {
+            unreadable: read.unreadable,
+            report: Some(read.report),
+        },
+    ))
 }
 
 /// Read every spectrum of an mzML file, MS1 arrays included.

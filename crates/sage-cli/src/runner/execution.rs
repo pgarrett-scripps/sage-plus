@@ -32,7 +32,7 @@ impl Runner {
             .parameters
             .mzml_paths
             .iter()
-            .filter(|path| matches!(FileFormat::from(path.as_ref()), FileFormat::TDF))
+            .filter(|path| matches!(FileFormat::detect(path), FileFormat::TDF))
             .map(|path| match path.to_file_path() {
                 Ok(path) => configured.effective_for(path).as_str(),
                 Err(()) => configured.as_str(),
@@ -58,7 +58,7 @@ impl Runner {
             .parameters
             .mzml_paths
             .iter()
-            .filter(|path| !matches!(FileFormat::from(path.as_ref()), FileFormat::TDF))
+            .filter(|path| !matches!(FileFormat::detect(path), FileFormat::TDF))
             .count();
         if others > 0 {
             warnings.push(format!(

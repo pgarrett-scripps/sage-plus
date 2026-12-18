@@ -10,6 +10,13 @@ entries are retained below for provenance.
 ## [Unreleased]
 
 ### Added
+- Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu `.lcd` input, read
+  through rawbridge's msconvert adapters with msconvert's default reader settings. Formats are
+  told apart by content, not extension: a Waters `.raw` directory is no longer read as Thermo, nor
+  an Agilent or BAF `.d` as timsTOF. Profile-mode MSn spectra are searched as given, with a
+  warning to centroid first. `run-summary.json` gains `qc.acquisition.files[].read_report` for
+  each file rawbridge read (spectra read and by MS level, failures by kind, dropped peaks, MSn
+  without a precursor m/z, scans excluded and why); additive, the schema version is unchanged.
 - `findings.json` (default on, `"findings": false` turns it off): coded checks of the finished
   run, each with the number measured, the threshold, evidence paths into the output files and,
   where the fix is a configuration change, an RFC 6902 JSON Patch against the run's recorded
@@ -53,6 +60,10 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- Thermo `.raw` and timsTOF `.d` are read through rawbridge (the readers sage-plus-raw and
+  sage-plus-tdf became), with identical search output. Thermo scans that fail to decode, which
+  were skipped uncounted, are now counted in `unreadable_spectra` and reported by `SP-IO-007`; a
+  timsTOF frame stored with no peaks decodes as an empty frame instead of failing.
 - Reading spectra, from an audit of the readers: isolation windows are placed where the file's
   isolation target puts them, not around the selected m/z (mzML, mzMLb, Thermo; wide-window
   searches); an annotated charge of 0 (mzML, MGF `CHARGE=0+`) is an unknown charge; an SPS-MS3

@@ -130,10 +130,11 @@ needed; it says why the file's MS1 counts differ from its scan count.
 
 **Spectra could not be read and were left out.** The reader could not decode some of a file's
 spectra and left them out of the search, quantification and quality control; the run went on.
-Only the Bruker TDF reader does this (a frame that fails to decompress, a precursor whose frames
-cannot be read); every other reader stops the run on an unreadable spectrum. A timsTOF frame that
-holds no peaks also fails to decode with sage-plus-tdf 0.3.0, and then nothing is lost. The log
-names the first reason. A fact: `warning`, no confidence. Evidence: `run-summary.json`
+The Bruker TDF reader does this (a frame that fails to decompress, a precursor whose frames
+cannot be read), and so do the readers rawbridge provides (Thermo, Waters, SCIEX, Agilent, Bruker
+BAF, Shimadzu: a scan that fails to decode); the mzML, mzMLb and MGF readers stop the run on an
+unreadable spectrum. The log names the first reason, and `read_report.failures` beside it counts
+each kind for a file rawbridge read. A fact: `warning`, no confidence. Evidence: `run-summary.json`
 `/qc/acquisition/files/<n>/unreadable_spectra` (`ms1`, `ms2`). Fix: none in the configuration;
 check the file (an incomplete copy, a damaged acquisition).
 

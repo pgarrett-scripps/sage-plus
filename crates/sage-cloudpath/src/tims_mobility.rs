@@ -18,7 +18,7 @@
 //! Bruker SDK to within floating-point rounding, including fractional scans
 //! and scans beyond both limits.
 
-use sage_plus_tdf::{MetadataDatabase, MetadataRow, SqlValue};
+use rawbridge::bruker::tdf::{MetadataDatabase, MetadataRow, SqlValue};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ pub enum MobilityCalibrationError {
     Tdf {
         path: PathBuf,
         #[source]
-        source: sage_plus_tdf::Error,
+        source: rawbridge::bruker::tdf::Error,
     },
     #[error(
         "{path}: TimsCalibration {id} uses unsupported ModelType {model}; set \
@@ -129,7 +129,7 @@ impl Tables {
         Ok(Self { path, database })
     }
 
-    fn error(&self, source: sage_plus_tdf::Error) -> MobilityCalibrationError {
+    fn error(&self, source: rawbridge::bruker::tdf::Error) -> MobilityCalibrationError {
         MobilityCalibrationError::Tdf {
             path: self.path.clone(),
             source,
