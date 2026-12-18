@@ -2272,7 +2272,19 @@ impl Checker<'_> {
     /// quarter of the window) is reported, with a patch to search a second
     /// peptide. Needs [`ISOLATION_MIN_MS2`] judged spectra.
     fn chimeras_not_searched(&mut self) -> Outcome {
-        let chimera = config(&self.sources.summary)
+        let config = config(&self.sources.summary);
+        let wide = config
+            .and_then(|config| config.get("wide_window"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let pseudo = config
+            .and_then(|config| config.pointer("/dia/mode"))
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode != "off");
+        if wide || pseudo {
+            return Err("a DIA search: its windows hold many precursors by design".into());
+        }
+        let chimera = config
             .and_then(|config| config.get("chimera"))
             .and_then(Value::as_bool)
             .unwrap_or(false);

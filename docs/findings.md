@@ -290,7 +290,9 @@ precursor's isotopes (-1 to
 +4, within 20 ppm) over all MS1 intensity in the window, in the MS1 spectrum before it; the
 monoisotopic peak must be present. Only MS1 from an Orbitrap, Astral or TOF analyzer without ion
 mobility is used (an ion trap does not resolve the isotopes; MS1 summed over mobility is not what
-was isolated), so timsTOF `.d` runs are not judged. Needs 500 judged MS2 spectra per file; skipped
+was isolated), so timsTOF `.d` runs are not judged. Isolation windows wider than 4 m/z are not judged (DIA, not
+DDA), and the check is skipped in a DIA search (`wide_window`, or a `dia.mode` other than `off`),
+whose windows hold many precursors by design. Needs 500 judged MS2 spectra per file; skipped
 when no file's purity was measured. Conventions: `info`, no confidence. Evidence:
 `/qc/acquisition/files`. Fix: `chimera: true`; a rerun.
 

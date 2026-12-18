@@ -978,3 +978,33 @@ fn isolation_purity_on_a_thermo_run_with_offset_targets() {
     // the precursor and loses its own isotopes above.
     assert!(target.ms2_below_75_pct < around_selected.ms2_below_75_pct);
 }
+
+#[test]
+fn wide_isolation_windows_are_not_judged() {
+    use sage_core::mass::Tolerance;
+    use sage_core::spectrum::{AcquisitionGroup, MassAnalyzer, Precursor};
+    let ms1 = RawSpectrum {
+        ms_level: 1,
+        acquisition: AcquisitionGroup {
+            analyzer: MassAnalyzer::Orbitrap,
+            ..Default::default()
+        },
+        mz: vec![500.0, 500.5017, 503.0],
+        intensity: vec![100.0, 60.0, 100.0],
+        ..Default::default()
+    };
+    let ms2 = |half: f32| RawSpectrum {
+        ms_level: 2,
+        precursors: vec![Precursor {
+            mz: 500.0,
+            charge: Some(2),
+            isolation_window: Some(Tolerance::Da(-half, half)),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // A DDA window of +-1.5 is judged; a DIA window of +-12.5 is not.
+    let stats = isolation_purity(&[ms1.clone(), ms2(1.5)]).unwrap();
+    assert_eq!(stats.ms2_judged, 1);
+    assert!(isolation_purity(&[ms1, ms2(12.5)]).is_none());
+}

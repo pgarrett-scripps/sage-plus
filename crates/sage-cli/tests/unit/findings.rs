@@ -1898,3 +1898,20 @@ fn two_populations_shared_with_the_reference_are_not_reported() {
     }
     assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
 }
+
+#[test]
+fn co_isolation_is_not_judged_in_a_dia_run() {
+    let mut sources = sources();
+    with_isolation(&mut sources, 20000, 55.0, 30.0);
+    assert_eq!(codes(&run(&sources), "SP-ID-007").len(), 1);
+    sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(true);
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-ID-007").is_empty());
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-ID-007"));
+    sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(false);
+    sources.summary["provenance"]["metadata"]["config"]["dia"] = json!({"mode": "pseudo"});
+    assert!(codes(&run(&sources), "SP-ID-007").is_empty());
+}

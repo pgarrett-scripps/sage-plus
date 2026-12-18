@@ -88,6 +88,9 @@ pub struct IsolationStats {
 /// Peaks within this many ppm of a precursor isotope belong to it.
 const PURITY_PEAK_PPM: f64 = 20.0;
 
+/// Isolation windows wider than this (m/z) are not judged: DIA, not DDA.
+const PURITY_MAX_WINDOW: f64 = 4.0;
+
 /// Isolation purity of a file's MS2 spectra, each against the MS1 spectrum
 /// before it in acquisition order. Judged only where that MS1 spectrum was
 /// recorded by an accurate analyzer (Orbitrap, Astral, TOF; an ion trap
@@ -143,6 +146,10 @@ pub fn isolation_purity(spectra: &[RawSpectrum]) -> Option<IsolationStats> {
             ),
             Tolerance::Pct(..) => continue,
         };
+        // A DIA window holds many precursors by design: not judged.
+        if hi - lo > PURITY_MAX_WINDOW {
+            continue;
+        }
         let start = ms1.mz.partition_point(|&peak| f64::from(peak) < lo);
         let (mut total, mut own, mut monoisotopic) = (0.0, 0.0, false);
         for (&peak, &intensity) in ms1.mz[start..].iter().zip(&ms1.intensity[start..]) {
