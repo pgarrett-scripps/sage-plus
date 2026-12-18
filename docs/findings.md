@@ -223,6 +223,18 @@ not cut from data, and the check is not validated: `info`, no confidence. Eviden
 `{"da": [-0.5, 0.5]}` for ion-trap MS2 or `{"ppm": [-20, 20]}` for accurate MS2; when one run
 mixes both, no patch is given, since one window cannot suit both: search them separately.
 
+### SP-MASS-006
+
+**The precursor mass error drifts within a file.** The confident PSMs of a file (rank 1, target,
+spectrum q-value <= 0.01) are split into 10 retention-time bins of equal count, and the median
+precursor mass error of each bin is taken; the finding reports when those medians span 3 ppm or
+more, with the overall slope in ppm per minute. A drift is not corrected by one offset, so PSMs
+near the window edges at one end of the gradient are lost or score lower. Judged only for files
+with at least 200 confident PSMs (20 per bin). The cut is a convention, not cut from data: `info`,
+no confidence. Evidence: the results table (`rt`, `precursor_ppm`) for the file. Fix: with
+`mass_recalibration` `"off"`, the patch sets `"linear"`, which corrects the error over retention
+time; a rerun.
+
 ### SP-ID-008
 
 **Rows of the results table are not identifications.** `results.sage.parquet` (or `.tsv`) holds

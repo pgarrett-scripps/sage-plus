@@ -240,6 +240,31 @@ pub struct Sources {
     /// when no contaminant proteins were searched or a FASTA could not be
     /// read.
     pub contaminant_overlap: Option<ContaminantOverlap>,
+    /// The confident PSMs of the results table (rank 1, target, spectrum
+    /// q-value <= 0.01), for the checks that judge identifications; `None`
+    /// when the results table could not be read.
+    pub psms: Option<Vec<Psm>>,
+}
+
+/// A confident PSM: rank 1, target, spectrum q-value <= 0.01, with the
+/// columns the checks read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Psm {
+    pub file: String,
+    /// The modified peptide as written (`PEPM[+15.9949]K`, `[+42.0106]-PEP`).
+    pub peptide: String,
+    pub stripped: String,
+    /// Protein accessions, `;`-separated.
+    pub proteins: String,
+    /// Retention time, minutes.
+    pub rt: f64,
+    /// Observed precursor mass error, ppm (after the isotope error).
+    pub precursor_ppm: f64,
+    /// Observed precursor neutral mass, Da.
+    pub expmass: f64,
+    /// Protein q-value; infinite when absent.
+    pub protein_q: f64,
+    pub contaminant: bool,
 }
 
 /// Contaminant proteins with the same sequence as a target protein: their
@@ -275,6 +300,7 @@ const CHECKS: &[&str] = &[
     "SP-MOD-002",
     "SP-ID-002",
     "SP-MASS-005",
+    "SP-MASS-006",
     "SP-ID-008",
     "SP-ID-009",
     "SP-IO-006",
@@ -320,6 +346,13 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-MASS-006: retention-time bins of equal PSM count per file.
+const MASS006_BINS: usize = 10;
+/// SP-MASS-006: confident PSMs a file needs before its drift is judged (20
+/// per bin).
+const MASS006_MIN_PSMS: usize = 200;
+/// SP-MASS-006: a span of the bin medians this wide or wider is reported.
+const MASS006_RANGE_PPM: f64 = 3.0;
 /// SP-MASS-005: an ion trap's fragment window below this many ppm (ion-trap
 /// fragment errors are tenths of a Da: 300 ppm at m/z 1000 is 0.3 Da).
 const MASS005_ION_TRAP_PPM: f64 = 100.0;
@@ -357,6 +390,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-MOD-002" => checker.residue_depleted(),
             "SP-ID-002" => checker.low_identification(),
             "SP-MASS-005" => checker.fragment_tolerance_fits_analyzer(),
+            "SP-MASS-006" => checker.mass_drift(),
             "SP-ID-008" => checker.rows_are_not_identifications(),
             "SP-ID-009" => checker.search_space(),
             "SP-IO-006" => checker.mobility_not_used(),
@@ -1322,6 +1356,129 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// SP-MASS-006: the precursor mass error drifts within a file: the
+    /// medians of its confident PSMs in [`MASS006_BINS`] equal-count
+    /// retention-time bins span [`MASS006_RANGE_PPM`] or more. A single
+    /// offset cannot correct it. Needs [`MASS006_MIN_PSMS`] PSMs per file.
+    fn mass_drift(&mut self) -> Outcome {
+        let psms = self
+            .sources
+            .psms
+            .as_ref()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        let mut by_file: BTreeMap<&str, Vec<(f64, f64)>> = BTreeMap::new();
+        for psm in psms {
+            if psm.rt.is_finite() && psm.precursor_ppm.is_finite() {
+                by_file
+                    .entry(psm.file.as_str())
+                    .or_default()
+                    .push((psm.rt, psm.precursor_ppm));
+            }
+        }
+        let recalibration = config(&self.sources.summary)
+            .and_then(|config| config.get("mass_recalibration"))
+            .and_then(Value::as_str)
+            .unwrap_or("off")
+            .to_string();
+        let mut found = Vec::new();
+        for (file, mut points) in by_file {
+            if points.len() < MASS006_MIN_PSMS {
+                continue;
+            }
+            points.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let size = points.len() / MASS006_BINS;
+            let bins = (0..MASS006_BINS)
+                .map(|bin| {
+                    let end = if bin + 1 == MASS006_BINS {
+                        points.len()
+                    } else {
+                        (bin + 1) * size
+                    };
+                    let slice = &points[bin * size..end];
+                    let rt = median(&slice.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or(0.0);
+                    let ppm = median(&slice.iter().map(|p| p.1).collect::<Vec<_>>()).unwrap_or(0.0);
+                    (rt, ppm)
+                })
+                .collect::<Vec<_>>();
+            let (low, high) = bins
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), b| {
+                    (lo.min(b.1), hi.max(b.1))
+                });
+            let range = high - low;
+            if range < MASS006_RANGE_PPM {
+                continue;
+            }
+            // Least-squares slope of the bin medians against retention time.
+            let n = bins.len() as f64;
+            let (mean_rt, mean_ppm) = (
+                bins.iter().map(|b| b.0).sum::<f64>() / n,
+                bins.iter().map(|b| b.1).sum::<f64>() / n,
+            );
+            let spread = bins.iter().map(|b| (b.0 - mean_rt).powi(2)).sum::<f64>();
+            let slope = if spread > 0.0 {
+                bins.iter()
+                    .map(|b| (b.0 - mean_rt) * (b.1 - mean_ppm))
+                    .sum::<f64>()
+                    / spread
+            } else {
+                0.0
+            };
+            found.push((file.to_string(), points.len(), range, low, high, slope));
+        }
+        for (file, n, range, low, high, slope) in found {
+            let file_id = self
+                .sources
+                .qc
+                .as_ref()
+                .and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-MASS-006".into(),
+                title: "The precursor mass error drifts within a file".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{file}: the median precursor mass error of its {n} confident PSMs moves from {low:.1} to {high:.1} ppm across {MASS006_BINS} retention-time bins ({range:.1} ppm, {slope:+.3} ppm/min overall); one offset does not correct a drift, so PSMs near the window edges at one end of the gradient are lost or weakened{}",
+                    if recalibration == "off" {
+                        "; mass_recalibration \"linear\" corrects it over retention time"
+                    } else {
+                        ""
+                    }
+                ),
+                scope: file_scope(&file, file_id),
+                measured: measured("precursor_ppm_drift_range", range, "ppm"),
+                threshold: threshold(
+                    ">=",
+                    MASS006_RANGE_PPM,
+                    "convention: a calibrated instrument holds its mass error within a few ppm over a run; not cut from data",
+                ),
+                confidence: None,
+                evidence: vec![Evidence {
+                    path: self.results_table(),
+                    pointer: None,
+                    row: Some(BTreeMap::from([("filename".to_string(), file.clone())])),
+                    columns: vec!["rt".into(), "precursor_ppm".into()],
+                }],
+                suggested_change: if recalibration == "off" {
+                    vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "linear"})]
+                } else {
+                    Vec::new()
+                },
+                requires_rerun: recalibration == "off",
+                docs: docs("SP-MASS-006"),
+            });
+        }
+        Ok(())
+    }
+
+    /// The results table's name, as the run wrote it.
+    fn results_table(&self) -> String {
+        self.sources
+            .results_rows
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_else(|| "results.sage.parquet".into())
+    }
+
     /// SP-ID-008: the results table holds more rows than identifications:
     /// every reported PSM, all ranks, targets and decoys, at any q-value.
     /// A fact: `info`.
@@ -1928,8 +2085,13 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         .and_then(|reader| scan_results_parquet(reader, mzml_input));
     let decoy_psms = scan
         .as_ref()
-        .map(|(decoys, _)| *decoys)
+        .map(|scan| scan.decoys)
         .or_else(|| tsv.as_ref().map(decoy_psms_in_tsv));
+    let psms = match (&scan, &tsv) {
+        (Some(scan), _) => scan.psms.clone(),
+        (None, Some(table)) => psms_in_tsv(table),
+        (None, None) => None,
+    };
     let results_rows = match (&parquet, &tsv) {
         // From the footer: no row is read.
         (Some(reader), _) => Some((
@@ -1940,7 +2102,7 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         (None, None) => None,
     };
     let bruker_id_files = match (&scan, &tsv) {
-        (Some((_, files)), _) => files.clone(),
+        (Some(scan), _) => scan.stripped_mobility.clone(),
         (None, Some(table)) if mzml_input => Some(bruker_id_files_in_tsv(table)),
         _ => None,
     };
@@ -1965,6 +2127,7 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         results_rows,
         bruker_id_files,
         contaminant_overlap,
+        psms,
     }
 }
 
@@ -2002,14 +2165,26 @@ fn stripped_mobility_files(
         .collect()
 }
 
-/// One pass over `results.sage.parquet`: the rank-1 decoy PSMs at
-/// spectrum q-value <= 0.01, and, when `mobility` is asked for, SP-IO-006's
-/// files judged from every PSM (`None` when the table lacks the columns).
-/// `None` when the decoy columns cannot be read.
+/// What one pass over the results table gives the checks.
+struct ResultsScan {
+    /// Rank-1 decoy PSMs at spectrum q-value <= 0.01.
+    decoys: usize,
+    /// SP-IO-006's files, when asked for and the columns exist.
+    stripped_mobility: Option<Vec<String>>,
+    /// The confident PSMs, when the columns exist.
+    psms: Option<Vec<Psm>>,
+}
+
+/// The columns a confident [`Psm`] needs; the others are optional.
+const PSM_COLUMNS: &[&str] = &["filename", "peptide", "rt", "precursor_ppm"];
+
+/// One pass over `results.sage.parquet`: the decoy count, SP-IO-006's
+/// files judged from every PSM (when `mobility` is asked for), and the
+/// confident PSMs. `None` when the decoy columns cannot be read.
 fn scan_results_parquet(
     reader: &dyn parquet::file::reader::FileReader,
     mobility: bool,
-) -> Option<(usize, Option<Vec<String>>)> {
+) -> Option<ResultsScan> {
     use parquet::record::Field;
     let schema = reader.metadata().file_metadata().schema();
     let has = |name: &str| schema.get_fields().iter().any(|field| field.name() == name);
@@ -2023,12 +2198,16 @@ fn scan_results_parquet(
         && ["filename", "scannr", "ion_mobility"]
             .iter()
             .all(|name| has(name));
+    let psms_readable = PSM_COLUMNS.iter().all(|name| has(name));
     let fields = schema
         .get_fields()
         .iter()
         .filter(|field| match field.name() {
             "is_decoy" | "rank" | "spectrum_q" => true,
-            "filename" | "scannr" | "ion_mobility" => mobility,
+            "filename" => mobility || psms_readable,
+            "scannr" | "ion_mobility" => mobility,
+            "peptide" | "stripped_peptide" | "proteins" | "rt" | "precursor_ppm" | "expmass"
+            | "protein_q" | "is_contaminant" => psms_readable,
             _ => false,
         })
         .cloned()
@@ -2039,10 +2218,15 @@ fn scan_results_parquet(
         .ok()?;
     let mut decoys = 0;
     let mut samples: std::collections::BTreeMap<String, MobilitySample> = Default::default();
+    let mut psms = Vec::new();
     for row in reader.get_row_iter(Some(projection)).ok()? {
         let row = row.ok()?;
         let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
-        let (mut file, mut scannr, mut ion_mobility) = (None, None, 0.0);
+        let (mut scannr, mut ion_mobility) = (None, 0.0);
+        let mut psm = Psm {
+            protein_q: f64::INFINITY,
+            ..Default::default()
+        };
         for (name, value) in row.get_column_iter() {
             let number = match value {
                 Field::Int(v) => Some(*v as f64),
@@ -2053,27 +2237,72 @@ fn scan_results_parquet(
                 _ => None,
             };
             match (name.as_str(), value) {
-                ("filename", Field::Str(text)) => file = Some(text),
+                ("filename", Field::Str(text)) => psm.file = text.clone(),
                 ("scannr", Field::Str(text)) => scannr = Some(text),
+                ("peptide", Field::Str(text)) => psm.peptide = text.clone(),
+                ("stripped_peptide", Field::Str(text)) => psm.stripped = text.clone(),
+                ("proteins", Field::Str(text)) => psm.proteins = text.clone(),
                 ("is_decoy", _) => decoy = number.is_some_and(|n| n != 0.0),
                 ("rank", _) => rank = number.unwrap_or(0.0),
                 ("spectrum_q", _) => q = number.unwrap_or(f64::INFINITY),
                 ("ion_mobility", _) => ion_mobility = number.unwrap_or(0.0),
+                ("rt", _) => psm.rt = number.unwrap_or(f64::NAN),
+                ("precursor_ppm", _) => psm.precursor_ppm = number.unwrap_or(f64::NAN),
+                ("expmass", _) => psm.expmass = number.unwrap_or(f64::NAN),
+                ("protein_q", _) => psm.protein_q = number.unwrap_or(f64::INFINITY),
+                ("is_contaminant", _) => psm.contaminant = number.is_some_and(|n| n != 0.0),
                 _ => {}
             }
         }
         decoys += usize::from(decoy && rank == 1.0 && q <= 0.01);
-        if let (Some(file), Some(scannr)) = (file, scannr) {
-            if !samples.contains_key(file) {
-                samples.insert(file.clone(), MobilitySample::default());
+        if let Some(scannr) = scannr {
+            if !samples.contains_key(&psm.file) {
+                samples.insert(psm.file.clone(), MobilitySample::default());
             }
             samples
-                .get_mut(file)
+                .get_mut(&psm.file)
                 .expect("inserted above")
                 .add(scannr, ion_mobility);
         }
+        if psms_readable && !decoy && rank == 1.0 && q <= 0.01 {
+            psms.push(psm);
+        }
     }
-    Some((decoys, mobility.then(|| stripped_mobility_files(samples))))
+    Some(ResultsScan {
+        decoys,
+        stripped_mobility: mobility.then(|| stripped_mobility_files(samples)),
+        psms: psms_readable.then_some(psms),
+    })
+}
+
+/// The confident PSMs of `results.sage.tsv`; `None` without the columns.
+fn psms_in_tsv(table: &Table) -> Option<Vec<Psm>> {
+    if !PSM_COLUMNS.iter().all(|name| table.column(name).is_some()) {
+        return None;
+    }
+    let flag = |row: &Row<'_>, name: &str| matches!(row.text(name), Some("true") | Some("1"));
+    Some(
+        table
+            .rows()
+            .filter(|row| {
+                !flag(row, "is_decoy")
+                    && row.number("label") != Some(-1.0)
+                    && row.number("rank") == Some(1.0)
+                    && row.number("spectrum_q").is_some_and(|q| q <= 0.01)
+            })
+            .map(|row| Psm {
+                file: row.text("filename").unwrap_or_default().to_string(),
+                peptide: row.text("peptide").unwrap_or_default().to_string(),
+                stripped: row.text("stripped_peptide").unwrap_or_default().to_string(),
+                proteins: row.text("proteins").unwrap_or_default().to_string(),
+                rt: row.number("rt").unwrap_or(f64::NAN),
+                precursor_ppm: row.number("precursor_ppm").unwrap_or(f64::NAN),
+                expmass: row.number("expmass").unwrap_or(f64::NAN),
+                protein_q: row.number("protein_q").unwrap_or(f64::INFINITY),
+                contaminant: flag(&row, "is_contaminant"),
+            })
+            .collect(),
+    )
 }
 
 /// The same from `results.sage.tsv`.

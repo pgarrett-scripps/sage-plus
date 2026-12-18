@@ -58,7 +58,35 @@ fn sources() -> Sources {
             contaminant_proteins: 380,
             identical: Vec::new(),
         }),
+        psms: Some(clean_psms()),
     }
+}
+
+/// A deterministic spread in -1..1, for synthetic mass errors.
+fn jitter(n: usize) -> f64 {
+    ((n * 7919 % 1000) as f64 / 500.0) - 1.0
+}
+
+/// 400 confident PSMs in each of a.mzML and b.mzML over 60 minutes, with
+/// flat mass errors (0.5 +- 1 ppm) and unmodified peptides.
+fn clean_psms() -> Vec<Psm> {
+    let mut psms = Vec::new();
+    for file in ["a.mzML", "b.mzML"] {
+        for n in 0..400 {
+            psms.push(Psm {
+                file: file.into(),
+                peptide: format!("PEPTIDE{}K", n % 50),
+                stripped: format!("PEPTIDE{}K", n % 50),
+                proteins: format!("sp|P{:05}|PROT{}_HUMAN", n % 200, n % 200),
+                rt: n as f64 * 60.0 / 400.0,
+                precursor_ppm: 0.5 + jitter(n),
+                expmass: 1500.0 + n as f64,
+                protein_q: 0.001,
+                contaminant: false,
+            });
+        }
+    }
+    psms
 }
 
 /// `qc.tsv` with (file, ms2_spectra, ms1_tic, psms, ms2_identified_pct).
@@ -1029,7 +1057,8 @@ fn write_results_parquet(path: &std::path::Path, rows: &[(&str, &str, f32, bool,
         parquet::schema::parser::parse_message_type(
             "message results { required binary filename (UTF8); required binary scannr (UTF8); \
              required float ion_mobility; required boolean is_decoy; required int32 rank; \
-             required float spectrum_q; }",
+             required float spectrum_q; required binary peptide (UTF8); required float rt; \
+             required float precursor_ppm; }",
         )
         .unwrap(),
     );
@@ -1082,6 +1111,26 @@ fn write_results_parquet(path: &std::path::Path, rows: &[(&str, &str, f32, bool,
         .write_batch(&q, None, None)
         .unwrap();
     column.close().unwrap();
+    // peptide, rt and precursor_ppm, for the confident PSMs.
+    let mut column = group.next_column().unwrap().unwrap();
+    let peptides = rows
+        .iter()
+        .map(|row| ByteArray::from(format!("PEP{}K", row.1.len()).as_str()))
+        .collect::<Vec<_>>();
+    column
+        .typed::<ByteArrayType>()
+        .write_batch(&peptides, None, None)
+        .unwrap();
+    column.close().unwrap();
+    for value in [12.5f32, -1.5] {
+        let mut column = group.next_column().unwrap().unwrap();
+        let values = vec![value; rows.len()];
+        column
+            .typed::<FloatType>()
+            .write_batch(&values, None, None)
+            .unwrap();
+        column.close().unwrap();
+    }
     group.close().unwrap();
     writer.close().unwrap();
 }
@@ -1128,6 +1177,13 @@ fn every_psm_of_a_file_decides_whether_it_lost_its_mobility() {
     // The same pass counts the decoys: one rank-1 decoy at q <= 0.01.
     assert_eq!(read.decoy_psms, Some(1));
     assert_eq!(read.results_rows, Some(("results.sage.parquet".into(), 53)));
+    // The confident PSMs: the 50 rank-1 targets at q <= 0.01 of b and c.
+    let psms = read.psms.unwrap();
+    assert_eq!(psms.len(), 50);
+    assert!(psms
+        .iter()
+        .all(|psm| psm.rt == 12.5 && psm.precursor_ppm == -1.5));
+    assert_eq!(psms.iter().filter(|psm| psm.file == "b.mzML").count(), 25);
 }
 
 #[test]
@@ -1167,4 +1223,45 @@ fn decoys_are_neither_targets_nor_contaminants_wherever_the_tag_sits() {
             identical: vec!["Cont_P02768".into()],
         })
     );
+}
+
+#[test]
+fn a_precursor_mass_error_that_drifts_within_a_file_is_reported() {
+    let mut sources = sources();
+    assert!(codes(&run(&sources), "SP-MASS-006").is_empty());
+    // b.mzML drifts from -3 to +5 ppm over its gradient.
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            psm.precursor_ppm += -3.0 + 8.0 * psm.rt / 60.0;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MASS-006");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].severity, Severity::Info);
+    let range = found[0].measured.as_ref().unwrap().value;
+    assert!((6.0..8.5).contains(&range), "{range}");
+    // mass_recalibration is off: the patch turns on linear recalibration.
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "linear"})]
+    );
+    // Too few PSMs to judge: skipped for that file, no finding.
+    sources
+        .psms
+        .as_mut()
+        .unwrap()
+        .retain(|psm| psm.file != "b.mzML" || psm.rt < 6.0);
+    // 40 PSMs left, drifting 10 ppm: still not judged.
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            psm.precursor_ppm = -5.0 + 10.0 * psm.rt / 6.0;
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MASS-006").is_empty());
+    sources.psms = None;
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-006"));
 }
