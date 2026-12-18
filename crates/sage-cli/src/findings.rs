@@ -324,6 +324,7 @@ const CHECKS: &[&str] = &[
     "SP-DB-005",
     "SP-QNT-006",
     "SP-QNT-004",
+    "SP-QNT-007",
 ];
 
 /// Run-relative robust z-scores need this many files.
@@ -368,6 +369,8 @@ const MASS002_RATIO: f64 = 1.5;
 const ISOLATION_MIN_MS2: u64 = 500;
 /// SP-ID-007: the share of MS2 spectra below 75% purity reported.
 const ID007_SHARE_PCT: f64 = 30.0;
+/// SP-QNT-007: the share of MS2 spectra below 50% purity reported.
+const QNT007_SHARE_PCT: f64 = 20.0;
 /// SP-QNT-004: shared LFQ features needed before they are reported.
 const QNT004_MIN_SHARED: usize = 10;
 /// SP-DB-005: proteins a species needs before it is judged.
@@ -613,6 +616,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-DB-005" => checker.minor_species(),
             "SP-QNT-006" => checker.tmt_impurities(),
             "SP-QNT-004" => checker.shared_lfq_features(),
+            "SP-QNT-007" => checker.tmt_ratio_compression(),
             _ => unreachable!("every code in CHECKS has a check"),
         };
         match result {
@@ -2140,6 +2144,63 @@ impl Checker<'_> {
                 suggested_change: vec![json!({"op": "replace", "path": "/chimera", "value": true})],
                 requires_rerun: true,
                 docs: docs("SP-ID-007"),
+            });
+        }
+        Ok(())
+    }
+
+    /// SP-QNT-007: TMT reporter ions read at MS2 from impure isolation
+    /// windows: the co-isolated ions' reporters add to the precursor's, which
+    /// compresses ratios toward 1:1. A file is reported when
+    /// [`QNT007_SHARE_PCT`] or more of its judged MS2 spectra have a purity
+    /// below 50%. Only for TMT read at MS2 (`tmt_settings.level` 2); needs
+    /// [`ISOLATION_MIN_MS2`] judged spectra.
+    fn tmt_ratio_compression(&mut self) -> Outcome {
+        let quant = config(&self.sources.summary).and_then(|config| config.get("quant"));
+        let Some(tmt) = quant
+            .and_then(|quant| quant.get("tmt"))
+            .filter(|tmt| !tmt.is_null())
+        else {
+            return Ok(());
+        };
+        let level = quant
+            .and_then(|quant| quant.pointer("/tmt_settings/level"))
+            .and_then(Value::as_u64)
+            .unwrap_or(3);
+        if level != 2 {
+            return Ok(());
+        }
+        let label = tmt
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| tmt.to_string());
+        for (file, judged, _, below_50) in self.isolation()? {
+            if judged < ISOLATION_MIN_MS2 || below_50 < QNT007_SHARE_PCT {
+                continue;
+            }
+            let file_id = self
+                .sources
+                .qc
+                .as_ref()
+                .and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-QNT-007".into(),
+                title: "TMT ratios are at risk of compression".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{file}: {label} reporter ions are read at MS2, and in {below_50:.0}% of its {judged} judged MS2 spectra other ions carry more than half of the isolation window's MS1 intensity; their reporters add to the precursor's and compress its ratios toward 1:1"
+                ),
+                scope: file_scope(&file, file_id),
+                measured: measured("ms2_below_50_pct_purity", below_50, "%"),
+                threshold: threshold(">=", QNT007_SHARE_PCT, "convention: a fifth of the spectra mostly other ions; not cut from data"),
+                confidence: None,
+                evidence: vec![
+                    pointer_evidence("/qc/acquisition/files"),
+                    pointer_evidence("/provenance/metadata/config/quant"),
+                ],
+                suggested_change: Vec::new(),
+                requires_rerun: false,
+                docs: docs("SP-QNT-007"),
             });
         }
         Ok(())

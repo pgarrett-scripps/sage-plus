@@ -1702,3 +1702,32 @@ fn co_isolated_precursors_left_unsearched_are_reported() {
     with_isolation(&mut sources, 400, 55.0, 30.0);
     assert!(codes(&run(&sources), "SP-ID-007").is_empty());
 }
+
+#[test]
+fn tmt_reporters_from_impure_ms2_isolation_are_reported() {
+    let mut sources = sources();
+    with_isolation(&mut sources, 20000, 55.0, 30.0);
+    // Not a TMT search: nothing to say.
+    assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
+    sources.summary["provenance"]["metadata"]["config"]["quant"] =
+        json!({"tmt": "Tmt16", "tmt_settings": {"level": 2, "sn": false}});
+    let found = codes(&run(&sources), "SP-QNT-007");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 30.0);
+    assert!(
+        found[0].message.contains("compress"),
+        "{}",
+        found[0].message
+    );
+    // Reporters read at MS3 (SPS): co-isolation at MS2 does not reach them.
+    sources.summary["provenance"]["metadata"]["config"]["quant"]["tmt_settings"]["level"] =
+        json!(3);
+    assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
+    sources.summary["provenance"]["metadata"]["config"]["quant"]["tmt_settings"]["level"] =
+        json!(2);
+    with_isolation(&mut sources, 20000, 30.0, 10.0);
+    assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
+    with_isolation(&mut sources, 300, 55.0, 30.0);
+    assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
+}

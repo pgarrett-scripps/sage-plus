@@ -41,6 +41,16 @@ entries are retained below for provenance.
   `is_contaminant` (`SP-DB-004`); and TMT reporter intensities not corrected for isotope
   impurities (`SP-QNT-006`). Search outputs are unchanged; `run-summary.json` gains only the
   `qc.acquisition` block and the new codes in `findings`.
+- Seven findings from one pass over data the run already holds, all `info`, each judged only
+  with enough data and phrased as what was observed: a precursor mass error drifting over a file's
+  gradient (`SP-MASS-006`); a modification whose PSMs show a shifted or second mass population,
+  with near-isobaric explanations "consistent with" its offset (`SP-MOD-009`); Gly-Gly sites
+  concentrated on N-terminal lysines, as over-alkylation produces (`SP-MOD-007`); co-isolated
+  precursors left unsearched with `chimera` off (`SP-ID-007`); a minor species resting on
+  single-peptide proteins (`SP-DB-005`); one LFQ feature credited to two peptides (`SP-QNT-004`);
+  and TMT reporters read at MS2 from impure isolation windows (`SP-QNT-007`). `qc.acquisition`
+  gains each file's precursor isolation purity (`isolation`, optional). Search outputs are
+  unchanged.
 
 ### Fixed
 - Selected ion monitoring (SIM) and zoom MS1 scans are no longer treated as full MS1 scans. They

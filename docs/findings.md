@@ -357,8 +357,18 @@ without an LFQ table. The cut is a convention: `info`, no confidence. Evidence: 
 (`peptide`, `filename`, `apex_rt`, `intensity`). Fix: none from the configuration; treat those
 peptides' quantities as one measurement, or narrow `quant.lfq_settings.ppm_tolerance`.
 
-### SP-QNT-006
+### SP-QNT-007
 
+**TMT ratios are at risk of compression.** For a TMT search whose reporter ions are read at MS2
+(`quant.tmt_settings.level` 2), a file is reported when 20% or more of its judged MS2 spectra have
+an isolation purity below 50% (see SP-ID-007 for how purity is measured): the co-isolated ions'
+reporters add to the precursor's and compress its ratios toward 1:1. Not judged for reporters read
+at MS3 (SPS, the default level 3) or without measured purity; needs 500 judged MS2 spectra per file.
+Conventions: `info`, no confidence. Evidence: `/qc/acquisition/files`,
+`/provenance/metadata/config/quant`. Fix: none from the configuration; acquire with SPS-MS3, a
+narrower isolation window, or filter PSMs by purity downstream.
+
+### SP-QNT-006
 **TMT reporter intensities are not corrected for isotope impurities.** Sage Plus reports
 reporter ion intensities as measured; it has no isotope impurity correction, so each channel
 carries a few percent of its neighbours' signal. Fires on every TMT search. A fact: `info`, no
