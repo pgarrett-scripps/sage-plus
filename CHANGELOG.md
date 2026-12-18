@@ -13,8 +13,8 @@ entries are retained below for provenance.
 - Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu `.lcd` input, read
   through rawbridge's msconvert adapters with msconvert's default reader settings. Formats are
   told apart by content, not extension: a Waters `.raw` directory is no longer read as Thermo, nor
-  an Agilent or BAF `.d` as timsTOF. Profile-mode MSn spectra are searched as given, with a
-  warning to centroid first. `run-summary.json` gains `qc.acquisition.files[].read_report` for
+  an Agilent or BAF `.d` as timsTOF. A file whose MS2 spectra are profile data is refused with
+  the fix (centroid it with msconvert `peakPicking`), not searched. `run-summary.json` gains `qc.acquisition.files[].read_report` for
   each file rawbridge read (spectra read and by MS level, failures by kind, dropped peaks, MSn
   without a precursor m/z, scans excluded and why); additive, the schema version is unchanged.
 - `findings.json` (default on, `"findings": false` turns it off): coded checks of the finished

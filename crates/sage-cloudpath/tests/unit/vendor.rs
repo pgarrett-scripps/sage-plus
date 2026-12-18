@@ -214,3 +214,43 @@ fn vendor_fixtures_are_detected_and_read() {
         );
     }
 }
+
+#[test]
+fn profile_msn_counts_profile_spectra_above_ms1() {
+    let spectrum = |ms_level, representation| RawSpectrum {
+        ms_level,
+        representation,
+        ..Default::default()
+    };
+    assert_eq!(
+        profile_msn(&[
+            spectrum(1, Representation::Profile),
+            spectrum(2, Representation::Profile),
+            spectrum(3, Representation::Profile),
+            spectrum(2, Representation::Centroid),
+        ]),
+        2
+    );
+}
+
+/// A vendor file whose MS2 spectra are profile data is refused with the fix,
+/// before the search would stop on its first profile spectrum.
+#[test]
+fn a_profile_vendor_file_is_refused_with_the_fix() {
+    let Some(path) = fixture("Waters", "Minimal_DDA.raw") else {
+        return;
+    };
+    let url = crate::Url::from_file_path(&path).unwrap();
+    let error = crate::util::read_spectra(
+        &url,
+        0,
+        None,
+        crate::tdf::BrukerProcessingConfig::default(),
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, crate::Error::Unsupported(m) if m.contains("profile data") && m.contains("peakPicking")),
+        "{error}"
+    );
+}

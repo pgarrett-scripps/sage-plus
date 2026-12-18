@@ -62,24 +62,22 @@ pub fn read(
             error
         );
     }
-    let profile = spectra
-        .iter()
-        .filter(|s| s.ms_level > 1 && s.representation == Representation::Profile)
-        .count();
-    if profile > 0 {
-        log::warn!(
-            "{} MSn spectra in {} are profile data; Sage searches peaks as given, so \
-             centroid the file first (msconvert --filter \"peakPicking vendor\") for a \
-             meaningful search",
-            profile,
-            path.display()
-        );
-    }
     Ok(VendorRead {
         spectra,
         unreadable,
         report: run.read_report(),
     })
+}
+
+/// The MSn spectra of a read that are profile data. Sage searches centroided
+/// MSn spectra only (a profile MS2 spectrum stops the search), and
+/// rawbridge's adapters return what the vendor file stores, as msconvert does
+/// without `peakPicking`.
+pub fn profile_msn(spectra: &[RawSpectrum]) -> usize {
+    spectra
+        .iter()
+        .filter(|s| s.ms_level > 1 && s.representation == Representation::Profile)
+        .count()
 }
 
 /// A rawbridge spectrum as a Sage spectrum.

@@ -192,6 +192,14 @@ fn read_vendor(
     }
     let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
     let read = crate::vendor::read(&path, file_id, requires_ms1)?;
+    let profile = crate::vendor::profile_msn(&read.spectra);
+    if profile > 0 {
+        return Err(Error::Unsupported(format!(
+            "{profile} MS2 spectra in `{url}` are profile data, and Sage searches centroided \
+             spectra only; centroid the file first (msconvert --filter \"peakPicking vendor \
+             msLevel=2-\") and search the mzML"
+        )));
+    }
     Ok((
         read.spectra,
         ReadOutcome {
