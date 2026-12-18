@@ -3050,6 +3050,62 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
 /// by (file, apex retention time, intensity), and those credited to more
 /// than one peptide. `None` without the columns.
 fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFeatures> {
+    use std::hash::{Hash, Hasher};
+    let hash = |value: &dyn Fn(&mut std::hash::DefaultHasher)| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        value(&mut hasher);
+        hasher.finish()
+    };
+    let key_hash = |file: &str, apex: f64, intensity: f64| {
+        hash(&|h| (file, apex.to_bits(), intensity.to_bits()).hash(h))
+    };
+    // First pass: 16 bytes per quantified target feature (its key's hash and
+    // its peptide's), never the text, so a large multi-file LFQ table does
+    // not have to fit in memory.
+    let mut pairs = Vec::new();
+    each_lfq_feature(reader, &mut |peptide, file, apex, intensity| {
+        pairs.push((key_hash(file, apex, intensity), hash(&|h| peptide.hash(h))));
+    })?;
+    pairs.sort_unstable();
+    pairs.dedup();
+    let mut features = 0;
+    let mut colliding = std::collections::HashSet::new();
+    for run in pairs.chunk_by(|a, b| a.0 == b.0) {
+        features += 1;
+        if run.len() > 1 {
+            colliding.insert(run[0].0);
+        }
+    }
+    drop(pairs);
+    // Second pass: the text of the shared features only.
+    let mut shared: BTreeMap<(String, u64, u64), std::collections::BTreeSet<String>> =
+        BTreeMap::new();
+    if !colliding.is_empty() {
+        each_lfq_feature(reader, &mut |peptide, file, apex, intensity| {
+            if colliding.contains(&key_hash(file, apex, intensity)) {
+                shared
+                    .entry((file.to_string(), apex.to_bits(), intensity.to_bits()))
+                    .or_default()
+                    .insert(peptide.to_string());
+            }
+        })?;
+    }
+    Some(LfqFeatures {
+        features,
+        shared: shared
+            .into_iter()
+            .filter(|(_, peptides)| peptides.len() > 1)
+            .map(|((file, _, _), peptides)| (file, peptides.into_iter().collect()))
+            .collect(),
+    })
+}
+
+/// Calls `visit` with (peptide, file, apex_rt, intensity) for each
+/// quantified target row of `lfq.parquet`; `None` when it lacks a column.
+fn each_lfq_feature(
+    reader: &dyn parquet::file::reader::FileReader,
+    visit: &mut dyn FnMut(&str, &str, f64, f64),
+) -> Option<()> {
     use parquet::record::Field;
     const COLUMNS: [&str; 5] = ["peptide", "filename", "apex_rt", "intensity", "is_decoy"];
     let schema = reader.metadata().file_metadata().schema();
@@ -3066,8 +3122,6 @@ fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFea
         .with_fields(fields)
         .build()
         .ok()?;
-    let mut features: BTreeMap<(String, u64, u64), std::collections::BTreeSet<String>> =
-        BTreeMap::new();
     for row in reader.get_row_iter(Some(projection)).ok()? {
         let row = row.ok()?;
         let (mut peptide, mut file, mut apex, mut intensity, mut decoy) =
@@ -3080,8 +3134,8 @@ fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFea
                 _ => None,
             };
             match (name.as_str(), value) {
-                ("peptide", Field::Str(text)) => peptide = Some(text.clone()),
-                ("filename", Field::Str(text)) => file = Some(text.clone()),
+                ("peptide", Field::Str(text)) => peptide = Some(text),
+                ("filename", Field::Str(text)) => file = Some(text),
                 ("apex_rt", _) => apex = number.unwrap_or(f64::NAN),
                 ("intensity", _) => intensity = number.unwrap_or(0.0),
                 ("is_decoy", _) => decoy = number.is_some_and(|n| n != 0.0),
@@ -3094,19 +3148,9 @@ fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFea
         if decoy || intensity.is_nan() || intensity <= 0.0 || !apex.is_finite() {
             continue;
         }
-        features
-            .entry((file, apex.to_bits(), intensity.to_bits()))
-            .or_default()
-            .insert(peptide);
+        visit(peptide, file, apex, intensity);
     }
-    Some(LfqFeatures {
-        features: features.len(),
-        shared: features
-            .into_iter()
-            .filter(|(_, peptides)| peptides.len() > 1)
-            .map(|((file, _, _), peptides)| (file, peptides.into_iter().collect()))
-            .collect(),
-    })
+    Some(())
 }
 
 /// Whether a spectrum id is a Bruker TDF native id (`frame=...`), as

@@ -1681,6 +1681,7 @@ fn one_lfq_feature_credited_to_two_peptides_is_reported() {
     let lfq = read.lfq_features.clone().unwrap();
     assert_eq!(lfq.shared.len(), 12);
     assert_eq!(lfq.shared[0].0, "a.mzML");
+    assert!(lfq.shared.iter().all(|(_, peptides)| peptides.len() == 2));
     let found = codes(&run(&read), "SP-QNT-004");
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].severity, Severity::Info);
