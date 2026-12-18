@@ -228,3 +228,69 @@ fn an_mzmlb_ms1_spectrum_without_a_mobility_array_has_none() -> io::Result<()> {
     assert_eq!(spectra[0].mobility, None);
     Ok(())
 }
+
+/// An MS2 spectrum whose scan carries `param` (a mobility-like value).
+fn ms2_with_scan_param(id: &str, param: Option<mzdata::params::Param>) -> MzDataRawSpectrum {
+    let mut spectrum = written_spectrum(id, 2, 1.0, 300.0);
+    if let Some(param) = param {
+        spectrum.description.acquisition.scans[0]
+            .params_mut()
+            .push(param);
+    }
+    spectrum
+}
+
+fn mobility_param(accession: u32, value: f64) -> mzdata::params::Param {
+    mzdata::params::Param::builder()
+        .name("mobility")
+        .value(value)
+        .curie(mzdata::params::CURIE {
+            controlled_vocabulary: mzdata::params::ControlledVocabulary::MS,
+            accession,
+        })
+        .build()
+}
+
+#[test]
+fn only_inverse_reduced_mobility_is_read_as_ion_mobility() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("mobility.mzMLb");
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(&path).create()?;
+    // 1/K0, FAIMS compensation voltage (V), drift time (ms).
+    writer.write(&ms2_with_scan_param(
+        "scan=1",
+        Some(mobility_param(1002815, 0.95)),
+    ))?;
+    writer.write(&ms2_with_scan_param(
+        "scan=2",
+        Some(mobility_param(1001581, -45.0)),
+    ))?;
+    writer.write(&ms2_with_scan_param(
+        "scan=3",
+        Some(mobility_param(1002476, 21.5)),
+    ))?;
+    writer.close().map_err(io::Error::from)?;
+    let spectra = MzMLbReader::with_file_id(0).parse(&path)?;
+    let mobility = |n: usize| spectra[n].precursors[0].inverse_ion_mobility;
+    assert_eq!(mobility(0), Some(0.95));
+    assert_eq!(mobility(1), None);
+    assert_eq!(mobility(2), None);
+    Ok(())
+}
+
+#[test]
+fn an_arrayless_empty_spectrum_is_kept_empty() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("empty.mzMLb");
+    let mut empty = written_spectrum("scan=1", 2, 1.0, 300.0);
+    empty.arrays = BinaryArrayMap::default();
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(&path).create()?;
+    writer.write(&empty)?;
+    writer.write(&written_spectrum("scan=2", 2, 2.0, 400.0))?;
+    writer.close().map_err(io::Error::from)?;
+    let spectra = MzMLbReader::with_file_id(0).parse(&path)?;
+    assert_eq!(spectra.len(), 2);
+    assert!(spectra[0].mz.is_empty() && spectra[0].intensity.is_empty());
+    assert_eq!(spectra[1].mz.len(), 2);
+    Ok(())
+}

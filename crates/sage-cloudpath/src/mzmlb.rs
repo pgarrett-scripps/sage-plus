@@ -4,8 +4,7 @@ use std::path::Path;
 use mzdata::io::{DetailLevel, MzMLbReader as MzMLbReaderImpl};
 use mzdata::params::ParamValue;
 use mzdata::prelude::{
-    IonMobilityMeasure, MSDataFileMetadata, ParamDescribed, PrecursorSelection, SpectrumLike,
-    SpectrumSource,
+    MSDataFileMetadata, ParamDescribed, PrecursorSelection, SpectrumLike, SpectrumSource,
 };
 use mzdata::spectrum::{MultiLayerSpectrum, RawSpectrum as MzDataSpectrum, SignalContinuity};
 use sage_core::mass::Tolerance;
@@ -128,7 +127,10 @@ impl MzMLbReader {
                 .first_scan()
                 .map(|scan| scan.injection_time)
                 .unwrap_or_default();
-            let scan_mobility = spectrum.ion_mobility().map(|value| value as f32);
+            let scan_mobility = spectrum
+                .acquisition()
+                .first_scan()
+                .and_then(inverse_reduced_mobility);
             let scan = spectrum.acquisition().first_scan();
             let (ms1_scan, scan_window) = ms1_scan_and_window(&spectrum);
             let activation = spectrum
@@ -169,10 +171,7 @@ impl MzMLbReader {
                             charge: ion.charge.and_then(|charge| u8::try_from(charge).ok()),
                             spectrum_ref: spectrum_ref.clone(),
                             isolation_window: isolation_window(ion.mz as f32),
-                            inverse_ion_mobility: ion
-                                .ion_mobility()
-                                .map(|value| value as f32)
-                                .or(scan_mobility),
+                            inverse_ion_mobility: inverse_reduced_mobility(ion).or(scan_mobility),
                             isolation_target: (window.target > 0.0).then_some(window.target),
                         })
                         .collect::<Vec<_>>();
@@ -191,12 +190,30 @@ impl MzMLbReader {
                 })
                 .collect();
             let raw: MzDataSpectrum = spectrum.into();
+            // An empty spectrum may be written without arrays; mzdata's
+            // accessors panic on a missing array, so read them fallibly.
+            let mz = raw
+                .arrays
+                .mzs()
+                .map(|values| values.iter().map(|&value| value as f32).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let intensity = raw
+                .arrays
+                .intensities()
+                .map(|values| values.to_vec())
+                .unwrap_or_default();
+            if mz.len() != intensity.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("spectrum {id}: its m/z and intensity arrays differ in length"),
+                ));
+            }
             let fragment_charges = raw
                 .arrays
                 .charges()
                 .ok()
-                .and_then(|charges| normalize_fragment_charges(&charges, raw.mzs().len(), &id));
-            let mobility = ms1_mobility(&raw.arrays, ms_level, raw.mzs().len(), &id)?;
+                .and_then(|charges| normalize_fragment_charges(&charges, mz.len(), &id));
+            let mobility = ms1_mobility(&raw.arrays, ms_level, mz.len(), &id)?;
 
             Ok(RawSpectrum {
                 file_id: self.file_id,
@@ -207,8 +224,8 @@ impl MzMLbReader {
                 scan_start_time,
                 ion_injection_time,
                 total_ion_current,
-                mz: raw.mzs().iter().map(|value| *value as f32).collect(),
-                intensity: raw.intensities().to_vec(),
+                mz,
+                intensity,
                 fragment_charges,
                 mobility,
                 acquisition,
@@ -222,25 +239,42 @@ impl MzMLbReader {
         // only MS2 reads each spectrum's metadata first, through the index,
         // and the arrays only for a spectrum that is not MS1. Without an index
         // there is nothing to seek to, and every spectrum is read whole.
+        // A spectrum that fails to read is an error, not the end of the
+        // file: a damaged file must not pass as a complete, shorter one.
+        let unreadable = |index: usize| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}: spectrum {index} could not be read; the file is damaged or truncated",
+                    path.as_ref().display()
+                ),
+            )
+        };
         if self.decode_ms1 || reader.get_index().is_empty() {
-            return reader.map(convert).collect();
+            let indexed = reader.len();
+            let spectra = reader.map(convert).collect::<io::Result<Vec<_>>>()?;
+            if indexed > 0 && spectra.len() < indexed {
+                return Err(unreadable(spectra.len()));
+            }
+            return Ok(spectra);
         }
         let mut spectra = Vec::with_capacity(reader.len());
         let mut undecoded_ms1 = 0usize;
         for index in 0..reader.len() {
             reader.set_detail_level(DetailLevel::MetadataOnly);
-            let Some(metadata) = reader.get_spectrum_by_index(index) else {
-                continue;
-            };
+            let metadata = reader
+                .get_spectrum_by_index(index)
+                .ok_or_else(|| unreadable(index))?;
             if metadata.ms_level() == 1 {
                 spectra.push(self.undecoded(metadata, &analyzers));
                 undecoded_ms1 += 1;
                 continue;
             }
             reader.set_detail_level(DetailLevel::Full);
-            if let Some(spectrum) = reader.get_spectrum_by_index(index) {
-                spectra.push(convert(spectrum)?);
-            }
+            let spectrum = reader
+                .get_spectrum_by_index(index)
+                .ok_or_else(|| unreadable(index))?;
+            spectra.push(convert(spectrum)?);
         }
         if undecoded_ms1 > 0 {
             log::debug!(
@@ -328,6 +362,14 @@ fn ms1_scan_and_window(spectrum: &MultiLayerSpectrum) -> (Ms1Scan, Option<(f32, 
         .or_else(|| filter.as_deref().and_then(thermo_filter_scan_window))
         .filter(|(lo, hi)| lo < hi);
     (mode, window)
+}
+
+/// The inverse reduced ion mobility (1/K0, `MS:1002815`) of a scan or
+/// selected ion. Drift time (ms) and FAIMS or SelexION compensation voltage
+/// (V), which mzdata also calls ion mobility, are other quantities.
+fn inverse_reduced_mobility(item: &impl ParamDescribed) -> Option<f32> {
+    item.get_param_by_curie(&mzdata::curie!(MS:1002815))
+        .and_then(|param| param.to_f32().ok())
 }
 
 #[cfg(test)]
