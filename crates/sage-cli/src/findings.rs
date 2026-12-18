@@ -316,6 +316,7 @@ const CHECKS: &[&str] = &[
     "SP-ID-002",
     "SP-MASS-005",
     "SP-MASS-006",
+    "SP-ID-007",
     "SP-ID-008",
     "SP-ID-009",
     "SP-IO-006",
@@ -363,6 +364,10 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-ID-007 and SP-QNT-007: judged MS2 spectra a file needs.
+const ISOLATION_MIN_MS2: u64 = 500;
+/// SP-ID-007: the share of MS2 spectra below 75% purity reported.
+const ID007_SHARE_PCT: f64 = 30.0;
 /// SP-QNT-004: shared LFQ features needed before they are reported.
 const QNT004_MIN_SHARED: usize = 10;
 /// SP-DB-005: proteins a species needs before it is judged.
@@ -600,6 +605,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-ID-002" => checker.low_identification(),
             "SP-MASS-005" => checker.fragment_tolerance_fits_analyzer(),
             "SP-MASS-006" => checker.mass_drift(),
+            "SP-ID-007" => checker.chimeras_not_searched(),
             "SP-ID-008" => checker.rows_are_not_identifications(),
             "SP-ID-009" => checker.search_space(),
             "SP-IO-006" => checker.mobility_not_used(),
@@ -2066,6 +2072,76 @@ impl Checker<'_> {
             requires_rerun: false,
             docs: docs("SP-QNT-004"),
         });
+        Ok(())
+    }
+
+    /// The files' isolation purity from `qc.acquisition`, as (file, MS2
+    /// judged, below 75%, below 50%); an error when none was recorded.
+    fn isolation(&self) -> Result<Vec<(String, u64, f64, f64)>, String> {
+        let files = self
+            .sources
+            .summary
+            .pointer("/qc/acquisition/files")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "run-summary.json does not record the acquisition".to_string())?;
+        let judged = files
+            .iter()
+            .filter_map(|entry| {
+                let isolation = entry.get("isolation")?;
+                Some((
+                    entry.get("file")?.as_str()?.to_string(),
+                    isolation.get("ms2_judged")?.as_u64()?,
+                    isolation.get("ms2_below_75_pct")?.as_f64()?,
+                    isolation.get("ms2_below_50_pct")?.as_f64()?,
+                ))
+            })
+            .collect::<Vec<_>>();
+        if judged.is_empty() {
+            return Err("no file's isolation purity was measured (no decoded MS1 from an accurate analyzer without ion mobility)".into());
+        }
+        Ok(judged)
+    }
+
+    /// SP-ID-007: co-isolated precursors left unsearched. With `chimera`
+    /// off, a file where [`ID007_SHARE_PCT`] or more of its judged MS2
+    /// spectra have an isolation purity below 75% (another ion carries a
+    /// quarter of the window) is reported, with a patch to search a second
+    /// peptide. Needs [`ISOLATION_MIN_MS2`] judged spectra.
+    fn chimeras_not_searched(&mut self) -> Outcome {
+        let chimera = config(&self.sources.summary)
+            .and_then(|config| config.get("chimera"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let files = self.isolation()?;
+        if chimera {
+            return Ok(());
+        }
+        for (file, judged, below_75, _) in files {
+            if judged < ISOLATION_MIN_MS2 || below_75 < ID007_SHARE_PCT {
+                continue;
+            }
+            let file_id = self
+                .sources
+                .qc
+                .as_ref()
+                .and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-ID-007".into(),
+                title: "Co-isolated precursors were not searched".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{file}: in {below_75:.0}% of its {judged} judged MS2 spectra another ion carries at least a quarter of the isolation window's MS1 intensity, so many spectra hold fragments of two peptides; with chimera off only one is searched per spectrum"
+                ),
+                scope: file_scope(&file, file_id),
+                measured: measured("ms2_below_75_pct_purity", below_75, "%"),
+                threshold: threshold(">=", ID007_SHARE_PCT, "convention: a third of the spectra co-isolated; not cut from data"),
+                confidence: None,
+                evidence: vec![pointer_evidence("/qc/acquisition/files")],
+                suggested_change: vec![json!({"op": "replace", "path": "/chimera", "value": true})],
+                requires_rerun: true,
+                docs: docs("SP-ID-007"),
+            });
+        }
         Ok(())
     }
 

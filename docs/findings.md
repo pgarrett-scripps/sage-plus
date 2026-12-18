@@ -266,8 +266,22 @@ no confidence. Evidence: the results table (`rt`, `precursor_ppm`) for the file.
 `mass_recalibration` `"off"`, the patch sets `"linear"`, which corrects the error over retention
 time; a rerun.
 
-### SP-ID-008
+### SP-ID-007
 
+**Co-isolated precursors were not searched.** With `chimera` off, a file is reported when 30% or
+more of its judged MS2 spectra have an isolation purity below 75%: another ion carries at least a
+quarter of the MS1 intensity in the isolation window, so the spectrum holds fragments of two
+peptides and only one is searched. Purity is measured when the file is read and recorded in
+`run-summary.json` `qc.acquisition.files[].isolation`: for each MS2 spectrum with a charge and an
+isolation window (centred on the precursor m/z), the intensity of the precursor's isotopes (-1 to
++4, within 20 ppm) over all MS1 intensity in the window, in the MS1 spectrum before it; the
+monoisotopic peak must be present. Only MS1 from an Orbitrap, Astral or TOF analyzer without ion
+mobility is used (an ion trap does not resolve the isotopes; MS1 summed over mobility is not what
+was isolated), so timsTOF `.d` runs are not judged. Needs 500 judged MS2 spectra per file; skipped
+when no file's purity was measured. Conventions: `info`, no confidence. Evidence:
+`/qc/acquisition/files`. Fix: `chimera: true`; a rerun.
+
+### SP-ID-008
 **Rows of the results table are not identifications.** `results.sage.parquet` (or `.tsv`) holds
 every reported PSM: all ranks (`report_psms`), targets and decoys, at any q-value. Counting its
 rows overstates the identifications, often several-fold. Fires when the table holds more rows

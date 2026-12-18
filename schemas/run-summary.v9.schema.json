@@ -618,6 +618,31 @@
                       "type": "integer",
                       "minimum": 0
                     }
+                  },
+                  "isolation": {
+                    "type": "object",
+                    "description": "Precursor isolation purity: the share of the MS1 intensity inside each MS2 isolation window that belongs to the precursor's own isotopes, in the MS1 spectrum before it. Absent when no MS2 spectrum could be judged (no decoded MS1, an ion-trap or ion-mobility MS1, no charge or isolation window).",
+                    "properties": {
+                      "ms2_judged": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "median_purity_pct": {
+                        "type": "number"
+                      },
+                      "ms2_below_75_pct": {
+                        "type": "number"
+                      },
+                      "ms2_below_50_pct": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "ms2_judged",
+                      "median_purity_pct",
+                      "ms2_below_75_pct",
+                      "ms2_below_50_pct"
+                    ]
                   }
                 },
                 "required": [

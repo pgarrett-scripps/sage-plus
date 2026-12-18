@@ -65,6 +65,118 @@ pub struct FileQc {
     pub scan_ms: u128,
     /// Narrow MS1 scans (SIM, zoom) left out before the scan.
     pub excluded_ms1: super::narrow_ms1::ExcludedMs1,
+    /// Precursor isolation purity; `None` when no MS2 spectrum could be
+    /// judged.
+    pub isolation: Option<IsolationStats>,
+}
+
+/// Precursor isolation purity of one file's MS2 spectra: the share of the
+/// MS1 intensity inside each isolation window that belongs to the
+/// precursor's own isotopes, in the MS1 spectrum before it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct IsolationStats {
+    /// MS2 spectra judged: with a charge, an isolation window and the
+    /// precursor's peaks in the preceding MS1 spectrum.
+    pub ms2_judged: usize,
+    pub median_purity_pct: f64,
+    /// Percent of the judged MS2 spectra whose purity is below 75% (another
+    /// ion carries a quarter of the window) and below 50%.
+    pub ms2_below_75_pct: f64,
+    pub ms2_below_50_pct: f64,
+}
+
+/// Peaks within this many ppm of a precursor isotope belong to it.
+const PURITY_PEAK_PPM: f64 = 20.0;
+
+/// Isolation purity of a file's MS2 spectra, each against the MS1 spectrum
+/// before it in acquisition order. Judged only where that MS1 spectrum was
+/// recorded by an accurate analyzer (Orbitrap, Astral, TOF; an ion trap
+/// does not resolve the isotopes) and carries no ion mobility (summed over
+/// mobility, it is not what was isolated). The window is centred on the
+/// precursor m/z. `None` when no MS2 spectrum could be judged.
+pub fn isolation_purity(spectra: &[RawSpectrum]) -> Option<IsolationStats> {
+    use sage_core::mass::Tolerance;
+    use sage_core::spectrum::MassAnalyzer;
+    let mut last_ms1: Option<&RawSpectrum> = None;
+    let mut purities = Vec::new();
+    for spectrum in spectra {
+        if spectrum.ms_level == 1 {
+            if !spectrum.metadata_only && !spectrum.mz.is_empty() {
+                last_ms1 = Some(spectrum);
+            }
+            continue;
+        }
+        if spectrum.ms_level != 2 {
+            continue;
+        }
+        let Some(ms1) = last_ms1 else {
+            continue;
+        };
+        if ms1.mobility.is_some()
+            || !matches!(
+                ms1.acquisition.analyzer,
+                MassAnalyzer::Orbitrap | MassAnalyzer::Astral | MassAnalyzer::Tof
+            )
+        {
+            continue;
+        }
+        let Some(precursor) = spectrum.precursors.first() else {
+            continue;
+        };
+        let (Some(charge), Some(window)) = (precursor.charge, precursor.isolation_window) else {
+            continue;
+        };
+        if charge == 0 {
+            continue;
+        }
+        let mz = f64::from(precursor.mz);
+        let (lo, hi) = match window {
+            Tolerance::Da(lo, hi) => (mz + f64::from(lo), mz + f64::from(hi)),
+            Tolerance::Ppm(lo, hi) => (
+                mz * (1.0 + f64::from(lo) * 1e-6),
+                mz * (1.0 + f64::from(hi) * 1e-6),
+            ),
+            Tolerance::Pct(..) => continue,
+        };
+        let start = ms1.mz.partition_point(|&peak| f64::from(peak) < lo);
+        let (mut total, mut own, mut monoisotopic) = (0.0, 0.0, false);
+        for (&peak, &intensity) in ms1.mz[start..].iter().zip(&ms1.intensity[start..]) {
+            let peak = f64::from(peak);
+            if peak > hi {
+                break;
+            }
+            let intensity = f64::from(intensity);
+            total += intensity;
+            let isotope = (-1..=4).find(|&k| {
+                let expected = mz + f64::from(k) * 1.003355 / f64::from(charge);
+                (peak - expected).abs() <= expected * PURITY_PEAK_PPM * 1e-6
+            });
+            if let Some(k) = isotope {
+                own += intensity;
+                monoisotopic |= k == 0;
+            }
+        }
+        if monoisotopic && total > 0.0 {
+            purities.push(100.0 * own / total);
+        }
+    }
+    if purities.is_empty() {
+        return None;
+    }
+    purities.sort_by(f64::total_cmp);
+    let n = purities.len() as f64;
+    let below = |cut: f64| 100.0 * purities.iter().filter(|&&p| p < cut).count() as f64 / n;
+    let median = if purities.len() % 2 == 1 {
+        purities[purities.len() / 2]
+    } else {
+        (purities[purities.len() / 2 - 1] + purities[purities.len() / 2]) / 2.0
+    };
+    Some(IsolationStats {
+        ms2_judged: purities.len(),
+        median_purity_pct: median,
+        ms2_below_75_pct: below(75.0),
+        ms2_below_50_pct: below(50.0),
+    })
 }
 
 /// What one file acquired, counted once when the file is read. The
@@ -225,6 +337,11 @@ pub struct AcquisitionFileStats {
     /// MS2 spectra (MS level 2 exactly) by the analyzer that recorded them:
     /// `orbitrap`, `astral`, `tof`, `ion_trap`, `other`, `unknown`.
     pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
+    /// Precursor isolation purity; absent when no MS2 spectrum could be
+    /// judged (no decoded MS1, an ion-trap or ion-mobility MS1, no charge or
+    /// isolation window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<IsolationStats>,
 }
 
 /// Charge-state shares, peak width and quantification counts per file.
@@ -587,6 +704,7 @@ impl Runner {
             polymers,
             diagnostic_ions,
             census: census(spectra),
+            isolation: isolation_purity(spectra),
             scan_ms: start.elapsed().as_millis(),
             excluded_ms1,
         };
@@ -605,9 +723,11 @@ impl Runner {
             .iter()
             .enumerate()
             .filter_map(|(file_id, file)| {
+                let qc = file_qc.get(&file_id)?;
                 Some(AcquisitionFileStats {
                     file: file.clone(),
-                    ms2_by_analyzer: file_qc.get(&file_id)?.census.ms2_by_analyzer.clone(),
+                    ms2_by_analyzer: qc.census.ms2_by_analyzer.clone(),
+                    isolation: qc.isolation.clone(),
                 })
             })
             .collect::<Vec<_>>();

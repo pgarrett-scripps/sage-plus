@@ -839,7 +839,71 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
     let block = serde_json::to_value(AcquisitionFileStats {
         file: "a.raw".into(),
         ms2_by_analyzer: [(MassAnalyzer::IonTrap, 3)].into_iter().collect(),
+        isolation: None,
     })
     .unwrap();
     assert_eq!(block["ms2_by_analyzer"]["ion_trap"], 3);
+    // No isolation purity: no key, as before it existed.
+    assert!(block.get("isolation").is_none());
+}
+
+#[test]
+fn isolation_purity_is_the_precursor_share_of_its_window() {
+    use sage_core::mass::Tolerance;
+    use sage_core::spectrum::{AcquisitionGroup, MassAnalyzer, Precursor};
+    let ms1 = |analyzer: MassAnalyzer, mobility: bool| RawSpectrum {
+        ms_level: 1,
+        acquisition: AcquisitionGroup {
+            analyzer,
+            ..Default::default()
+        },
+        // A 2+ precursor at 500.0 with another ion at 500.30 (120) inside
+        // its +-1 window, which holds two of its isotopes (160; the third,
+        // 501.0034, is outside): 160 / 280. A lone 2+ precursor at 700.0.
+        // Another ion at 800.4, inside the window of an 800.0 precursor
+        // the MS1 does not show.
+        mz: vec![500.0, 500.3, 500.5017, 501.0034, 700.0, 700.5017, 800.4],
+        intensity: vec![100.0, 120.0, 60.0, 20.0, 50.0, 30.0, 10.0],
+        mobility: mobility.then(|| vec![1.0; 7]),
+        ..Default::default()
+    };
+    let ms2 = |mz: f32, charge: Option<u8>| RawSpectrum {
+        ms_level: 2,
+        precursors: vec![Precursor {
+            mz,
+            charge,
+            isolation_window: Some(Tolerance::Da(-1.0, 1.0)),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let spectra = |analyzer, mobility| {
+        vec![
+            ms1(analyzer, mobility),
+            ms2(500.0, Some(2)),
+            ms2(700.0, Some(2)),
+            // Not in the MS1, and no charge: not judged.
+            ms2(800.0, Some(2)),
+            ms2(500.0, None),
+        ]
+    };
+    let stats = isolation_purity(&spectra(MassAnalyzer::Orbitrap, false)).unwrap();
+    assert_eq!(stats.ms2_judged, 2);
+    // Purities 57.1% and 100%.
+    assert!(
+        (stats.median_purity_pct - (100.0 * 160.0 / 280.0 + 100.0) / 2.0).abs() < 0.01,
+        "{stats:?}"
+    );
+    assert_eq!(stats.ms2_below_75_pct, 50.0);
+    assert_eq!(stats.ms2_below_50_pct, 0.0);
+    // An ion-trap MS1 cannot resolve the isotopes; MS1 summed over ion
+    // mobility is not what was isolated. Neither is judged.
+    assert_eq!(
+        isolation_purity(&spectra(MassAnalyzer::IonTrap, false)),
+        None
+    );
+    assert_eq!(
+        isolation_purity(&spectra(MassAnalyzer::Orbitrap, true)),
+        None
+    );
 }

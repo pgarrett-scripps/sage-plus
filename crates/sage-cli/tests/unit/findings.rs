@@ -24,8 +24,14 @@ fn summary() -> Value {
             "total": {"decoy_peptides": 400}
         },
         "acquisition": {"files": [
-            {"file": "a.mzML", "ms2_by_analyzer": {"orbitrap": 20000}},
-            {"file": "b.mzML", "ms2_by_analyzer": {"orbitrap": 21000}}
+            {"file": "a.mzML", "ms2_by_analyzer": {"orbitrap": 20000}, "isolation": {
+                "ms2_judged": 18000, "median_purity_pct": 92.0,
+                "ms2_below_75_pct": 12.0, "ms2_below_50_pct": 4.0
+            }},
+            {"file": "b.mzML", "ms2_by_analyzer": {"orbitrap": 21000}, "isolation": {
+                "ms2_judged": 19000, "median_purity_pct": 91.0,
+                "ms2_below_75_pct": 13.0, "ms2_below_50_pct": 4.5
+            }}
         ]}},
         "provenance": {"metadata": {"config": {
             "precursor_tol": {"ppm": [-10.0, 10.0]},
@@ -1662,4 +1668,37 @@ fn one_lfq_feature_credited_to_two_peptides_is_reported() {
         shared: lfq.shared[..9].to_vec(),
     });
     assert!(codes(&run(&sources), "SP-QNT-004").is_empty());
+}
+
+/// Isolation purity for b.mzML in the summary's `qc.acquisition`.
+fn with_isolation(sources: &mut Sources, judged: u64, below_75: f64, below_50: f64) {
+    sources.summary["qc"]["acquisition"]["files"][1]["isolation"] = json!({
+        "ms2_judged": judged, "median_purity_pct": 70.0,
+        "ms2_below_75_pct": below_75, "ms2_below_50_pct": below_50
+    });
+}
+
+#[test]
+fn co_isolated_precursors_left_unsearched_are_reported() {
+    let mut sources = sources();
+    assert!(codes(&run(&sources), "SP-ID-007").is_empty());
+    with_isolation(&mut sources, 20000, 55.0, 30.0);
+    let found = codes(&run(&sources), "SP-ID-007");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 55.0);
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/chimera", "value": true})]
+    );
+    // Searched for a second peptide already: nothing to suggest.
+    sources.summary["provenance"]["metadata"]["config"]["chimera"] = json!(true);
+    assert!(codes(&run(&sources), "SP-ID-007").is_empty());
+    sources.summary["provenance"]["metadata"]["config"]["chimera"] = json!(false);
+    // Below the share, or too few spectra judged: no finding.
+    with_isolation(&mut sources, 20000, 25.0, 10.0);
+    assert!(codes(&run(&sources), "SP-ID-007").is_empty());
+    with_isolation(&mut sources, 400, 55.0, 30.0);
+    assert!(codes(&run(&sources), "SP-ID-007").is_empty());
 }
