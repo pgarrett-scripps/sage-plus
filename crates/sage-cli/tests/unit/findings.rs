@@ -62,9 +62,14 @@ fn sources() -> Sources {
     }
 }
 
-/// A deterministic spread in -1..1, for synthetic mass errors.
+/// A deterministic, roughly normal spread (sd about 0.6) for synthetic
+/// mass errors: the mean of four scrambled uniforms in -1..1.
 fn jitter(n: usize) -> f64 {
-    ((n * 7919 % 1000) as f64 / 500.0) - 1.0
+    [7919usize, 104_729, 1_299_709, 15_485_863]
+        .iter()
+        .map(|prime| (((n + 1) * prime % 997) as f64 / 498.5) - 1.0)
+        .sum::<f64>()
+        / 2.0
 }
 
 /// 400 confident PSMs in each of a.mzML and b.mzML over 60 minutes, with
@@ -72,10 +77,16 @@ fn jitter(n: usize) -> f64 {
 fn clean_psms() -> Vec<Psm> {
     let mut psms = Vec::new();
     for file in ["a.mzML", "b.mzML"] {
-        for n in 0..400 {
+        for n in 0..400usize {
+            // Every fourth PSM carries an oxidized M, from the same errors.
+            let peptide = if n.is_multiple_of(4) {
+                format!("PEPM[+15.9949]TIDE{}K", n % 50)
+            } else {
+                format!("PEPTIDE{}K", n % 50)
+            };
             psms.push(Psm {
                 file: file.into(),
-                peptide: format!("PEPTIDE{}K", n % 50),
+                peptide,
                 stripped: format!("PEPTIDE{}K", n % 50),
                 proteins: format!("sp|P{:05}|PROT{}_HUMAN", n % 200, n % 200),
                 rt: n as f64 * 60.0 / 400.0,
@@ -1264,4 +1275,120 @@ fn a_precursor_mass_error_that_drifts_within_a_file_is_reported() {
         .checks_skipped
         .iter()
         .any(|skip| skip.code == "SP-MASS-006"));
+}
+
+#[test]
+fn a_modification_whose_mass_errors_shift_or_split_is_reported() {
+    let mut sources = self::sources();
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
+    // Oxidized M shifted by +2.5 ppm against the unmodified PSMs (spread
+    // floored at 1 ppm).
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.peptide.contains("[+15.9949]") {
+            psm.precursor_ppm += 2.5;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MOD-009");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info);
+    assert!(
+        found[0].message.contains("M[+15.9949]"),
+        "{}",
+        found[0].message
+    );
+    assert!(found[0].message.contains("shifted"), "{}", found[0].message);
+    let shift = found[0].measured.as_ref().unwrap().value;
+    assert!((2.0..3.0).contains(&shift), "{shift}");
+
+    // Deamidated N: half its PSMs sit 0.0193 Da low, as when a 13C isotope
+    // peak was picked for a deamidated peptide.
+    let mut sources = self::sources();
+    let mut n = 0usize;
+    for psm in sources.psms.as_mut().unwrap() {
+        if !psm.peptide.contains('[') && psm.file == "a.mzML" && n < 160 {
+            psm.peptide = format!("PEPN[+0.9840]TIDE{n}K");
+            if n.is_multiple_of(2) {
+                psm.precursor_ppm -= 0.019335 / psm.expmass * 1e6;
+            }
+            n += 1;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MOD-009");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let message = &found[0].message;
+    assert!(message.contains("N[+0.9840]"), "{message}");
+    assert!(message.contains("two populations"), "{message}");
+    assert!(message.contains("consistent with"), "{message}");
+    assert!(message.contains("deamidation"), "{message}");
+    assert!(!message.contains("sulfation"), "{message}");
+
+    // Fewer than 50 PSMs of a modification: not judged.
+    let mut sources = self::sources();
+    let mut n = 0;
+    for psm in sources.psms.as_mut().unwrap() {
+        if !psm.peptide.contains('[') && n < 40 {
+            psm.peptide = format!("PEPK[+114.0429]TIDE{n}K");
+            psm.precursor_ppm += 9.0;
+            n += 1;
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
+    sources.psms = None;
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MOD-009"));
+}
+
+#[test]
+fn modifications_are_read_from_the_peptide_as_written() {
+    assert_eq!(
+        peptide_modifications("[+42.0106]-M[Oxidation]PEPC[+57.0215]K-[-0.9840]"),
+        [
+            ("N-term".to_string(), "+42.0106".to_string()),
+            ("M".to_string(), "Oxidation".to_string()),
+            ("C".to_string(), "+57.0215".to_string()),
+            ("C-term".to_string(), "-0.9840".to_string()),
+        ]
+    );
+    assert!(peptide_modifications("PEPTIDEK").is_empty());
+}
+
+#[test]
+fn files_with_different_offsets_do_not_look_like_two_populations() {
+    let mut sources = sources();
+    // b.mzML sits 8 ppm above a.mzML, modified and unmodified alike.
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            psm.precursor_ppm += 8.0;
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
+}
+
+#[test]
+fn a_second_population_is_reported_only_when_it_is_separate() {
+    // A modification whose PSMs are a narrow core with wide tails at the
+    // same centre: one population, not two.
+    let mut sources = sources();
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.peptide.contains("[+15.9949]") && (psm.expmass as usize).is_multiple_of(3) {
+            psm.precursor_ppm = 0.5 + 6.0 * jitter(psm.expmass as usize);
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
+    // A third of them 4 ppm low: separate, and matching no known confusion.
+    let mut sources = self::sources();
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.peptide.contains("[+15.9949]") && (psm.expmass as usize).is_multiple_of(3) {
+            psm.precursor_ppm -= 4.0;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MOD-009");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].message.contains("matching no known"),
+        "{}",
+        found[0].message
+    );
 }

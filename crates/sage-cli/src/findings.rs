@@ -298,6 +298,7 @@ const CHECKS: &[&str] = &[
     "SP-DB-001",
     "SP-MOD-001",
     "SP-MOD-002",
+    "SP-MOD-009",
     "SP-ID-002",
     "SP-MASS-005",
     "SP-MASS-006",
@@ -346,6 +347,166 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-MOD-009: PSMs a modification, and the unmodified reference, need.
+const MOD009_MIN_PSMS: usize = 50;
+/// SP-MOD-009: the reference spread is at least this, so a very tight run
+/// does not report a trivial shift.
+const MOD009_SPREAD_FLOOR_PPM: f64 = 1.0;
+/// SP-MOD-009: the smallest Da tolerance for matching an explanation.
+const MOD009_MIN_DA_TOLERANCE: f64 = 0.002;
+/// SP-MOD-009: mass differences a second population is checked against.
+const NEAR_ISOBARIC: &[(&str, f64)] = &[
+    ("one 13C isotope", 1.003355),
+    (
+        "deamidation against a 13C isotope peak (0.98402 vs 1.00335 Da)",
+        0.019335,
+    ),
+    (
+        "acetylation against trimethylation, or K against Q",
+        0.036385,
+    ),
+    ("phosphorylation against sulfation", 0.009509),
+];
+
+/// The modifications written in a peptide (`PEPM[+15.9949]K`,
+/// `[+42.0106]-PEP`, `M[Oxidation]`), as (site, label): the residue, or
+/// `N-term`/`C-term`.
+fn peptide_modifications(peptide: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut residue = None;
+    let mut rest = peptide;
+    while let Some(open) = rest.find('[') {
+        let before = &rest[..open];
+        if let Some(last) = before.chars().rev().find(|c| c.is_ascii_uppercase()) {
+            residue = Some(last);
+        }
+        let Some(close) = rest[open..].find(']') else {
+            break;
+        };
+        let label = &rest[open + 1..open + close];
+        let after = &rest[open + close + 1..];
+        // `[mod]-PEP` has no residue before it: the N-terminus.
+        let site = if before.ends_with('-') && after.is_empty() {
+            "C-term".to_string()
+        } else {
+            residue.map(String::from).unwrap_or_else(|| "N-term".into())
+        };
+        found.push((site, label.to_string()));
+        rest = after;
+    }
+    found
+}
+
+/// Robust standard deviation: 1.4826 times the median absolute deviation.
+fn robust_sd(values: &[f64]) -> f64 {
+    let Some(centre) = median(values) else {
+        return 0.0;
+    };
+    median(
+        &values
+            .iter()
+            .map(|v| (v - centre).abs())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or(0.0)
+        * 1.4826
+}
+
+/// A two-component Gaussian mixture: `weight` is the first component's.
+#[derive(Debug, Clone, Copy)]
+struct Mixture {
+    weight: f64,
+    mean1: f64,
+    sd1: f64,
+    mean2: f64,
+    sd2: f64,
+}
+
+/// Two populations, when a two-component Gaussian mixture fits `values`
+/// better than one by BIC 10, the smaller component holds at least 10%,
+/// and the components are separated (Ashman's D above 2).
+fn two_populations(values: &[f64]) -> Option<Mixture> {
+    let n = values.len() as f64;
+    let normal = |x: f64, mean: f64, sd: f64| {
+        (-(x - mean).powi(2) / (2.0 * sd * sd)).exp() / (sd * (2.0 * std::f64::consts::PI).sqrt())
+    };
+    let mean = values.iter().sum::<f64>() / n;
+    let sd = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n)
+        .sqrt()
+        .max(1e-3);
+    let one = values
+        .iter()
+        .map(|&x| normal(x, mean, sd).max(1e-300).ln())
+        .sum::<f64>();
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mut m = Mixture {
+        weight: 0.5,
+        mean1: sorted[sorted.len() / 4],
+        sd1: sd,
+        mean2: sorted[sorted.len() * 3 / 4],
+        sd2: sd,
+    };
+    for _ in 0..200 {
+        let resp = values
+            .iter()
+            .map(|&x| {
+                let a = m.weight * normal(x, m.mean1, m.sd1);
+                let b = (1.0 - m.weight) * normal(x, m.mean2, m.sd2);
+                if a + b > 0.0 {
+                    a / (a + b)
+                } else {
+                    0.5
+                }
+            })
+            .collect::<Vec<_>>();
+        let w1 = resp.iter().sum::<f64>();
+        let w2 = n - w1;
+        if w1 < 1.0 || w2 < 1.0 {
+            return None;
+        }
+        let mean1 = values.iter().zip(&resp).map(|(x, r)| x * r).sum::<f64>() / w1;
+        let mean2 = values
+            .iter()
+            .zip(&resp)
+            .map(|(x, r)| x * (1.0 - r))
+            .sum::<f64>()
+            / w2;
+        let var1 = values
+            .iter()
+            .zip(&resp)
+            .map(|(x, r)| r * (x - mean1).powi(2))
+            .sum::<f64>()
+            / w1;
+        let var2 = values
+            .iter()
+            .zip(&resp)
+            .map(|(x, r)| (1.0 - r) * (x - mean2).powi(2))
+            .sum::<f64>()
+            / w2;
+        m = Mixture {
+            weight: w1 / n,
+            mean1,
+            sd1: var1.sqrt().max(1e-3),
+            mean2,
+            sd2: var2.sqrt().max(1e-3),
+        };
+    }
+    let two = values
+        .iter()
+        .map(|&x| {
+            (m.weight * normal(x, m.mean1, m.sd1) + (1.0 - m.weight) * normal(x, m.mean2, m.sd2))
+                .max(1e-300)
+                .ln()
+        })
+        .sum::<f64>();
+    let bic1 = -2.0 * one + 2.0 * n.ln();
+    let bic2 = -2.0 * two + 5.0 * n.ln();
+    let ashman = std::f64::consts::SQRT_2 * (m.mean1 - m.mean2).abs()
+        / (m.sd1.powi(2) + m.sd2.powi(2)).sqrt();
+    (bic2 + 10.0 < bic1 && m.weight.min(1.0 - m.weight) >= 0.1 && ashman > 2.0).then_some(m)
+}
+
 /// SP-MASS-006: retention-time bins of equal PSM count per file.
 const MASS006_BINS: usize = 10;
 /// SP-MASS-006: confident PSMs a file needs before its drift is judged (20
@@ -388,6 +549,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-DB-001" => checker.contaminants_not_searched(),
             "SP-MOD-001" => checker.cysteine_depleted(),
             "SP-MOD-002" => checker.residue_depleted(),
+            "SP-MOD-009" => checker.modification_mass_populations(),
             "SP-ID-002" => checker.low_identification(),
             "SP-MASS-005" => checker.fragment_tolerance_fits_analyzer(),
             "SP-MASS-006" => checker.mass_drift(),
@@ -1465,6 +1627,163 @@ impl Checker<'_> {
                 },
                 requires_rerun: recalibration == "off",
                 docs: docs("SP-MASS-006"),
+            });
+        }
+        Ok(())
+    }
+
+    /// SP-MOD-009: a modification's PSMs show a shifted or second
+    /// precursor mass population against the unmodified PSMs of the run:
+    /// the median shifted beyond the reference spread, or two populations
+    /// (a two-component Gaussian mixture beating one by BIC, well
+    /// separated). A second population's offset is put in Da and matched
+    /// against known near-isobaric confusions, as "consistent with". Each
+    /// file's errors are centred on its own unmodified PSMs first. Needs
+    /// [`MOD009_MIN_PSMS`] PSMs for the modification and the reference.
+    fn modification_mass_populations(&mut self) -> Outcome {
+        let psms = self
+            .sources
+            .psms
+            .as_ref()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        let usable = |psm: &&Psm| psm.precursor_ppm.is_finite();
+        // Each file's unmodified median, so files with different offsets
+        // pool without looking like two populations.
+        let mut unmodified: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for psm in psms.iter().filter(usable) {
+            if !psm.peptide.contains('[') {
+                unmodified
+                    .entry(psm.file.as_str())
+                    .or_default()
+                    .push(psm.precursor_ppm);
+            }
+        }
+        let centre = unmodified
+            .iter()
+            .filter_map(|(file, errors)| Some((*file, median(errors)?)))
+            .collect::<BTreeMap<_, _>>();
+        let reference = psms
+            .iter()
+            .filter(usable)
+            .filter(|psm| !psm.peptide.contains('['))
+            .filter_map(|psm| Some(psm.precursor_ppm - centre.get(psm.file.as_str())?))
+            .collect::<Vec<_>>();
+        if reference.len() < MOD009_MIN_PSMS {
+            return Err(format!(
+                "{} unmodified confident PSMs, fewer than the {MOD009_MIN_PSMS} needed as the reference",
+                reference.len()
+            ));
+        }
+        let mut groups: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+        for psm in psms.iter().filter(usable) {
+            let Some(centre) = centre.get(psm.file.as_str()) else {
+                continue;
+            };
+            let mut seen = std::collections::BTreeSet::new();
+            for (site, label) in peptide_modifications(&psm.peptide) {
+                let key = format!("{site}[{label}]");
+                if seen.insert(key.clone()) {
+                    groups
+                        .entry(key)
+                        .or_default()
+                        .push((psm.precursor_ppm - centre, psm.expmass));
+                }
+            }
+        }
+        let judged = groups
+            .values()
+            .filter(|group| group.len() >= MOD009_MIN_PSMS)
+            .count();
+        if judged == 0 {
+            return Err(format!(
+                "no modification has {MOD009_MIN_PSMS} confident PSMs"
+            ));
+        }
+        let reference_centre = median(&reference).unwrap_or(0.0);
+        let reference_spread = robust_sd(&reference).max(MOD009_SPREAD_FLOOR_PPM);
+        for (key, group) in groups {
+            if group.len() < MOD009_MIN_PSMS {
+                continue;
+            }
+            let errors = group.iter().map(|g| g.0).collect::<Vec<_>>();
+            let mass = median(
+                &group
+                    .iter()
+                    .map(|g| g.1)
+                    .filter(|m| m.is_finite())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or(f64::NAN);
+            let shift = median(&errors).unwrap_or(0.0) - reference_centre;
+            let mut parts = Vec::new();
+            if shift.abs() > reference_spread {
+                parts.push(format!(
+                    "its median precursor error is shifted by {shift:+.1} ppm against the {} unmodified PSMs (their spread {reference_spread:.1} ppm)",
+                    reference.len()
+                ));
+            }
+            let mut measure = measured("median_shift", shift, "ppm");
+            if let Some(split) = two_populations(&errors) {
+                // The population farther from the reference is the second.
+                let (near, far) = if (split.mean1 - reference_centre).abs()
+                    <= (split.mean2 - reference_centre).abs()
+                {
+                    (
+                        (split.weight, split.mean1),
+                        (1.0 - split.weight, split.mean2, split.sd2),
+                    )
+                } else {
+                    (
+                        (1.0 - split.weight, split.mean2),
+                        (split.weight, split.mean1, split.sd1),
+                    )
+                };
+                let offset_ppm = far.1 - reference_centre;
+                let offset_da = offset_ppm * mass * 1e-6;
+                let tolerance = (2.0 * far.2 * mass * 1e-6).max(MOD009_MIN_DA_TOLERANCE);
+                let explanations = NEAR_ISOBARIC
+                    .iter()
+                    .filter(|(_, delta)| (offset_da.abs() - delta).abs() <= tolerance)
+                    .map(|(what, delta)| format!("{what} ({delta:.4} Da)"))
+                    .collect::<Vec<_>>();
+                parts.push(format!(
+                    "its errors form two populations: {:.0}% at {:+.1} ppm and {:.0}% at {offset_ppm:+.1} ppm ({offset_da:+.4} Da at the median precursor mass of {mass:.0} Da){}",
+                    near.0 * 100.0,
+                    near.1 - reference_centre,
+                    far.0 * 100.0,
+                    if explanations.is_empty() {
+                        ", matching no known near-isobaric confusion".to_string()
+                    } else {
+                        format!(", consistent with {}", explanations.join(" or "))
+                    }
+                ));
+                measure = measured("second_population_share", far.0 * 100.0, "%");
+            }
+            if parts.is_empty() {
+                continue;
+            }
+            self.push(Finding {
+                code: "SP-MOD-009".into(),
+                title: "A modification's PSMs show a shifted or second mass population".into(),
+                severity: Severity::Info,
+                message: format!("{key} ({} confident PSMs): {}", group.len(), parts.join("; ")),
+                scope: run_scope(),
+                measured: measure,
+                threshold: threshold(
+                    ">",
+                    reference_spread,
+                    "median shift beyond the unmodified PSMs' robust spread, or a two-component mixture better by BIC 10 with a share of at least 10% and Ashman's D above 2; conventions, not cut from data",
+                ),
+                confidence: None,
+                evidence: vec![Evidence {
+                    path: self.results_table(),
+                    pointer: None,
+                    row: None,
+                    columns: vec!["peptide".into(), "precursor_ppm".into(), "expmass".into()],
+                }],
+                suggested_change: Vec::new(),
+                requires_rerun: false,
+                docs: docs("SP-MOD-009"),
             });
         }
         Ok(())

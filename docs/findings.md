@@ -197,6 +197,25 @@ oxidation out of the search moved M only from -0.50 to -0.55 in these data, so n
 was detected; it is meant for heavy chemical artefacts (an iodine reagent can deplete M more than
 9-fold). Evidence: `qc.composition.tsv` row. Fix: search the modification.
 
+### SP-MOD-009
+
+**A modification's PSMs show a shifted or second mass population.** For each modification written
+in the confident PSMs' peptides (per site and label, static ones included) with at least 50 PSMs,
+its precursor mass errors are compared with the run's unmodified confident PSMs (at least 50). Each
+file's errors are first centred on its own unmodified PSMs, so files with different offsets do
+not look like two populations. Reported: (a) a median shifted by more than the unmodified PSMs'
+robust spread (1.4826 x MAD, at least 1 ppm); (b) two populations, when a two-component Gaussian
+mixture fits better than one by a BIC of 10, the smaller component holds at least 10% and the
+components are separated (Ashman's D above 2). The second population's offset is converted to Da at
+the modification's median precursor mass and matched, within twice its spread (at least 0.002 Da),
+against a short table of near-isobaric confusions: one 13C isotope (1.00335 Da); deamidation
+against a 13C isotope peak (0.0193 Da); acetylation against trimethylation, or K against Q
+(0.0364 Da); phosphorylation against sulfation (0.0095 Da). The message says "consistent with",
+never "is". Skipped with a reason when no modification or too few unmodified PSMs reach 50. The cuts
+are conventions: `info`, no confidence. Evidence: the results table (`peptide`, `precursor_ppm`,
+`expmass`). Fix: none from the configuration; check the named explanation, for example whether
+the isotope error setting lets a deamidated peptide be matched one 13C peak off.
+
 ### SP-ID-002
 
 **Few MS2 spectra were identified.** Below 10% of a file's MS2 spectra identified at 1% FDR, or
