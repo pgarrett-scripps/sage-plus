@@ -27,10 +27,6 @@ impl Rng {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-
     fn normal(&mut self) -> f64 {
         let (u, v) = (self.uniform().max(1e-300), self.uniform());
         (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
@@ -158,7 +154,7 @@ fn sp_mod_009_null_no_modification_effect() {
         let spread = [0.5, 2.0, 5.0][n / 9 % 3];
         let shape = n % 3;
         let mut sources = base.clone();
-        let mut error = |rng: &mut Rng| match shape {
+        let error = |rng: &mut Rng| match shape {
             0 => spread * rng.normal(),
             1 => spread * rng.student(3),
             _ => spread * rng.normal() + if rng.uniform() < 0.3 { 6.0 } else { 0.0 },
