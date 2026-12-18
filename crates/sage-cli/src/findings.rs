@@ -1383,25 +1383,25 @@ impl Checker<'_> {
             .and_then(|config| config.get("database"))
             .ok_or_else(|| "the run's configuration was not recorded".to_string())?;
         let mut parts = Vec::new();
+        // Per modification, the sites it was not searched on: Phospho
+        // searched on S only still leaves T and Y untested.
         let missing = COMMON_MODIFICATIONS
             .iter()
-            .filter(|(_, mass, sites)| {
-                !["static_mods", "variable_mods"].iter().any(|section| {
-                    modification_entries(database.get(*section).unwrap_or(&Value::Null))
-                        .iter()
-                        .any(|(site, searched)| {
-                            (searched - mass).abs() < 0.01
-                                && sites.iter().any(|wanted| site_matches(site, wanted))
-                        })
-                })
-            })
-            .map(|(name, _, sites)| {
-                let sites = sites
+            .filter_map(|(name, mass, sites)| {
+                let unsearched = sites
                     .iter()
+                    .filter(|wanted| {
+                        !["static_mods", "variable_mods"].iter().any(|section| {
+                            modification_entries(database.get(*section).unwrap_or(&Value::Null))
+                                .iter()
+                                .any(|(site, searched)| {
+                                    (searched - mass).abs() < 0.01 && site_matches(site, wanted)
+                                })
+                        })
+                    })
                     .map(|site| if *site == "[" { "protein N-term" } else { site })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{name} ({sites})")
+                    .collect::<Vec<_>>();
+                (!unsearched.is_empty()).then(|| format!("{name} ({})", unsearched.join(", ")))
             })
             .collect::<Vec<_>>();
         if !missing.is_empty() {

@@ -240,7 +240,8 @@ peptides and proteins).
 space cannot be found, so its absence from the results is untested, not shown. On every search
 the message lists: common modifications not searched, as static or variable (Carbamidomethyl C,
 Oxidation M, Phospho S/T/Y, Acetyl protein N-term, Deamidated N/Q, GlyGly K, matched within
-0.01 Da at a covering site); the digestion (cleavage rule, specificity, missed cleavages,
+0.01 Da at a covering site; a modification searched on some of its sites is listed with the
+others, as Phospho (T, Y) when only S was searched); the digestion (cleavage rule, specificity, missed cleavages,
 length, or no digestion for `cleave_at` `"$"`, non-specific for `""`, and unlimited limits); and
 the target proteins of the FASTA with their UniProt organisms. A fact: `info`, no
 confidence. Evidence: `/provenance/metadata/config/database`, `/provenance/metadata/fasta`. Fix:

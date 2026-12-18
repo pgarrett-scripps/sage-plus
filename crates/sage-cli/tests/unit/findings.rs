@@ -1001,3 +1001,20 @@ fn a_fragment_tolerance_that_does_not_fit_the_analyzer_is_reported() {
         .iter()
         .any(|skip| skip.code == "SP-MASS-005"));
 }
+
+#[test]
+fn a_modification_searched_on_some_sites_lists_the_others() {
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] = json!({
+        "Phospho": {"mass": 79.966331, "sites": ["S"]},
+        "M": [15.994915]
+    });
+    let message = codes(&run(&sources), "SP-ID-009")[0].message.clone();
+    assert!(message.contains("Phospho (T, Y)"), "{message}");
+    assert!(!message.contains("Phospho (S"), "{message}");
+    // Deamidation on N only: Q is left.
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"N": [0.984016], "M": [15.994915]});
+    let message = codes(&run(&sources), "SP-ID-009")[0].message.clone();
+    assert!(message.contains("Deamidated (Q)"), "{message}");
+}
