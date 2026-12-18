@@ -53,6 +53,41 @@ fn converts_a_vendor_spectrum_as_an_mzml_reader_would() {
     );
 }
 
+/// The analyzer is the spectrum's own, mapped as the mzML reader maps the
+/// same PSI-MS term, so purity QC and calibration groups see a vendor file as
+/// they see its mzML conversion.
+#[test]
+fn the_analyzer_is_the_spectrum_mass_analyzer() {
+    use rawbridge::MassAnalyzer as R;
+    use sage_core::spectrum::MassAnalyzer as S;
+    for (analyzer, expected) in [
+        (Some(R::Tof), S::Tof),
+        (Some(R::Orbitrap), S::Orbitrap),
+        (Some(R::Astral), S::Astral),
+        (Some(R::RadialEjectionLinearIonTrap), S::IonTrap),
+        (Some(R::AxialEjectionLinearIonTrap), S::IonTrap),
+        (Some(R::QuadrupoleIonTrap), S::IonTrap),
+        (Some(R::Quadrupole), S::Other),
+        (Some(R::Fticr), S::Other),
+        (
+            Some(R::Other {
+                accession: "MS:1000288".into(),
+                name: "cyclotron".into(),
+            }),
+            S::Unknown,
+        ),
+        (None, S::Unknown),
+    ] {
+        let mut spectrum = ms2(rawbridge::Precursor::default());
+        spectrum.mass_analyzer = analyzer.clone();
+        assert_eq!(
+            convert(spectrum, 0).acquisition.analyzer,
+            expected,
+            "{analyzer:?}"
+        );
+    }
+}
+
 #[test]
 fn a_precursor_without_mz_is_dropped_unless_it_links_an_ms3_scan() {
     let none = rawbridge::Precursor {
@@ -187,7 +222,7 @@ fn vendor_fixtures_are_detected_and_read() {
             crate::FileFormat::Vendor,
             "{name}"
         );
-        let read = read(&path, 2, true).unwrap();
+        let read = read(&path, 2, true, VendorConfig::default()).unwrap();
         eprintln!(
             "{name}: {} spectra, levels {:?}, failed {}, excluded {:?}",
             read.spectra.len(),
@@ -250,9 +285,54 @@ fn a_profile_vendor_file_is_refused_with_the_fix() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, crate::Error::Unsupported(m) if m.contains("profile data") && m.contains("peakPicking")),
+        matches!(&error, crate::Error::Unsupported(m) if m.contains("profile data") && m.contains("vendor_config.peak_picking")),
         "{error}"
     );
+}
+
+/// With `peak_picking` on, the profile spectra of a vendor file are centroided
+/// as msconvert's `peakPicking` filter centroids them, and the file is read.
+#[test]
+fn peak_picking_centroids_a_profile_vendor_file() {
+    let Some(path) = fixture("Waters", "Minimal_DDA.raw") else {
+        return;
+    };
+    let off = read(&path, 0, true, VendorConfig::default()).unwrap();
+    assert!(profile_msn(&off.spectra) > 0);
+    let on = read(&path, 0, true, VendorConfig { peak_picking: true }).unwrap();
+    assert_eq!(on.spectra.len(), off.spectra.len());
+    assert_eq!(profile_msn(&on.spectra), 0);
+    assert!(on
+        .spectra
+        .iter()
+        .all(|s| s.representation == Representation::Centroid));
+    let url = crate::Url::from_file_path(&path).unwrap();
+    let (spectra, _) = crate::util::read_spectra_counted(
+        &url,
+        0,
+        None,
+        crate::tdf::BrukerProcessingConfig::default(),
+        VendorConfig { peak_picking: true },
+        false,
+    )
+    .unwrap();
+    assert_eq!(spectra.len(), off.spectra.len());
+}
+
+#[test]
+fn peak_picking_is_off_by_default_and_maps_to_msconvert_local_maximum() {
+    assert_eq!(
+        VendorConfig::default().settings(),
+        rawbridge::Settings::default()
+    );
+    let on = VendorConfig { peak_picking: true }.settings();
+    assert_eq!(
+        on.peak_picking.msconvert_filter().as_deref(),
+        Some("peakPicking false 1-")
+    );
+    let config: VendorConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(config, VendorConfig::default());
+    assert!(serde_json::from_str::<VendorConfig>(r#"{"peak_picking": true, "x": 1}"#).is_err());
 }
 
 fn decode_error(index: usize) -> rawbridge::Error {
@@ -327,7 +407,7 @@ fn an_ms2_only_read_reports_each_ms2_spectrum_once() {
         return;
     };
     for requires_ms1 in [false, true] {
-        let read = read(&path, 0, requires_ms1).unwrap();
+        let read = read(&path, 0, requires_ms1, VendorConfig::default()).unwrap();
         assert_eq!(
             read.report.by_ms_level,
             [(1, 200), (2, 200)].into_iter().collect(),

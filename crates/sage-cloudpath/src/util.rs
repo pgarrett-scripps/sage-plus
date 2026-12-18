@@ -136,8 +136,15 @@ pub fn read_spectra(
     bruker_processor: BrukerProcessingConfig,
     requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
-    read_spectra_counted(url, file_id, sn, bruker_processor, requires_ms1)
-        .map(|(spectra, _)| spectra)
+    read_spectra_counted(
+        url,
+        file_id,
+        sn,
+        bruker_processor,
+        crate::vendor::VendorConfig::default(),
+        requires_ms1,
+    )
+    .map(|(spectra, _)| spectra)
 }
 
 /// [`read_spectra`], also returning the spectra the reader could not decode
@@ -147,6 +154,7 @@ pub fn read_spectra_counted(
     file_id: usize,
     sn: Option<u8>,
     bruker_processor: BrukerProcessingConfig,
+    vendor: crate::vendor::VendorConfig,
     requires_ms1: bool,
 ) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
     let plain = |spectra| (spectra, ReadOutcome::default());
@@ -166,7 +174,7 @@ pub fn read_spectra_counted(
         FileFormat::MzMLb => read_mzmlb_spectra(url, file_id, sn, requires_ms1).map(plain),
         FileFormat::MGF => read_mgf(url, file_id).map(plain),
         FileFormat::ThermoRaw => read_thermoraw_counted(url, file_id, sn, requires_ms1),
-        FileFormat::Vendor => read_vendor(url, file_id, sn, requires_ms1),
+        FileFormat::Vendor => read_vendor(url, file_id, sn, vendor, requires_ms1),
         FileFormat::Unidentified => Err(Error::Unsupported(format!(
             "unable to determine the spectra format for `{url}`"
         ))),
@@ -179,6 +187,7 @@ fn read_vendor(
     url: &Url,
     file_id: usize,
     signal_to_noise: Option<u8>,
+    config: crate::vendor::VendorConfig,
     requires_ms1: bool,
 ) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
     if signal_to_noise.is_some() {
@@ -191,13 +200,13 @@ fn read_vendor(
         return Err(Error::InvalidUri);
     }
     let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
-    let read = crate::vendor::read(&path, file_id, requires_ms1)?;
+    let read = crate::vendor::read(&path, file_id, requires_ms1, config)?;
     let profile = crate::vendor::profile_msn(&read.spectra);
     if profile > 0 {
         return Err(Error::Unsupported(format!(
             "{profile} MS2 spectra in `{url}` are profile data, and Sage searches centroided \
-             spectra only; centroid the file first (msconvert --filter \"peakPicking vendor \
-             msLevel=2-\") and search the mzML"
+             spectra only; set `vendor_config.peak_picking` to true to centroid them as \
+             msconvert's peakPicking filter does"
         )));
     }
     Ok((

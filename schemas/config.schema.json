@@ -1716,6 +1716,18 @@
         "mass"
       ],
       "type": "object"
+    },
+    "VendorConfig": {
+      "additionalProperties": false,
+      "description": "How Sage reads Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files\n(`vendor_config`).",
+      "properties": {
+        "peak_picking": {
+          "default": false,
+          "description": "Centroid profile spectra as msconvert's `--filter \"peakPicking false 1-\"`\ndoes (pwiz's local maximum picker, every MS level), so a vendor file\nstored in profile mode can be searched. Off by default: spectra are read\nas the file stores them, and a file with profile MS2 spectra is refused.\nThermo `.raw` and timsTOF frames have their own centroiding and ignore it.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     }
   },
   "$id": "https://raw.githubusercontent.com/pgarrett-scripps/sage-plus/main/schemas/config.schema.json",
@@ -2385,6 +2397,17 @@
         "integer",
         "null"
       ]
+    },
+    "vendor_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VendorConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Reading of Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files, which\nSage reads through msconvert's adapters."
     },
     "wide_window": {
       "type": [

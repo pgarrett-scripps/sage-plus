@@ -1,4 +1,5 @@
 use super::{resolve_batch_size, resolve_threads, Input, OutputFilter, PtmLocalizationSettings};
+use sage_cloudpath::vendor::VendorConfig;
 use sage_core::diagnostic::{default_ions, DiagnosticIonsConfig};
 use sage_core::{
     database::EnzymeBuilder,
@@ -541,6 +542,11 @@ fn bruker_denoise_settings_are_validated() {
 }
 
 fn build_lqsr(dia: Option<serde_json::Value>, name: &str) -> super::Search {
+    build_lqsr_with(dia.map(|dia| ("dia", dia)), name)
+}
+
+/// The LQSR search, with `extra` set as one more configuration key.
+fn build_lqsr_with(extra: Option<(&str, serde_json::Value)>, name: &str) -> super::Search {
     let output = std::env::temp_dir().join(format!(
         "sage-cli-dia-{name}-{}-{}",
         std::process::id(),
@@ -566,8 +572,8 @@ fn build_lqsr(dia: Option<serde_json::Value>, name: &str) -> super::Search {
             "/../../tests/LQSRPAAPPAPGPGQLTLR.mzML"
         )]
     });
-    if let Some(dia) = dia {
-        config["dia"] = dia;
+    if let Some((key, value)) = extra {
+        config[key] = value;
     }
     let input: Input = serde_json::from_value(config).unwrap();
     let search = input.build().unwrap();
@@ -587,6 +593,28 @@ fn dia_defaults_off_and_is_omitted_from_results_json() {
         .unwrap()
         .get("dia")
         .is_none());
+}
+
+/// `vendor_config` is left out of results.json unless the configuration sets
+/// it, so a search that does not use it writes what it wrote before the key.
+#[test]
+fn vendor_config_is_omitted_unless_set_and_recorded_when_set() {
+    let search = build_lqsr_with(None, "vendor-off");
+    assert_eq!(search.vendor_config, None);
+    assert!(serde_json::to_value(&search)
+        .unwrap()
+        .get("vendor_config")
+        .is_none());
+    let search = build_lqsr_with(
+        Some(("vendor_config", serde_json::json!({ "peak_picking": true }))),
+        "vendor-on",
+    );
+    assert_eq!(
+        search.vendor_config,
+        Some(VendorConfig { peak_picking: true })
+    );
+    let json = serde_json::to_value(&search).unwrap();
+    assert_eq!(json["vendor_config"]["peak_picking"], true);
 }
 
 #[test]

@@ -6,9 +6,37 @@
 
 use sage_core::{
     mass::Tolerance,
-    spectrum::{AcquisitionGroup, Activation, Precursor, RawSpectrum, Representation},
+    spectrum::{
+        AcquisitionGroup, Activation, MassAnalyzer, Precursor, RawSpectrum, Representation,
+    },
 };
+use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// How Sage reads Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files
+/// (`vendor_config`).
+#[derive(
+    Default, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct VendorConfig {
+    /// Centroid profile spectra as msconvert's `--filter "peakPicking false 1-"`
+    /// does (pwiz's local maximum picker, every MS level), so a vendor file
+    /// stored in profile mode can be searched. Off by default: spectra are read
+    /// as the file stores them, and a file with profile MS2 spectra is refused.
+    /// Thermo `.raw` and timsTOF frames have their own centroiding and ignore it.
+    #[serde(default)]
+    pub peak_picking: bool,
+}
+
+impl VendorConfig {
+    /// The rawbridge settings these choices apply.
+    pub fn settings(&self) -> rawbridge::Settings {
+        let mut settings = rawbridge::Settings::default();
+        settings.peak_picking.enabled = self.peak_picking;
+        settings
+    }
+}
 
 /// The spectra of a vendor file, the spectra left out, and how rawbridge
 /// read it.
@@ -25,8 +53,9 @@ pub fn read(
     path: &Path,
     file_id: usize,
     requires_ms1: bool,
+    config: VendorConfig,
 ) -> Result<VendorRead, rawbridge::Error> {
-    let run = rawbridge::open(path)?;
+    let run = rawbridge::open_with(path, &config.settings())?;
     let mut spectra = Vec::with_capacity(run.len());
     let mut tally = Tally::default();
     for index in 0..run.len() {
@@ -159,7 +188,7 @@ fn failure_kind(error: &rawbridge::Error) -> String {
 /// The MSn spectra of a read that are profile data. Sage searches centroided
 /// MSn spectra only (a profile MS2 spectrum stops the search), and
 /// rawbridge's adapters return what the vendor file stores, as msconvert does
-/// without `peakPicking`.
+/// without `peakPicking`, unless [`VendorConfig::peak_picking`] is set.
 pub fn profile_msn(spectra: &[RawSpectrum]) -> usize {
     spectra
         .iter()
@@ -209,8 +238,12 @@ pub(crate) fn convert(spectrum: rawbridge::Spectrum, file_id: usize) -> RawSpect
         fragment_charges: None,
         mobility,
         acquisition: AcquisitionGroup {
+            analyzer: spectrum
+                .mass_analyzer
+                .as_ref()
+                .and_then(|analyzer| MassAnalyzer::from_psi_ms(analyzer.accession()))
+                .unwrap_or_default(),
             activation,
-            ..Default::default()
         },
         ms1_scan: Default::default(),
         scan_window: spectrum.scan_window.map(|(lo, hi)| (lo as f32, hi as f32)),
