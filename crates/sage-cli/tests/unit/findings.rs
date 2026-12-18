@@ -545,19 +545,36 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
     std::fs::write(directory.path().join("qc.tsv"), &qc).unwrap();
     std::fs::write(
         directory.path().join("results.sage.tsv"),
-        "rank\tis_decoy\tspectrum_q\tfilename\tscannr\n\
-         1\ttrue\t0.005\ta.mzML\tscan=1\n\
-         1\ttrue\t0.5\ta.mzML\tscan=2\n\
-         2\ttrue\t0.001\tb.mzML\tmerged=4 frame=12 scanStart=310 scanEnd=334\n\
-         1\tfalse\t0.001\ta.mzML\tscan=4\n",
+        "rank\tis_decoy\tspectrum_q\tfilename\tscannr\tion_mobility\n\
+         1\ttrue\t0.005\ta.mzML\tscan=1\t0\n\
+         1\ttrue\t0.5\ta.mzML\tscan=2\t0\n\
+         2\ttrue\t0.001\tb.mzML\tmerged=4 frame=12 scanStart=310 scanEnd=334\t0\n\
+         1\tfalse\t0.001\tc.mzML\tmerged=9 frame=40 scanStart=100 scanEnd=120\t0.91\n",
     )
     .unwrap();
     let read = read_directory(directory.path()).unwrap();
     assert_eq!(read.decoy_psms, Some(1));
     assert_eq!(read.fasta_has_contaminants, Some(false));
     assert_eq!(read.results_rows, Some(("results.sage.tsv".into(), 4)));
-    // An mzML run with no mobility: b.mzML has Bruker TDF spectrum ids.
+    // b.mzML and c.mzML have Bruker TDF spectrum ids; only b.mzML lost its
+    // mobility. Judged per file, so c.mzML's mobility does not hide b.mzML.
     assert_eq!(read.bruker_id_files, Some(vec!["b.mzML".to_string()]));
+    let mut observed = summary.clone();
+    observed["models"]["ion_mobility_observed"] = json!(true);
+    std::fs::write(
+        directory.path().join("run-summary.json"),
+        serde_json::to_vec(&observed).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        read_directory(directory.path()).unwrap().bruker_id_files,
+        Some(vec!["b.mzML".to_string()])
+    );
+    std::fs::write(
+        directory.path().join("run-summary.json"),
+        serde_json::to_vec(&summary).unwrap(),
+    )
+    .unwrap();
     // No contaminant proteins anywhere: nothing to compare.
     assert_eq!(read.contaminant_overlap, None);
     let expected = Sources {
@@ -591,19 +608,33 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
     assert_eq!(read.fasta_has_contaminants, None);
     assert!(codes(&run(&read), "SP-DB-001").is_empty());
 
-    // The recorded contaminant FASTA is compared with the targets: one of
-    // its two proteins is the target albumin.
+    // The recorded contaminant FASTA is compared with the targets. The
+    // human FASTA's own keratin is a target (a UniProt proteome has K2C1),
+    // so the contaminant keratin matches it; trypsin matches nothing.
+    let targets = directory.path().join("human.fasta");
+    std::fs::write(
+        &targets,
+        ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTF\n>sp|P04264|K2C1_HUMAN Keratin\nMSRQFSSRSGYRS\n",
+    )
+    .unwrap();
     let contaminants = directory.path().join("cont.fasta");
     std::fs::write(
         &contaminants,
-        ">CON__P02768 Albumin\nMKW\nvtf\n>CON__P00761 Trypsin\nIVGGYTCAANSIPYQVSLNSGSHFCGG\n",
+        ">Cont_P04264 Keratin\nMSRQF\nssrsgyrs\n>Cont_P00761 Trypsin\nIVGGYTCAANSIPYQVSLNSGSHFCGG\n",
     )
     .unwrap();
     let mut summary = read.summary.clone();
-    summary["provenance"]["metadata"]["database_inputs"] = json!([{
-        "name": "contaminant_fasta",
-        "path": url::Url::from_file_path(&contaminants).unwrap().as_str()
-    }]);
+    summary["provenance"]["metadata"]["fasta"]["path"] =
+        json!(url::Url::from_file_path(&targets).unwrap().as_str());
+    // As provenance records it: the `role`, not the `name`, says which
+    // database input this is.
+    let input = crate::provenance::InputFile {
+        role: Some("contaminant_fasta".into()),
+        path: url::Url::from_file_path(&contaminants).unwrap().to_string(),
+        ..Default::default()
+    };
+    summary["provenance"]["metadata"]["database_inputs"] =
+        json!([serde_json::to_value(&input).unwrap()]);
     let read = sources_from(summary, &|name| {
         let path = directory.path().join(name);
         path.is_file().then(|| path.to_string_lossy().into_owned())
@@ -612,10 +643,26 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
         read.contaminant_overlap,
         Some(ContaminantOverlap {
             contaminant_proteins: 2,
-            identical: vec!["CON__P02768".into()],
+            identical: vec!["Cont_P04264".into()],
         })
     );
     assert_eq!(codes(&run(&read), "SP-DB-004").len(), 1);
+
+    // Contaminant entries inside the FASTA itself (CON__, no
+    // contaminant_fasta) are not classed as contaminants by the search, so
+    // there is nothing to compare.
+    std::fs::write(
+        &targets,
+        ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTF\n>CON__P02768 Albumin\nMKWVTF\n",
+    )
+    .unwrap();
+    let mut summary = read.summary.clone();
+    summary["provenance"]["metadata"]["database_inputs"] = json!([]);
+    let read = sources_from(summary, &|name| {
+        let path = directory.path().join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    });
+    assert_eq!(read.contaminant_overlap, None);
 }
 
 /// A fresh directory under the system temporary directory, removed on drop.
@@ -821,6 +868,17 @@ fn the_search_space_lists_common_modifications_not_searched() {
     }
     assert!(message.contains("up to 2 missed cleavages"), "{message}");
     assert!(message.contains("fully specific"), "{message}");
+    // No digestion, a non-specific digest, unlimited limits.
+    for (cleave_at, said) in [("$", "no digestion"), ("", "non-specific")] {
+        sources.summary["provenance"]["metadata"]["config"]["database"]["enzyme"] = json!({
+            "cleave_at": cleave_at, "missed_cleavages": "unlimited", "min_len": 7,
+            "max_len": "unlimited"
+        });
+        let message = codes(&run(&sources), "SP-ID-009")[0].message.clone();
+        assert!(message.contains(said), "{cleave_at:?}: {message}");
+        assert!(message.contains("unlimited missed cleavages"), "{message}");
+        assert!(message.contains("7 residues or more"), "{message}");
+    }
     // Named style: Phospho searched, so it is no longer listed.
     sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] = json!({
         "Phospho": {"mass": 79.966331, "sites": ["S", "T", "Y"]},
@@ -841,11 +899,10 @@ fn timstof_spectra_read_without_mobility_are_reported() {
     assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
     assert_eq!(found[0].scope.file_id, Some(1));
     assert!(found[0].requires_rerun);
-    // Mobility observed: the spectra carried it, nothing to report.
+    // Judged per file from the results, whatever the run-wide flag says.
     sources.summary["models"]["ion_mobility_observed"] = json!(true);
-    assert!(codes(&run(&sources), "SP-IO-006").is_empty());
+    assert_eq!(codes(&run(&sources), "SP-IO-006").len(), 1);
     // No mzML input (a .d is read with mobility): nothing to report.
-    sources.summary["models"]["ion_mobility_observed"] = json!(false);
     sources.summary["inputs"]["mzml_files"] = json!(0);
     assert!(codes(&run(&sources), "SP-IO-006").is_empty());
 }
@@ -896,27 +953,35 @@ fn a_fragment_tolerance_that_does_not_fit_the_analyzer_is_reported() {
         json!({"ion_trap": 15000, "unknown": 2});
     let found = codes(&run(&sources), "SP-MASS-005");
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
-    assert_eq!(found[0].scope.file_id, Some(1));
+    assert_eq!(found[0].scope.kind, ScopeKind::Run);
     assert_eq!(found[0].measured.as_ref().unwrap().value, 20.0);
     assert!(
         found[0].message.contains("15000 ion-trap"),
         "{}",
         found[0].message
     );
+    assert!(found[0].message.contains("b.mzML"), "{}", found[0].message);
+    assert!(!found[0].message.contains("a.mzML"), "{}", found[0].message);
     // The run also has Orbitrap MS2, so one window cannot suit both: no patch.
     assert!(found[0].suggested_change.is_empty());
-    // An all-ion-trap run gets the Da window.
+    // An all-ion-trap run: one finding for both files, with the Da window once.
     sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"ion_trap": 9000});
     let found = codes(&run(&sources), "SP-MASS-005");
-    assert_eq!(found.len(), 2);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].message.contains("24000 ion-trap"),
+        "{}",
+        found[0].message
+    );
     assert_eq!(
         found[0].suggested_change,
         vec![json!({"op": "replace", "path": "/fragment_tol", "value": {"da": [-0.5, 0.5]}})]
     );
-    // An accurate analyzer searched with a wide Da window.
+    // An accurate analyzer searched with a wide Da window; an `other`
+    // analyzer is not an ion trap, so the run is not mixed and keeps its patch.
     sources.summary["qc"]["acquisition"]["files"] = json!([
-        {"file": "a.mzML", "ms2_by_analyzer": {"astral": 30000}}
+        {"file": "a.mzML", "ms2_by_analyzer": {"astral": 30000}},
+        {"file": "b.mzML", "ms2_by_analyzer": {"other": 500}}
     ]);
     sources.summary["provenance"]["metadata"]["config"]["fragment_tol"] =
         json!({"da": [-0.5, 0.5]});

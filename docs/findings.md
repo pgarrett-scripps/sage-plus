@@ -210,12 +210,13 @@ Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's
 
 ### SP-MASS-005
 
-**The fragment tolerance does not fit the mass analyzer.** A file's MS2 spectra were recorded
-by an ion trap and searched with a ppm fragment window under 100 ppm (ion-trap fragment m/z
+**The fragment tolerance does not fit the mass analyzer.** MS2 spectra were recorded by an ion
+trap and searched with a ppm fragment window under 100 ppm (ion-trap fragment m/z
 errors are tenths of a Da, 300 ppm at m/z 1000), or by an Orbitrap, Astral or TOF analyzer and
 searched with a Da window of 0.1 Da or more (they measure fragments to about 20 ppm). Read from
-`run-summary.json` `qc.acquisition` (MS2 spectra by analyzer, counted when the file is read) and
-the configured `fragment_tol`; spectra whose analyzer the file does not state are not judged,
+`run-summary.json` `qc.acquisition` (MS2 spectra by analyzer, counted when the file is read; MS3
+reporter scans are not counted) and the configured `fragment_tol`; one finding for the run lists
+the files. Spectra of an `other` analyzer or one the file does not state are not judged,
 and summaries written before `qc.acquisition` existed skip the check. The cuts are conventions,
 not cut from data, and the check is not validated: `info`, no confidence. Evidence:
 `/qc/acquisition/files`, `/provenance/metadata/config/fragment_tol`. Fix: `fragment_tol`
@@ -240,29 +241,34 @@ space cannot be found, so its absence from the results is untested, not shown. O
 the message lists: common modifications not searched, as static or variable (Carbamidomethyl C,
 Oxidation M, Phospho S/T/Y, Acetyl protein N-term, Deamidated N/Q, GlyGly K, matched within
 0.01 Da at a covering site); the digestion (cleavage rule, specificity, missed cleavages,
-length); and the target proteins of the FASTA with their UniProt organisms. A fact: `info`, no
+length, or no digestion for `cleave_at` `"$"`, non-specific for `""`, and unlimited limits); and
+the target proteins of the FASTA with their UniProt organisms. A fact: `info`, no
 confidence. Evidence: `/provenance/metadata/config/database`, `/provenance/metadata/fasta`. Fix:
 none unless the question needs a wider search; then add the modification or loosen the digestion.
 
 ### SP-IO-006
 
 **timsTOF spectra were searched without ion mobility.** An mzML file whose PSM spectrum ids are
-Bruker TDF native ids (`frame=`, as ProteoWizard writes timsTOF data) in a run that observed no
-ion mobility: the conversion dropped the mobility arrays, so mobility did not separate
-co-eluting precursors, enter the score or constrain quantification. Only files with at least
-one reported PSM are seen; other converters' ids are not recognized. A fact: `info`, no
+Bruker TDF native ids (`frame=`, as ProteoWizard writes timsTOF data) and whose PSMs carry no ion
+mobility: the conversion dropped the mobility arrays, so mobility did not separate co-eluting
+precursors, enter the score or constrain quantification. Judged per file from the first 20 PSM
+rows of each file in the results table, so a stripped file is found next to files that kept
+their mobility. Only files with at least one reported PSM are seen; other converters' ids are
+not recognized. A fact: `info`, no
 confidence. Evidence: `results.sage.parquet` (`scannr`, `ion_mobility`) for the file,
 `/models/ion_mobility_observed`. Fix: search the `.d` directly, or convert keeping the mobility
 arrays; a rerun.
 
 ### SP-DB-004
 
-**Contaminant proteins are identical to target proteins.** A contaminant protein (from
-`contaminant_fasta`, or a contaminant entry of the FASTA, see SP-DB-001 for the accession rule)
-has exactly the same sequence as a target protein: human keratins or albumin in a human
-sample, say. Every peptide of a contaminant protein is flagged `is_contaminant`, so filtering
-contaminants removes the sample's own protein. Both FASTAs are streamed from the URLs the run
-recorded and compared by whole sequence; skipped when no contaminant proteins were searched.
+**Contaminant proteins are identical to target proteins.** A protein of the searched
+`contaminant_fasta` (the only proteins the search classes as contaminants) has exactly the same
+sequence as a protein of the FASTA: human keratins or albumin in a human sample, say. Every
+non-decoy entry of the FASTA counts as a target, its own keratins included. Every peptide of a
+contaminant protein is flagged `is_contaminant`, so filtering contaminants removes the sample's
+own protein. Both FASTAs are streamed from the URLs the run recorded and compared by whole
+sequence; skipped when no `contaminant_fasta` was searched (contaminant entries inside the FASTA
+itself are not classed as contaminants by the search).
 A fact: `info`, no confidence. Evidence: `/provenance/metadata/database_inputs`,
 `/provenance/metadata/fasta`. Fix: remove those entries from the contaminant FASTA, or keep
 them and do not filter on `is_contaminant` for those proteins; a rerun to clear the flag.

@@ -613,7 +613,7 @@
                   },
                   "ms2_by_analyzer": {
                     "type": "object",
-                    "description": "Spectra of MS level 2 and above by analyzer: orbitrap, astral, tof, ion_trap, other, unknown.",
+                    "description": "Spectra of MS level 2 (MS3 and above excluded) by analyzer: orbitrap, astral, tof, ion_trap, other, unknown.",
                     "additionalProperties": {
                       "type": "integer",
                       "minimum": 0

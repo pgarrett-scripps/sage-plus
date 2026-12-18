@@ -2182,3 +2182,56 @@ fn narrow_ms1_scans_do_not_change_lfq() -> anyhow::Result<()> {
     assert!(summary.get("excluded_ms1_scans").is_none());
     Ok(())
 }
+
+/// SP-DB-004 end to end: the run's own provenance records the contaminant
+/// FASTA, and a contaminant protein identical to the target is reported.
+#[test]
+fn a_contaminant_identical_to_a_target_protein_is_reported() -> anyhow::Result<()> {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::temp_dir().join(format!(
+        "sage-plus-contaminant-overlap-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+    ));
+    std::fs::create_dir_all(&root)?;
+    // The target VAT1 again under a contaminant accession, and trypsin.
+    let target = std::fs::read_to_string(workspace.join("tests/Q99536.fasta"))?;
+    let sequence = target.lines().skip(1).collect::<String>();
+    let contaminants = root.join("contaminants.fasta");
+    std::fs::write(
+        &contaminants,
+        format!(">Cont_Q99536 VAT1 copy\n{sequence}\n>Cont_P00761 Trypsin\nIVGGYTCAANSIPYQVSLNSGSHFCGGSLINSQWVVSAAHCYK\n"),
+    )?;
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(workspace.join("tests/config.json"))?)?;
+    config["database"]["contaminant_fasta"] = serde_json::json!(contaminants.to_string_lossy());
+    std::fs::write(root.join("config.json"), serde_json::to_vec(&config)?)?;
+    let output = root.join("output");
+    let result = Command::new(env!("CARGO_BIN_EXE_sage"))
+        .current_dir(&workspace)
+        .arg(root.join("config.json"))
+        .arg("--output_directory")
+        .arg(&output)
+        .arg("--disable-telemetry-i-dont-want-to-improve-sage")
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let findings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.join("findings.json"))?)?;
+    let found = findings["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["code"] == "SP-DB-004")
+        .collect::<Vec<_>>();
+    assert_eq!(found.len(), 1, "{findings:#}");
+    assert_eq!(found[0]["measured"]["value"], 1.0);
+    let message = found[0]["message"].as_str().unwrap();
+    assert!(message.contains("1 of 2"), "{message}");
+    assert!(message.contains("Cont_Q99536"), "{message}");
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

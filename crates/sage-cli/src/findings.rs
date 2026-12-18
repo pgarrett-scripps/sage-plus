@@ -1238,68 +1238,87 @@ impl Checker<'_> {
                 .unwrap_or_default()
         };
         let accurate = |analyzer: &str| matches!(analyzer, "orbitrap" | "astral" | "tof");
-        // A patch only when every MS2 spectrum of the run is of one kind:
-        // one fragment window cannot suit an ion trap and an Orbitrap both.
+        // A patch only when the run's MS2 is all ion trap or all accurate:
+        // one fragment window cannot suit both. `other` and `unknown`
+        // analyzers are neither, and are not judged.
         let kinds = files
             .iter()
             .flat_map(&counts)
-            .filter(|(analyzer, _)| analyzer != "unknown")
-            .map(|(analyzer, _)| accurate(&analyzer))
+            .filter_map(|(analyzer, _)| {
+                (analyzer == "ion_trap" || accurate(&analyzer)).then(|| accurate(&analyzer))
+            })
             .collect::<std::collections::BTreeSet<_>>();
-        let qc = self.sources.qc.clone();
+        // The spectra the window does not fit, and their files, in file order.
+        let (mut spectra, mut affected) = (0, Vec::new());
         for entry in &files {
             let file = entry
                 .get("file")
                 .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            for (analyzer, spectra) in counts(entry) {
-                let (measure, cut, problem, window) = match (ppm, da) {
-                    (Some(ppm), _) if analyzer == "ion_trap" && ppm < MASS005_ION_TRAP_PPM => (
-                        measured("fragment_tol_half_width", ppm, "ppm"),
-                        threshold("<", MASS005_ION_TRAP_PPM, "convention: ion-trap fragment m/z errors are tenths of a Da, hundreds of ppm; not cut from data"),
-                        format!("{spectra} ion-trap MS2 spectra were searched with a +-{ppm} ppm fragment window; ion-trap fragment m/z errors are tenths of a Da, so most true fragment matches fall outside it"),
-                        json!({"da": [-0.5, 0.5]}),
-                    ),
-                    (_, Some(da)) if accurate(&analyzer) && da >= MASS005_ACCURATE_DA => (
-                        measured("fragment_tol_half_width", da, "Da"),
-                        threshold(">=", MASS005_ACCURATE_DA, "convention: Orbitrap, Astral and TOF fragments are accurate to about 20 ppm (0.02 Da at m/z 1000); not cut from data"),
-                        format!("{spectra} {} MS2 spectra were searched with a +-{da} Da fragment window; this analyzer measures fragments to about 20 ppm, so the wide window lets random peaks match and weakens scores", analyzer.replace('_', " ")),
-                        json!({"ppm": [-20.0, 20.0]}),
-                    ),
-                    _ => continue,
-                };
-                let file_id = qc.as_ref().and_then(|qc| self.file_id(&file, qc));
-                self.push(Finding {
-                    code: "SP-MASS-005".into(),
-                    title: "The fragment tolerance does not fit the mass analyzer".into(),
-                    severity: Severity::Info,
-                    message: format!(
-                        "{file}: {problem}{}",
-                        if kinds.len() > 1 {
-                            "; the run mixes ion-trap and accurate-analyzer MS2, which one fragment window cannot suit, so search them separately"
-                        } else {
-                            ""
-                        }
-                    ),
-                    scope: file_scope(&file, file_id),
-                    measured: measure,
-                    threshold: cut,
-                    confidence: None,
-                    evidence: vec![
-                        pointer_evidence("/qc/acquisition/files"),
-                        pointer_evidence("/provenance/metadata/config/fragment_tol"),
-                    ],
-                    suggested_change: if kinds.len() == 1 {
-                        vec![json!({"op": "replace", "path": "/fragment_tol", "value": window})]
-                    } else {
-                        Vec::new()
-                    },
-                    requires_rerun: true,
-                    docs: docs("SP-MASS-005"),
-                });
+                .unwrap_or_default();
+            let misfit = counts(entry)
+                .into_iter()
+                .filter(|(analyzer, _)| match (ppm, da) {
+                    (Some(ppm), _) => analyzer == "ion_trap" && ppm < MASS005_ION_TRAP_PPM,
+                    (_, Some(da)) => accurate(analyzer) && da >= MASS005_ACCURATE_DA,
+                    _ => false,
+                })
+                .map(|(_, n)| n)
+                .sum::<u64>();
+            if misfit > 0 {
+                spectra += misfit;
+                affected.push(file.to_string());
             }
         }
+        if affected.is_empty() {
+            return Ok(());
+        }
+        let (measure, cut, problem, window) = match (ppm, da) {
+            (Some(ppm), _) => (
+                measured("fragment_tol_half_width", ppm, "ppm"),
+                threshold("<", MASS005_ION_TRAP_PPM, "convention: ion-trap fragment m/z errors are tenths of a Da, hundreds of ppm; not cut from data"),
+                format!("{spectra} ion-trap MS2 spectra were searched with a +-{ppm} ppm fragment window; ion-trap fragment m/z errors are tenths of a Da, so most true fragment matches fall outside it"),
+                json!({"da": [-0.5, 0.5]}),
+            ),
+            (_, da) => {
+                let da = da.unwrap_or_default();
+                (
+                    measured("fragment_tol_half_width", da, "Da"),
+                    threshold(">=", MASS005_ACCURATE_DA, "convention: Orbitrap, Astral and TOF fragments are accurate to about 20 ppm (0.02 Da at m/z 1000); not cut from data"),
+                    format!("{spectra} Orbitrap, Astral or TOF MS2 spectra were searched with a +-{da} Da fragment window; these analyzers measure fragments to about 20 ppm, so the wide window lets random peaks match and weakens scores"),
+                    json!({"ppm": [-20.0, 20.0]}),
+                )
+            }
+        };
+        let mixed = kinds.len() > 1;
+        self.push(Finding {
+            code: "SP-MASS-005".into(),
+            title: "The fragment tolerance does not fit the mass analyzer".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{problem} (files: {}){}",
+                affected.join(", "),
+                if mixed {
+                    "; the run mixes ion-trap and accurate-analyzer MS2, which one fragment window cannot suit, so search them separately"
+                } else {
+                    ""
+                }
+            ),
+            scope: run_scope(),
+            measured: measure,
+            threshold: cut,
+            confidence: None,
+            evidence: vec![
+                pointer_evidence("/qc/acquisition/files"),
+                pointer_evidence("/provenance/metadata/config/fragment_tol"),
+            ],
+            suggested_change: if mixed {
+                Vec::new()
+            } else {
+                vec![json!({"op": "replace", "path": "/fragment_tol", "value": window})]
+            },
+            requires_rerun: true,
+            docs: docs("SP-MASS-005"),
+        });
         Ok(())
     }
 
@@ -1395,7 +1414,8 @@ impl Checker<'_> {
             let text = |key: &str| enzyme.get(key).and_then(Value::as_str).unwrap_or("");
             let number = |key: &str| enzyme.get(key).and_then(Value::as_u64);
             let mut described = match text("cleave_at") {
-                "" | "$" => "no enzyme (non-specific)".to_string(),
+                "$" => "no digestion (FASTA entries searched as they are)".to_string(),
+                "" => "non-specific (cleavage after any residue)".to_string(),
                 sites => {
                     let side = match enzyme.get("c_terminal").and_then(Value::as_bool) {
                         Some(false) => "before",
@@ -1414,11 +1434,18 @@ impl Checker<'_> {
                     format!("{rule}, {specific}")
                 }
             };
+            let unlimited = |key: &str| text(key) == "unlimited";
             if let Some(missed) = number("missed_cleavages") {
                 described += &format!(", up to {missed} missed cleavages");
+            } else if unlimited("missed_cleavages") {
+                described += ", unlimited missed cleavages";
             }
-            if let (Some(min), Some(max)) = (number("min_len"), number("max_len")) {
-                described += &format!(", {min}-{max} residues");
+            match (number("min_len"), number("max_len")) {
+                (Some(min), Some(max)) => described += &format!(", {min}-{max} residues"),
+                (Some(min), None) if unlimited("max_len") => {
+                    described += &format!(", {min} residues or more")
+                }
+                _ => {}
             }
             parts.push(format!("digestion: {described}"));
         }
@@ -1469,19 +1496,17 @@ impl Checker<'_> {
     }
 
     /// SP-IO-006: timsTOF spectra searched without their ion mobility: an
-    /// mzML of Bruker TDF data (`frame=` spectrum ids) in a run that
-    /// observed no mobility. A fact: `info`.
+    /// mzML file of Bruker TDF data (`frame=` spectrum ids) whose PSMs carry
+    /// no mobility, judged per file. A fact: `info`.
     fn mobility_not_used(&mut self) -> Outcome {
         let summary = &self.sources.summary;
         let mzml = summary
             .pointer("/inputs/mzml_files")
             .and_then(Value::as_u64)
             .ok_or_else(|| "run-summary.json does not record its inputs".to_string())?;
-        let observed = summary
-            .pointer("/models/ion_mobility_observed")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| "run-summary.json does not record ion mobility".to_string())?;
-        if mzml == 0 || observed {
+        // Judged per file from the results: a run-wide flag would let one
+        // mobility-bearing file hide a stripped one.
+        if mzml == 0 {
             return Ok(());
         }
         let files = self
@@ -1500,7 +1525,7 @@ impl Checker<'_> {
                 title: "timsTOF spectra were searched without ion mobility".into(),
                 severity: Severity::Info,
                 message: format!(
-                    "{file}: its spectrum ids are Bruker TDF ids (frame=), but no spectrum carried ion mobility, so mobility was not used to separate precursors, score or quantify; search the .d directly, or convert keeping the mobility arrays"
+                    "{file}: its spectrum ids are Bruker TDF ids (frame=), but its PSMs carry no ion mobility, so mobility was not used to separate precursors, score or quantify; search the .d directly, or convert keeping the mobility arrays"
                 ),
                 scope: file_scope(&file, file_id),
                 measured: None,
@@ -1513,7 +1538,6 @@ impl Checker<'_> {
                         row: Some(BTreeMap::from([("filename".to_string(), file.clone())])),
                         columns: vec!["scannr".into(), "ion_mobility".into()],
                     },
-                    pointer_evidence("/models/ion_mobility_observed"),
                 ],
                 suggested_change: Vec::new(),
                 requires_rerun: true,
@@ -1884,9 +1908,11 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         Some(String::from_utf8_lossy(&bytes).into_owned())
     };
     let table = |name: &str| text(name).map(|text| Table::parse(&text));
-    let parquet = locate("results.sage.parquet");
-    // The TSV is read only when there is no Parquet table.
-    let tsv = parquet
+    // The results table is opened once (an object-store table is fetched
+    // once); the TSV is read only when there is no Parquet table.
+    let parquet_path = locate("results.sage.parquet");
+    let parquet = parquet_path.as_deref().and_then(open_parquet);
+    let tsv = parquet_path
         .is_none()
         .then(|| text("results.sage.tsv").map(|text| Table::parse(&text)))
         .flatten();
@@ -1895,32 +1921,35 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         .and_then(decoy_psms_in_parquet)
         .or_else(|| tsv.as_ref().map(decoy_psms_in_tsv));
     let results_rows = match (&parquet, &tsv) {
-        (Some(path), _) => open_parquet(path).map(|reader| {
-            (
-                "results.sage.parquet".to_string(),
-                reader.metadata().file_metadata().num_rows() as usize,
-            )
-        }),
+        // From the footer: no row is read.
+        (Some(reader), _) => Some((
+            "results.sage.parquet".to_string(),
+            reader.metadata().file_metadata().num_rows() as usize,
+        )),
         (None, Some(table)) => Some(("results.sage.tsv".to_string(), table.rows.len())),
         (None, None) => None,
     };
-    // Only SP-IO-006 reads the spectrum ids, and only for an mzML run that
-    // observed no ion mobility.
-    let mobility_unobserved = summary
+    // Only SP-IO-006 reads the spectrum ids, and only for a run with mzML
+    // input (a .d is read with its mobility). It samples the first rows of
+    // each file and stops once every file is sampled.
+    let mzml_input = summary
         .pointer("/inputs/mzml_files")
         .and_then(Value::as_u64)
-        .is_some_and(|files| files > 0)
-        && summary.pointer("/models/ion_mobility_observed") == Some(&Value::Bool(false));
-    let bruker_id_files = mobility_unobserved
+        .is_some_and(|files| files > 0);
+    let files = summary
+        .get("files")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    let bruker_id_files = mzml_input
         .then(|| match (&parquet, &tsv) {
-            (Some(path), _) => bruker_id_files_in_parquet(path),
+            (Some(reader), _) => bruker_id_files_in_parquet(reader.as_ref(), files),
             (None, Some(table)) => Some(bruker_id_files_in_tsv(table)),
             (None, None) => None,
         })
         .flatten();
     let contaminant_overlap = contaminant_overlap(&summary);
-    // Only SP-DB-001 reads the FASTA, and only when no contaminant FASTA was
-    // searched; it is streamed from the URL the run recorded.
+    // SP-DB-001 reads the FASTA only when no contaminant FASTA was searched;
+    // it is streamed from the URL the run recorded.
     let contaminants_searched = summary
         .pointer("/provenance/metadata/config/database/contaminant_fasta")
         .is_some_and(|value| !value.is_null());
@@ -1949,74 +1978,125 @@ fn is_bruker_tdf_id(id: &str) -> bool {
         .any(|token| token.starts_with("frame="))
 }
 
-/// Files of `results.sage.parquet` with Bruker TDF spectrum ids, sorted.
-fn bruker_id_files_in_parquet(path: &str) -> Option<Vec<String>> {
+/// Rows of each file SP-IO-006 samples: a file is reported when its
+/// spectrum ids are Bruker TDF ids and none of these rows has a mobility.
+const MOBILITY_SAMPLE_ROWS: usize = 20;
+
+/// Per-file sample for SP-IO-006: (rows seen, Bruker TDF ids, any mobility).
+#[derive(Default)]
+struct MobilitySample {
+    rows: usize,
+    bruker: bool,
+    mobility: bool,
+}
+
+impl MobilitySample {
+    fn add(&mut self, scannr: &str, mobility: f64) {
+        if self.rows == 0 {
+            self.bruker = is_bruker_tdf_id(scannr);
+        }
+        self.rows += 1;
+        self.mobility |= mobility.is_finite() && mobility > 0.0;
+    }
+}
+
+/// Files, sorted, whose spectrum ids are Bruker TDF ids but whose sampled
+/// rows carry no ion mobility.
+fn stripped_mobility_files(
+    samples: std::collections::BTreeMap<String, MobilitySample>,
+) -> Vec<String> {
+    samples
+        .into_iter()
+        .filter(|(_, sample)| sample.bruker && !sample.mobility)
+        .map(|(file, _)| file)
+        .collect()
+}
+
+/// SP-IO-006's files from `results.sage.parquet`, reading the first
+/// [`MOBILITY_SAMPLE_ROWS`] rows of each file and stopping once all `files`
+/// of the run (when known) are sampled.
+fn bruker_id_files_in_parquet(
+    reader: &dyn parquet::file::reader::FileReader,
+    files: Option<usize>,
+) -> Option<Vec<String>> {
     use parquet::record::Field;
-    let reader = open_parquet(path)?;
     let schema = reader.metadata().file_metadata().schema();
     let fields = schema
         .get_fields()
         .iter()
-        .filter(|field| matches!(field.name(), "filename" | "scannr"))
+        .filter(|field| matches!(field.name(), "filename" | "scannr" | "ion_mobility"))
         .cloned()
         .collect::<Vec<_>>();
-    if fields.len() != 2 {
+    if fields.len() != 3 {
         return None;
     }
     let projection = parquet::schema::types::Type::group_type_builder(schema.name())
         .with_fields(fields)
         .build()
         .ok()?;
-    let mut files = std::collections::BTreeSet::new();
+    let mut samples: std::collections::BTreeMap<String, MobilitySample> = Default::default();
+    let mut complete = 0;
     for row in reader.get_row_iter(Some(projection)).ok()? {
         let row = row.ok()?;
-        let (mut file, mut bruker) = (None, false);
+        let (mut file, mut scannr, mut mobility) = (None, None, 0.0);
         for (name, value) in row.get_column_iter() {
-            if let Field::Str(text) = value {
-                match name.as_str() {
-                    "filename" => file = Some(text),
-                    "scannr" => bruker = is_bruker_tdf_id(text),
-                    _ => {}
-                }
+            match (name.as_str(), value) {
+                ("filename", Field::Str(text)) => file = Some(text),
+                ("scannr", Field::Str(text)) => scannr = Some(text),
+                ("ion_mobility", Field::Float(v)) => mobility = f64::from(*v),
+                ("ion_mobility", Field::Double(v)) => mobility = *v,
+                _ => {}
             }
         }
-        if let (Some(file), true) = (file, bruker) {
-            files.insert(file.clone());
+        let (Some(file), Some(scannr)) = (file, scannr) else {
+            continue;
+        };
+        let sample = samples.entry(file.clone()).or_default();
+        if sample.rows >= MOBILITY_SAMPLE_ROWS {
+            continue;
+        }
+        sample.add(scannr, mobility);
+        if sample.rows == MOBILITY_SAMPLE_ROWS {
+            complete += 1;
+            if files.is_some_and(|files| complete >= files) {
+                break;
+            }
         }
     }
-    Some(files.into_iter().collect())
+    Some(stripped_mobility_files(samples))
 }
 
 /// The same from `results.sage.tsv`.
 fn bruker_id_files_in_tsv(table: &Table) -> Vec<String> {
-    let files = table
-        .rows()
-        .filter(|row| row.text("scannr").is_some_and(is_bruker_tdf_id))
-        .filter_map(|row| row.text("filename").map(str::to_owned))
-        .collect::<std::collections::BTreeSet<_>>();
-    files.into_iter().collect()
+    let mut samples: std::collections::BTreeMap<String, MobilitySample> = Default::default();
+    for row in table.rows() {
+        let (Some(file), Some(scannr)) = (row.text("filename"), row.text("scannr")) else {
+            continue;
+        };
+        let sample = samples.entry(file.to_string()).or_default();
+        if sample.rows < MOBILITY_SAMPLE_ROWS {
+            sample.add(scannr, row.number("ion_mobility").unwrap_or(0.0));
+        }
+    }
+    stripped_mobility_files(samples)
 }
 
-/// A FASTA's entries as (accession, hash of the sequence), streamed from a
-/// path or URL; `None` when it cannot be read.
-fn fasta_sequences(path: &str) -> Option<Vec<(String, u64)>> {
+/// Visit a FASTA's entries as (accession, hash of the sequence), streamed
+/// from a path or URL; `None` when it cannot be read.
+fn for_each_fasta_entry(path: &str, mut visit: impl FnMut(String, u64)) -> Option<()> {
     use std::hash::{Hash, Hasher};
-    fn finish(
-        entries: &mut Vec<(String, u64)>,
-        accession: &mut Option<String>,
-        sequence: &mut String,
-    ) {
+    let mut finish = |accession: &mut Option<String>, sequence: &mut String| {
         if let Some(accession) = accession.take() {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             sequence.trim_end_matches('*').hash(&mut hasher);
-            entries.push((accession, hasher.finish()));
+            visit(accession, hasher.finish());
         }
         sequence.clear();
-    }
-    let (mut entries, mut accession, mut sequence) = (Vec::new(), None, String::new());
+    };
+    let (mut accession, mut sequence) = (None, String::new());
     sage_cloudpath::hash::for_each_line(path, |line| {
         if let Some(header) = line.strip_prefix('>') {
-            finish(&mut entries, &mut accession, &mut sequence);
+            finish(&mut accession, &mut sequence);
             accession = Some(header.split_whitespace().next().unwrap_or("").to_string());
         } else {
             sequence.extend(
@@ -2027,48 +2107,45 @@ fn fasta_sequences(path: &str) -> Option<Vec<(String, u64)>> {
         }
     })
     .ok()?;
-    finish(&mut entries, &mut accession, &mut sequence);
-    Some(entries)
+    finish(&mut accession, &mut sequence);
+    Some(())
 }
 
-/// SP-DB-004's input: contaminant proteins (from `contaminant_fasta` and
-/// the FASTA's own contaminant entries) whose sequence equals a target
-/// protein's. `None` when none were searched or a FASTA cannot be read.
+/// SP-DB-004's input: proteins of the searched `contaminant_fasta` (the
+/// only proteins the search classes as contaminants) whose sequence equals
+/// a protein of the FASTA. Every non-decoy entry of the FASTA is a target,
+/// its own keratins included. `None` when no contaminant FASTA was searched
+/// or a FASTA cannot be read.
 fn contaminant_overlap(summary: &Value) -> Option<ContaminantOverlap> {
+    // Provenance names a database input by its `role`.
+    let contaminant_path = summary
+        .pointer("/provenance/metadata/database_inputs")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|input| input.get("role").and_then(Value::as_str) == Some("contaminant_fasta"))?
+        .get("path")
+        .and_then(Value::as_str)?;
     let target_path = summary
         .pointer("/provenance/metadata/fasta/path")
         .and_then(Value::as_str)?;
-    let contaminant_path = summary
-        .pointer("/provenance/metadata/database_inputs")
-        .and_then(Value::as_array)
-        .and_then(|inputs| {
-            inputs.iter().find(|input| {
-                input.get("name").and_then(Value::as_str) == Some("contaminant_fasta")
-            })
-        })
-        .and_then(|input| input.get("path").and_then(Value::as_str));
     let decoy_tag = summary
         .pointer("/provenance/metadata/config/database/decoy_tag")
         .and_then(Value::as_str)
         .filter(|tag| !tag.is_empty());
-    let mut targets = std::collections::HashSet::new();
     let mut contaminants = Vec::new();
-    for (accession, hash) in fasta_sequences(target_path)? {
-        if decoy_tag.is_some_and(|tag| accession.starts_with(tag)) {
-            continue;
-        }
-        if is_contaminant_entry(&accession) {
-            contaminants.push((accession, hash));
-        } else {
-            targets.insert(hash);
-        }
-    }
-    if let Some(path) = contaminant_path {
-        contaminants.extend(fasta_sequences(path)?);
-    }
+    for_each_fasta_entry(contaminant_path, |accession, hash| {
+        contaminants.push((accession, hash))
+    })?;
     if contaminants.is_empty() {
         return None;
     }
+    // Only the hashes of the targets are kept.
+    let mut targets = std::collections::HashSet::new();
+    for_each_fasta_entry(target_path, |accession, hash| {
+        if !decoy_tag.is_some_and(|tag| accession.starts_with(tag)) {
+            targets.insert(hash);
+        }
+    })?;
     Some(ContaminantOverlap {
         contaminant_proteins: contaminants.len(),
         identical: contaminants
@@ -2112,10 +2189,9 @@ fn fasta_has_contaminant_entry(path: &str) -> Option<bool> {
 }
 
 /// Rank-1 decoy PSMs at spectrum q-value <= 0.01 among the PSMs reported in
-/// `results.sage.parquet` (a local path or an object-store URL).
-fn decoy_psms_in_parquet(path: &str) -> Option<usize> {
+/// `results.sage.parquet`.
+fn decoy_psms_in_parquet(reader: &dyn parquet::file::reader::FileReader) -> Option<usize> {
     use parquet::record::Field;
-    let reader = open_parquet(path)?;
     // Only the three columns the count needs.
     let schema = reader.metadata().file_metadata().schema();
     let fields = schema

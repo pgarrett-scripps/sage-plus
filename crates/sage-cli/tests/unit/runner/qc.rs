@@ -824,7 +824,7 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
         by(2, MassAnalyzer::Orbitrap),
         by(2, MassAnalyzer::IonTrap),
         by(2, MassAnalyzer::IonTrap),
-        by(3, MassAnalyzer::IonTrap),
+        by(3, MassAnalyzer::Orbitrap),
         by(2, MassAnalyzer::Unknown),
     ]);
     assert_eq!(
@@ -832,7 +832,8 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
         [
             (MassAnalyzer::Unknown, 1),
             (MassAnalyzer::Orbitrap, 1),
-            (MassAnalyzer::IonTrap, 3)
+            // MS2 only: an SPS-MS3 reporter scan is not searched.
+            (MassAnalyzer::IonTrap, 2)
         ]
     );
     let block = serde_json::to_value(AcquisitionFileStats {

@@ -84,7 +84,7 @@ pub struct SpectrumCensus {
     /// [`GRADIENT_BINS`] equal-width bins over `rt_start..=rt_end`; empty
     /// when the file held no spectra.
     pub bins: Vec<GradientBinCensus>,
-    /// Spectra of MS level 2 or above by the mass analyzer that recorded
+    /// MS2 spectra (MS level 2 exactly) by the mass analyzer that recorded
     /// them (`unknown` when the file does not say).
     pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
 }
@@ -167,10 +167,14 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
             level if level >= 2 => {
                 census.ms2_spectra += 1;
                 bin.ms2_acquired += 1;
-                *census
-                    .ms2_by_analyzer
-                    .entry(spectrum.acquisition.analyzer)
-                    .or_default() += 1;
+                // MS2 only: the searched spectra. An SPS-MS3 reporter scan
+                // (an Orbitrap scan in an ion-trap MS2 run) is not one.
+                if level == 2 {
+                    *census
+                        .ms2_by_analyzer
+                        .entry(spectrum.acquisition.analyzer)
+                        .or_default() += 1;
+                }
             }
             // MS level 0 is not a spectrum either side of this counts.
             _ => {}
@@ -218,8 +222,8 @@ pub struct AcquisitionRunStats {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AcquisitionFileStats {
     pub file: String,
-    /// MS2 spectra (MS level 2 and above) by the analyzer that recorded
-    /// them: `orbitrap`, `astral`, `tof`, `ion_trap`, `other`, `unknown`.
+    /// MS2 spectra (MS level 2 exactly) by the analyzer that recorded them:
+    /// `orbitrap`, `astral`, `tof`, `ion_trap`, `other`, `unknown`.
     pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
 }
 
