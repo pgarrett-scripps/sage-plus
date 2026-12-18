@@ -258,13 +258,17 @@ mixes both, no patch is given, since one window cannot suit both: search them se
 
 **The precursor mass error drifts within a file.** The confident PSMs of a file (rank 1, target,
 spectrum q-value <= 0.01) are split into 10 retention-time bins of equal count, and the median
-precursor mass error of each bin is taken; the finding reports when those medians span 3 ppm or
-more, with the overall slope in ppm per minute. A drift is not corrected by one offset, so PSMs
-near the window edges at one end of the gradient are lost or score lower. Judged only for files
-with at least 200 confident PSMs (20 per bin). The cut is a convention, not cut from data: `info`,
-no confidence. Evidence: the results table (`rt`, `precursor_ppm`) for the file. Fix: with
-`mass_recalibration` `"off"`, the patch sets `"linear"`, which corrects the error over retention
-time; a rerun.
+precursor mass error of each bin is taken. The finding reports when those medians span at least 3
+ppm and at least 6 standard errors of a bin median (1.2533 x the robust spread within bins /
+sqrt(PSMs per bin)); ten bins of pure noise span about 3 standard errors, so noise alone does not
+fire it. With `mass_recalibration` on, the corrected error (`calibrated_precursor_ppm`) is judged,
+so a drift the search already removed is not reported. The message says whether the medians follow
+a linear trend (least-squares R^2 of at least 0.5, with its slope in ppm per minute) or not (steps
+or a curve). A drift is not corrected by one offset, so PSMs near the window edges at one end of
+the gradient are lost or score lower. Judged only for files with at least 200 confident PSMs (20
+per bin). Conventions, not cut from data: `info`, no confidence. Evidence: the results table
+(`rt` and the error judged) for the file. Fix: for a linear trend with `mass_recalibration` `"off"`
+or `"static"`, the patch sets `"linear"`; a rerun. A drift that is not linear gets no patch.
 
 ### SP-ID-007
 

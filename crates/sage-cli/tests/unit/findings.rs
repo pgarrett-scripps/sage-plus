@@ -101,6 +101,7 @@ fn clean_psms() -> Vec<Psm> {
                 proteins: format!("sp|P{:05}|PROT{}_HUMAN", n % 200, n % 200),
                 rt: n as f64 * 60.0 / 400.0,
                 precursor_ppm: 0.5 + jitter(n),
+                calibrated_ppm: f64::NAN,
                 expmass: 1500.0 + n as f64,
                 protein_q: 0.001,
                 contaminant: false,
@@ -1467,6 +1468,7 @@ fn species_psms(species: &str, proteins: usize, peptides: usize, q: f64) -> Vec<
                 proteins: format!("sp|Q{protein:05}|P{protein}_{species}"),
                 rt: 10.0,
                 precursor_ppm: 0.5,
+                calibrated_ppm: f64::NAN,
                 expmass: 1500.0,
                 protein_q: q,
                 contaminant: false,
@@ -1730,4 +1732,70 @@ fn tmt_reporters_from_impure_ms2_isolation_are_reported() {
     assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
     with_isolation(&mut sources, 300, 55.0, 30.0);
     assert!(codes(&run(&sources), "SP-QNT-007").is_empty());
+}
+
+#[test]
+fn mass_error_noise_without_drift_is_not_reported() {
+    // 200 PSMs (20 per bin) with a 5 ppm spread and no drift: the medians
+    // of ten bins span 3-5 ppm by chance alone.
+    let mut sources = sources();
+    let psms = sources.psms.as_mut().unwrap();
+    psms.retain(|psm| psm.file == "a.mzML");
+    psms.truncate(200);
+    for (n, psm) in psms.iter_mut().enumerate() {
+        psm.rt = n as f64 * 0.3;
+        psm.precursor_ppm = 1.0 + 9.0 * jitter(n * 31 + 5);
+    }
+    assert!(codes(&run(&sources), "SP-MASS-006").is_empty());
+}
+
+#[test]
+fn a_drift_that_is_not_a_trend_gets_no_linear_patch() {
+    // A U-shaped error: +4 ppm at both ends of the gradient, 0 in the middle.
+    let mut sources = sources();
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            psm.precursor_ppm += 4.0 * ((psm.rt - 30.0) / 30.0).powi(2) * 2.0;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MASS-006");
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].suggested_change.is_empty(),
+        "{:?}",
+        found[0].suggested_change
+    );
+    assert!(
+        found[0].message.contains("not a linear trend"),
+        "{}",
+        found[0].message
+    );
+}
+
+#[test]
+fn a_drift_already_corrected_by_recalibration_is_not_reported() {
+    let mut sources = sources();
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            // Raw errors drift; the recalibrated ones are flat.
+            psm.calibrated_ppm = psm.precursor_ppm;
+            psm.precursor_ppm += -3.0 + 8.0 * psm.rt / 60.0;
+        }
+    }
+    sources.summary["provenance"]["metadata"]["config"]["mass_recalibration"] = json!("linear");
+    assert!(codes(&run(&sources), "SP-MASS-006").is_empty());
+    // Static recalibration corrects an offset, not a drift: reported, and
+    // the patch moves it to linear.
+    for psm in sources.psms.as_mut().unwrap() {
+        if psm.file == "b.mzML" {
+            psm.calibrated_ppm = psm.precursor_ppm - 1.0;
+        }
+    }
+    sources.summary["provenance"]["metadata"]["config"]["mass_recalibration"] = json!("static");
+    let found = codes(&run(&sources), "SP-MASS-006");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "linear"})]
+    );
 }

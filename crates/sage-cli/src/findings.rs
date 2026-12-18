@@ -273,6 +273,9 @@ pub struct Psm {
     pub rt: f64,
     /// Observed precursor mass error, ppm (after the isotope error).
     pub precursor_ppm: f64,
+    /// The error after the run's mass correction
+    /// (`calibrated_precursor_ppm`); NaN when absent.
+    pub calibrated_ppm: f64,
     /// Observed precursor neutral mass, Da.
     pub expmass: f64,
     /// Protein q-value; infinite when absent.
@@ -568,6 +571,12 @@ const MASS006_BINS: usize = 10;
 const MASS006_MIN_PSMS: usize = 200;
 /// SP-MASS-006: a span of the bin medians this wide or wider is reported.
 const MASS006_RANGE_PPM: f64 = 3.0;
+/// SP-MASS-006: the span must also reach this many standard errors of a bin
+/// median; ten bins of pure noise span about 3 standard errors.
+const MASS006_SE_MULTIPLE: f64 = 6.0;
+/// SP-MASS-006: bin medians whose least-squares line explains this share of
+/// their variation are a linear trend.
+const MASS006_TREND_R2: f64 = 0.5;
 /// SP-MASS-005: an ion trap's fragment window below this many ppm (ion-trap
 /// fragment errors are tenths of a Da: 300 ppm at m/z 1000 is 0.3 Da).
 const MASS005_ION_TRAP_PPM: f64 = 100.0;
@@ -1577,30 +1586,42 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// SP-MASS-006: the precursor mass error drifts within a file: the
-    /// medians of its confident PSMs in [`MASS006_BINS`] equal-count
-    /// retention-time bins span [`MASS006_RANGE_PPM`] or more. A single
-    /// offset cannot correct it. Needs [`MASS006_MIN_PSMS`] PSMs per file.
+    /// SP-MASS-006: the precursor mass error drifts within a file. Its
+    /// confident PSMs are split into [`MASS006_BINS`] equal-count
+    /// retention-time bins; the span of the bin medians is reported when it
+    /// reaches both [`MASS006_RANGE_PPM`] and [`MASS006_SE_MULTIPLE`]
+    /// standard errors of a bin median (from the spread within bins), so
+    /// noise alone does not fire it. A linear-recalibration patch is given
+    /// only when the medians follow a linear trend (R^2 of at least
+    /// [`MASS006_TREND_R2`]). With mass recalibration on, the corrected
+    /// error (`calibrated_precursor_ppm`) is judged: a drift the search
+    /// already removed is not reported. Needs [`MASS006_MIN_PSMS`] PSMs.
     fn mass_drift(&mut self) -> Outcome {
         let psms = self
             .sources
             .psms
             .as_ref()
             .ok_or_else(|| "the results table could not be read".to_string())?;
-        let mut by_file: BTreeMap<&str, Vec<(f64, f64)>> = BTreeMap::new();
-        for psm in psms {
-            if psm.rt.is_finite() && psm.precursor_ppm.is_finite() {
-                by_file
-                    .entry(psm.file.as_str())
-                    .or_default()
-                    .push((psm.rt, psm.precursor_ppm));
-            }
-        }
         let recalibration = config(&self.sources.summary)
             .and_then(|config| config.get("mass_recalibration"))
             .and_then(Value::as_str)
             .unwrap_or("off")
             .to_string();
+        let corrected = recalibration != "off";
+        let mut by_file: BTreeMap<&str, Vec<(f64, f64)>> = BTreeMap::new();
+        for psm in psms {
+            let error = if corrected && psm.calibrated_ppm.is_finite() {
+                psm.calibrated_ppm
+            } else {
+                psm.precursor_ppm
+            };
+            if psm.rt.is_finite() && error.is_finite() {
+                by_file
+                    .entry(psm.file.as_str())
+                    .or_default()
+                    .push((psm.rt, error));
+            }
+        }
         let mut found = Vec::new();
         for (file, mut points) in by_file {
             if points.len() < MASS006_MIN_PSMS {
@@ -1608,34 +1629,46 @@ impl Checker<'_> {
             }
             points.sort_by(|a, b| a.0.total_cmp(&b.0));
             let size = points.len() / MASS006_BINS;
-            let bins = (0..MASS006_BINS)
+            let slices = (0..MASS006_BINS)
                 .map(|bin| {
                     let end = if bin + 1 == MASS006_BINS {
                         points.len()
                     } else {
                         (bin + 1) * size
                     };
-                    let slice = &points[bin * size..end];
+                    &points[bin * size..end]
+                })
+                .collect::<Vec<_>>();
+            let bins = slices
+                .iter()
+                .map(|slice| {
                     let rt = median(&slice.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or(0.0);
                     let ppm = median(&slice.iter().map(|p| p.1).collect::<Vec<_>>()).unwrap_or(0.0);
                     (rt, ppm)
                 })
                 .collect::<Vec<_>>();
+            // The spread within bins, so a drift does not inflate the noise.
+            let residuals = slices
+                .iter()
+                .zip(&bins)
+                .flat_map(|(slice, bin)| slice.iter().map(move |p| p.1 - bin.1))
+                .collect::<Vec<_>>();
+            let standard_error = 1.2533 * robust_sd(&residuals) / (size.max(1) as f64).sqrt();
+            let cut = MASS006_RANGE_PPM.max(MASS006_SE_MULTIPLE * standard_error);
             let (low, high) = bins
                 .iter()
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), b| {
                     (lo.min(b.1), hi.max(b.1))
                 });
             let range = high - low;
-            if range < MASS006_RANGE_PPM {
+            if range < cut {
                 continue;
             }
-            // Least-squares slope of the bin medians against retention time.
+            // Least-squares line through the bin medians, and how much of
+            // their variation it explains.
             let n = bins.len() as f64;
-            let (mean_rt, mean_ppm) = (
-                bins.iter().map(|b| b.0).sum::<f64>() / n,
-                bins.iter().map(|b| b.1).sum::<f64>() / n,
-            );
+            let mean_rt = bins.iter().map(|b| b.0).sum::<f64>() / n;
+            let mean_ppm = bins.iter().map(|b| b.1).sum::<f64>() / n;
             let spread = bins.iter().map(|b| (b.0 - mean_rt).powi(2)).sum::<f64>();
             let slope = if spread > 0.0 {
                 bins.iter()
@@ -1645,46 +1678,73 @@ impl Checker<'_> {
             } else {
                 0.0
             };
-            found.push((file.to_string(), points.len(), range, low, high, slope));
+            let total = bins.iter().map(|b| (b.1 - mean_ppm).powi(2)).sum::<f64>();
+            let unexplained = bins
+                .iter()
+                .map(|b| (b.1 - (mean_ppm + slope * (b.0 - mean_rt))).powi(2))
+                .sum::<f64>();
+            let r2 = if total > 0.0 {
+                1.0 - unexplained / total
+            } else {
+                0.0
+            };
+            found.push((
+                file.to_string(),
+                points.len(),
+                range,
+                low,
+                high,
+                slope,
+                r2 >= MASS006_TREND_R2,
+                cut,
+            ));
         }
-        for (file, n, range, low, high, slope) in found {
+        let patchable = matches!(recalibration.as_str(), "off" | "static");
+        for (file, n, range, low, high, slope, trend, cut) in found {
             let file_id = self
                 .sources
                 .qc
                 .as_ref()
                 .and_then(|qc| self.file_id(&file, qc));
+            let patch = trend && patchable;
+            let shape = if trend {
+                format!("a linear trend of {slope:+.3} ppm/min")
+            } else {
+                "not a linear trend (steps or a curve), which linear recalibration does not fit"
+                    .to_string()
+            };
             self.push(Finding {
                 code: "SP-MASS-006".into(),
                 title: "The precursor mass error drifts within a file".into(),
                 severity: Severity::Info,
                 message: format!(
-                    "{file}: the median precursor mass error of its {n} confident PSMs moves from {low:.1} to {high:.1} ppm across {MASS006_BINS} retention-time bins ({range:.1} ppm, {slope:+.3} ppm/min overall); one offset does not correct a drift, so PSMs near the window edges at one end of the gradient are lost or weakened{}",
-                    if recalibration == "off" {
-                        "; mass_recalibration \"linear\" corrects it over retention time"
-                    } else {
-                        ""
-                    }
+                    "{file}: the median {}precursor mass error of its {n} confident PSMs moves from {low:.1} to {high:.1} ppm across {MASS006_BINS} retention-time bins ({range:.1} ppm, beyond the {cut:.1} ppm noise allows), {shape}; one offset does not correct a drift, so PSMs near the window edges at one end of the gradient are lost or weakened{}",
+                    if corrected { "corrected " } else { "" },
+                    if patch { "; mass_recalibration \"linear\" corrects it over retention time" } else { "" }
                 ),
                 scope: file_scope(&file, file_id),
                 measured: measured("precursor_ppm_drift_range", range, "ppm"),
                 threshold: threshold(
                     ">=",
-                    MASS006_RANGE_PPM,
-                    "convention: a calibrated instrument holds its mass error within a few ppm over a run; not cut from data",
+                    cut,
+                    "the larger of 3 ppm and 6 standard errors of a bin median (1.2533 x the within-bin robust SD / sqrt(PSMs per bin)); conventions, not cut from data",
                 ),
                 confidence: None,
                 evidence: vec![Evidence {
                     path: self.results_table(),
                     pointer: None,
                     row: Some(BTreeMap::from([("filename".to_string(), file.clone())])),
-                    columns: vec!["rt".into(), "precursor_ppm".into()],
+                    columns: vec![
+                        "rt".into(),
+                        if corrected { "calibrated_precursor_ppm" } else { "precursor_ppm" }.into(),
+                    ],
                 }],
-                suggested_change: if recalibration == "off" {
+                suggested_change: if patch {
                     vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "linear"})]
                 } else {
                     Vec::new()
                 },
-                requires_rerun: recalibration == "off",
+                requires_rerun: patch,
                 docs: docs("SP-MASS-006"),
             });
         }
@@ -3009,8 +3069,15 @@ fn scan_results_parquet(
             "is_decoy" | "rank" | "spectrum_q" => true,
             "filename" => mobility || psms_readable,
             "scannr" | "ion_mobility" => mobility,
-            "peptide" | "stripped_peptide" | "proteins" | "rt" | "precursor_ppm" | "expmass"
-            | "protein_q" | "is_contaminant" => psms_readable,
+            "peptide"
+            | "stripped_peptide"
+            | "proteins"
+            | "rt"
+            | "precursor_ppm"
+            | "calibrated_precursor_ppm"
+            | "expmass"
+            | "protein_q"
+            | "is_contaminant" => psms_readable,
             _ => false,
         })
         .cloned()
@@ -3026,10 +3093,11 @@ fn scan_results_parquet(
         let row = row.ok()?;
         let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
         let (mut scannr, mut ion_mobility) = (None, 0.0);
-        let mut psm = Psm {
-            protein_q: f64::INFINITY,
-            ..Default::default()
-        };
+        // Text is borrowed from the row and copied only for a confident PSM.
+        let (mut file, mut peptide, mut stripped, mut proteins) = (None, None, None, None);
+        let (mut rt, mut ppm, mut calibrated, mut expmass) =
+            (f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+        let (mut protein_q, mut contaminant) = (f64::INFINITY, false);
         for (name, value) in row.get_column_iter() {
             let number = match value {
                 Field::Int(v) => Some(*v as f64),
@@ -3040,35 +3108,48 @@ fn scan_results_parquet(
                 _ => None,
             };
             match (name.as_str(), value) {
-                ("filename", Field::Str(text)) => psm.file = text.clone(),
+                ("filename", Field::Str(text)) => file = Some(text),
                 ("scannr", Field::Str(text)) => scannr = Some(text),
-                ("peptide", Field::Str(text)) => psm.peptide = text.clone(),
-                ("stripped_peptide", Field::Str(text)) => psm.stripped = text.clone(),
-                ("proteins", Field::Str(text)) => psm.proteins = text.clone(),
+                ("peptide", Field::Str(text)) => peptide = Some(text),
+                ("stripped_peptide", Field::Str(text)) => stripped = Some(text),
+                ("proteins", Field::Str(text)) => proteins = Some(text),
                 ("is_decoy", _) => decoy = number.is_some_and(|n| n != 0.0),
                 ("rank", _) => rank = number.unwrap_or(0.0),
                 ("spectrum_q", _) => q = number.unwrap_or(f64::INFINITY),
                 ("ion_mobility", _) => ion_mobility = number.unwrap_or(0.0),
-                ("rt", _) => psm.rt = number.unwrap_or(f64::NAN),
-                ("precursor_ppm", _) => psm.precursor_ppm = number.unwrap_or(f64::NAN),
-                ("expmass", _) => psm.expmass = number.unwrap_or(f64::NAN),
-                ("protein_q", _) => psm.protein_q = number.unwrap_or(f64::INFINITY),
-                ("is_contaminant", _) => psm.contaminant = number.is_some_and(|n| n != 0.0),
+                ("rt", _) => rt = number.unwrap_or(f64::NAN),
+                ("precursor_ppm", _) => ppm = number.unwrap_or(f64::NAN),
+                ("calibrated_precursor_ppm", _) => calibrated = number.unwrap_or(f64::NAN),
+                ("expmass", _) => expmass = number.unwrap_or(f64::NAN),
+                ("protein_q", _) => protein_q = number.unwrap_or(f64::INFINITY),
+                ("is_contaminant", _) => contaminant = number.is_some_and(|n| n != 0.0),
                 _ => {}
             }
         }
         decoys += usize::from(decoy && rank == 1.0 && q <= 0.01);
-        if let Some(scannr) = scannr {
-            if !samples.contains_key(&psm.file) {
-                samples.insert(psm.file.clone(), MobilitySample::default());
+        if let (Some(scannr), Some(file)) = (scannr, file) {
+            if !samples.contains_key(file) {
+                samples.insert(file.clone(), MobilitySample::default());
             }
             samples
-                .get_mut(&psm.file)
+                .get_mut(file)
                 .expect("inserted above")
                 .add(scannr, ion_mobility);
         }
         if psms_readable && !decoy && rank == 1.0 && q <= 0.01 {
-            psms.push(psm);
+            let text = |value: Option<&String>| value.cloned().unwrap_or_default();
+            psms.push(Psm {
+                file: text(file),
+                peptide: text(peptide),
+                stripped: text(stripped),
+                proteins: text(proteins),
+                rt,
+                precursor_ppm: ppm,
+                calibrated_ppm: calibrated,
+                expmass,
+                protein_q,
+                contaminant,
+            });
         }
     }
     Some(ResultsScan {
@@ -3100,6 +3181,7 @@ fn psms_in_tsv(table: &Table) -> Option<Vec<Psm>> {
                 proteins: row.text("proteins").unwrap_or_default().to_string(),
                 rt: row.number("rt").unwrap_or(f64::NAN),
                 precursor_ppm: row.number("precursor_ppm").unwrap_or(f64::NAN),
+                calibrated_ppm: row.number("calibrated_precursor_ppm").unwrap_or(f64::NAN),
                 expmass: row.number("expmass").unwrap_or(f64::NAN),
                 protein_q: row.number("protein_q").unwrap_or(f64::INFINITY),
                 contaminant: flag(&row, "is_contaminant"),
