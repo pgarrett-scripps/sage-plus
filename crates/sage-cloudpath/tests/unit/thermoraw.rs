@@ -324,3 +324,39 @@ fn the_filter_names_a_narrow_ms1_scan_and_its_window() {
         (Ms1Scan::Full, None)
     );
 }
+
+#[test]
+fn the_isolation_target_is_kept_beside_the_selected_mz() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/thermo/IsolationMzOffset-ReportedMassOffset.raw");
+    let url = crate::Url::from_file_path(path).unwrap();
+    let spectra = crate::util::read_spectra(
+        &url,
+        0,
+        None,
+        crate::tdf::BrukerProcessingConfig::default(),
+        true,
+    )
+    .unwrap();
+    let precursors = spectra
+        .iter()
+        .filter(|spectrum| spectrum.ms_level == 2)
+        .flat_map(|spectrum| spectrum.precursors.first())
+        .collect::<Vec<_>>();
+    assert!(!precursors.is_empty());
+    assert!(precursors.iter().all(|p| p.isolation_target.is_some()));
+    // In this file the selected (monoisotopic) m/z sits away from the
+    // isolation target for some scans.
+    let offset = precursors
+        .iter()
+        .filter(|p| (p.mz - p.isolation_target.unwrap()).abs() > 0.1)
+        .count();
+    assert!(
+        offset > 0,
+        "{:?}",
+        precursors
+            .iter()
+            .map(|p| (p.mz, p.isolation_target))
+            .collect::<Vec<_>>()
+    );
+}

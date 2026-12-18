@@ -171,6 +171,7 @@ impl MzMLbReader {
                                 .ion_mobility()
                                 .map(|value| value as f32)
                                 .or(scan_mobility),
+                            isolation_target: (window.target > 0.0).then_some(window.target),
                         })
                         .collect::<Vec<_>>();
                     if ions.is_empty() && window.target > 0.0 {
@@ -178,6 +179,7 @@ impl MzMLbReader {
                             mz: window.target,
                             spectrum_ref,
                             isolation_window,
+                            isolation_target: Some(window.target),
                             inverse_ion_mobility: scan_mobility,
                             ..Precursor::default()
                         }]

@@ -92,8 +92,10 @@ const PURITY_PEAK_PPM: f64 = 20.0;
 /// before it in acquisition order. Judged only where that MS1 spectrum was
 /// recorded by an accurate analyzer (Orbitrap, Astral, TOF; an ion trap
 /// does not resolve the isotopes) and carries no ion mobility (summed over
-/// mobility, it is not what was isolated). The window is centred on the
-/// precursor m/z. `None` when no MS2 spectrum could be judged.
+/// mobility, it is not what was isolated). The window is placed around its
+/// isolation target (the selected m/z when the file gives none); the
+/// precursor's isotopes are counted from the selected m/z. `None` when no
+/// MS2 spectrum could be judged.
 pub fn isolation_purity(spectra: &[RawSpectrum]) -> Option<IsolationStats> {
     use sage_core::mass::Tolerance;
     use sage_core::spectrum::MassAnalyzer;
@@ -130,11 +132,14 @@ pub fn isolation_purity(spectra: &[RawSpectrum]) -> Option<IsolationStats> {
             continue;
         }
         let mz = f64::from(precursor.mz);
+        // The window's offsets are relative to its target, which may sit an
+        // isotope or more from the selected m/z.
+        let centre = precursor.isolation_target.map(f64::from).unwrap_or(mz);
         let (lo, hi) = match window {
-            Tolerance::Da(lo, hi) => (mz + f64::from(lo), mz + f64::from(hi)),
+            Tolerance::Da(lo, hi) => (centre + f64::from(lo), centre + f64::from(hi)),
             Tolerance::Ppm(lo, hi) => (
-                mz * (1.0 + f64::from(lo) * 1e-6),
-                mz * (1.0 + f64::from(hi) * 1e-6),
+                centre * (1.0 + f64::from(lo) * 1e-6),
+                centre * (1.0 + f64::from(hi) * 1e-6),
             ),
             Tolerance::Pct(..) => continue,
         };

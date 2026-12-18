@@ -189,6 +189,10 @@ impl ThermoRawReader {
                     .master_scan_number
                     .map(|scan| format!("controllerType=0 controllerNumber=1 scan={scan}")),
                 isolation_window,
+                isolation_target: value
+                    .target_mz
+                    .filter(|&mz| plausible_precursor_mz(mz))
+                    .map(|mz| mz as f32),
                 ..Default::default()
             })
         });

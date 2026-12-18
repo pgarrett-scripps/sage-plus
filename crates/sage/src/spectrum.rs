@@ -114,6 +114,10 @@ pub struct Precursor {
     pub spectrum_ref: Option<String>,
     pub isolation_window: Option<Tolerance>,
     pub inverse_ion_mobility: Option<f32>,
+    /// The isolation window's target m/z, which the file's window offsets
+    /// are relative to; `None` when the file does not state it. The
+    /// selected `mz` may sit an isotope or two away from it.
+    pub isolation_target: Option<f32>,
 }
 
 #[derive(Clone, Default, Debug)]

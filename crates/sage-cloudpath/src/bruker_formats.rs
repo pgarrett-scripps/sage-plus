@@ -184,6 +184,7 @@ pub fn read_minitdf(
             spectrum_ref: row.parent_frame.map(|frame| frame.to_string()),
             inverse_ion_mobility: row.one_over_k0.map(|value| value as f32),
             isolation_window: Some(Tolerance::Da(-half, half)),
+            isolation_target: None,
         };
         spectra.push(ms2_spectrum(
             file_id,

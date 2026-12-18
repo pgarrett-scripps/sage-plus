@@ -8,6 +8,12 @@ They were copied from the MIT-licensed
 
 - `thermo/Angiotensin_325-CID.raw` is the MIT-licensed fisher-py test file. It contains ten
   profile-mode FTMS CID MS2 scans of angiotensin from an Orbitrap Fusion Lumos.
+- `thermo/IsolationMzOffset-ReportedMassOffset.raw` is ProteoWizard's Thermo reader test file
+  (Apache-2.0), from `pwiz/data/vendor_readers/Thermo/Reader_Thermo_Test.data/` at pwiz revision
+  `699dd48953f81e4b14a02e5ae018a3f13c3b3b54` (SHA-256
+  `e211d5c55995b5c3538798dc59d81454d00536561d8be66626c35f69414d80cb`), as fetched by
+  sage-plus-raw's `scripts/fetch_public_fixtures.py`. Its MS2 scans report a selected m/z away
+  from the isolation target.
 - `bruker/example_dia.d` is a compact Bruker timsTOF DIA fixture containing the SQLite metadata
   and paired binary peak data required by the TDF reader.
 

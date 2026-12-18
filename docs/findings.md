@@ -273,7 +273,9 @@ more of its judged MS2 spectra have an isolation purity below 75%: another ion c
 quarter of the MS1 intensity in the isolation window, so the spectrum holds fragments of two
 peptides and only one is searched. Purity is measured when the file is read and recorded in
 `run-summary.json` `qc.acquisition.files[].isolation`: for each MS2 spectrum with a charge and an
-isolation window (centred on the precursor m/z), the intensity of the precursor's isotopes (-1 to
+isolation window (placed around its isolation target, which may sit an isotope or more from
+the selected m/z; around the selected m/z when the file gives no target), the intensity of the
+precursor's isotopes (-1 to
 +4, within 20 ppm) over all MS1 intensity in the window, in the MS1 spectrum before it; the
 monoisotopic peak must be present. Only MS1 from an Orbitrap, Astral or TOF analyzer without ion
 mobility is used (an ion trap does not resolve the isotopes; MS1 summed over mobility is not what

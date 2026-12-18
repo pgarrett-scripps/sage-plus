@@ -604,8 +604,10 @@ impl MzMLReader {
                             activation = activation.combine(next);
                         }
                         ISO_WINDOW_TARGET => {
+                            let target: f32 = param.parse_value()?;
+                            precursor.isolation_target = (target > 0.0).then_some(target);
                             if precursor.mz == 0.0 {
-                                precursor.mz = param.parse_value()?;
+                                precursor.mz = target;
                             }
                         }
                         ISO_WINDOW_LOWER => iso_window_lo = Some(param.parse_value()?),
