@@ -411,18 +411,28 @@ const MOD009_MIN_PSMS: usize = 50;
 const MOD009_SPREAD_FLOOR_PPM: f64 = 1.0;
 /// SP-MOD-009: the smallest Da tolerance for matching an explanation.
 const MOD009_MIN_DA_TOLERANCE: f64 = 0.002;
-/// SP-MOD-009: mass differences a second population is checked against.
+/// SP-MOD-009: unmodified PSMs a file needs before its median sets its
+/// baseline; a file with fewer is left out.
+const MOD009_MIN_FILE_REFERENCE: usize = 20;
+/// SP-MOD-009: errors the mixture is fitted to at most; larger sets are
+/// thinned evenly.
+const MOD009_MAX_FIT: usize = 5000;
+/// SP-MOD-009: signed mass differences (observed minus calculated, Da) a
+/// second population is checked against: what was called the modification
+/// against what it may have been. Isotope errors are already removed from
+/// `precursor_ppm` in a closed search, so a whole 13C is not listed.
 const NEAR_ISOBARIC: &[(&str, f64)] = &[
-    ("one 13C isotope", 1.003355),
     (
-        "deamidation against a 13C isotope peak (0.98402 vs 1.00335 Da)",
+        "the unmodified peptide's 13C peak called deamidated (1.00335 vs 0.98402 Da)",
         0.019335,
     ),
+    ("trimethylation called acetylation, or K called Q", 0.036385),
     (
-        "acetylation against trimethylation, or K against Q",
-        0.036385,
+        "acetylation called trimethylation, or Q called K",
+        -0.036385,
     ),
-    ("phosphorylation against sulfation", 0.009509),
+    ("phosphorylation called sulfation", 0.009509),
+    ("sulfation called phosphorylation", -0.009509),
 ];
 
 /// The modifications written in a peptide (`PEPM[+15.9949]K`,
@@ -479,6 +489,31 @@ struct Mixture {
     sd2: f64,
 }
 
+impl Mixture {
+    /// Whether `x` more likely belongs to the first component.
+    fn in_first(&self, x: f64) -> bool {
+        let density = |mean: f64, sd: f64| (-(x - mean).powi(2) / (2.0 * sd * sd)).exp() / sd;
+        self.weight * density(self.mean1, self.sd1)
+            >= (1.0 - self.weight) * density(self.mean2, self.sd2)
+    }
+}
+
+/// At most `limit` values, taken evenly from `values`.
+fn thinned(values: &[f64], limit: usize) -> Vec<f64> {
+    if values.len() <= limit {
+        return values.to_vec();
+    }
+    (0..limit)
+        .map(|n| values[n * values.len() / limit])
+        .collect()
+}
+
+/// The mixture fit stops after this many EM passes at most.
+const MIXTURE_MAX_ITERATIONS: usize = 200;
+/// The mixture fit stops when the log-likelihood gains less than this per
+/// value in a pass.
+const MIXTURE_TOLERANCE: f64 = 1e-7;
+
 /// Two populations, when a two-component Gaussian mixture fits `values`
 /// better than one by BIC 10, the smaller component holds at least 10%,
 /// and the components are separated (Ashman's D above 2).
@@ -504,7 +539,8 @@ fn two_populations(values: &[f64]) -> Option<Mixture> {
         mean2: sorted[sorted.len() * 3 / 4],
         sd2: sd,
     };
-    for _ in 0..200 {
+    let mut previous = f64::NEG_INFINITY;
+    for _ in 0..MIXTURE_MAX_ITERATIONS {
         let resp = values
             .iter()
             .map(|&x| {
@@ -548,6 +584,19 @@ fn two_populations(values: &[f64]) -> Option<Mixture> {
             mean2,
             sd2: var2.sqrt().max(1e-3),
         };
+        let likelihood = values
+            .iter()
+            .map(|&x| {
+                (m.weight * normal(x, m.mean1, m.sd1)
+                    + (1.0 - m.weight) * normal(x, m.mean2, m.sd2))
+                .max(1e-300)
+                .ln()
+            })
+            .sum::<f64>();
+        if (likelihood - previous).abs() <= MIXTURE_TOLERANCE * n {
+            break;
+        }
+        previous = likelihood;
     }
     let two = values
         .iter()
@@ -1751,13 +1800,16 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// SP-MOD-009: a modification's PSMs show a shifted or second
-    /// precursor mass population against the unmodified PSMs of the run:
-    /// the median shifted beyond the reference spread, or two populations
-    /// (a two-component Gaussian mixture beating one by BIC, well
-    /// separated). A second population's offset is put in Da and matched
-    /// against known near-isobaric confusions, as "consistent with". Each
-    /// file's errors are centred on its own unmodified PSMs first. Needs
+    /// SP-MOD-009: a variable modification's PSMs show a shifted or second
+    /// precursor mass population against the PSMs without variable
+    /// modifications (static ones belong to the reference): the median
+    /// shifted beyond the reference spread, or two populations (a
+    /// two-component Gaussian mixture beating one by BIC, well separated)
+    /// that the reference does not share. A second population's signed
+    /// offset is put in Da from its own PSMs' masses and matched against
+    /// known near-isobaric confusions, as "consistent with". Each file's
+    /// errors are centred on its own reference PSMs first; a file with fewer
+    /// than [`MOD009_MIN_FILE_REFERENCE`] is left out. Needs
     /// [`MOD009_MIN_PSMS`] PSMs for the modification and the reference.
     fn modification_mass_populations(&mut self) -> Outcome {
         let psms = self
@@ -1765,12 +1817,46 @@ impl Checker<'_> {
             .psms
             .as_ref()
             .ok_or_else(|| "the results table could not be read".to_string())?;
-        let usable = |psm: &&Psm| psm.precursor_ppm.is_finite();
-        // Each file's unmodified median, so files with different offsets
-        // pool without looking like two populations.
+        // Static modifications are written into every peptide they apply to:
+        // they belong to the reference, not to a group of their own.
+        let statics = config(&self.sources.summary)
+            .and_then(|config| config.pointer("/database/static_mods"))
+            .and_then(Value::as_object)
+            .map(|mods| {
+                mods.iter()
+                    .filter_map(|(site, mass)| {
+                        let site = match site.as_str() {
+                            "^" | "[" => "N-term".to_string(),
+                            "$" | "]" => "C-term".to_string(),
+                            other => other.to_string(),
+                        };
+                        Some((site, mass.as_f64()?))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let variable = |peptide: &str| {
+            peptide_modifications(peptide)
+                .into_iter()
+                .filter(|(site, label)| {
+                    let mass = label.trim_start_matches('+').parse::<f64>().ok();
+                    !statics.iter().any(|(static_site, static_mass)| {
+                        static_site == site && mass.is_some_and(|m| (m - static_mass).abs() < 0.005)
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let usable = psms
+            .iter()
+            .filter(|psm| psm.precursor_ppm.is_finite())
+            .map(|psm| (psm, variable(&psm.peptide)))
+            .collect::<Vec<_>>();
+        // Each file's median over PSMs without variable modifications, so
+        // files with different offsets pool without looking like two
+        // populations; a file with too few of them cannot be centred.
         let mut unmodified: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-        for psm in psms.iter().filter(usable) {
-            if !psm.peptide.contains('[') {
+        for (psm, mods) in &usable {
+            if mods.is_empty() {
                 unmodified
                     .entry(psm.file.as_str())
                     .or_default()
@@ -1779,35 +1865,32 @@ impl Checker<'_> {
         }
         let centre = unmodified
             .iter()
+            .filter(|(_, errors)| errors.len() >= MOD009_MIN_FILE_REFERENCE)
             .filter_map(|(file, errors)| Some((*file, median(errors)?)))
             .collect::<BTreeMap<_, _>>();
-        let reference = psms
-            .iter()
-            .filter(usable)
-            .filter(|psm| !psm.peptide.contains('['))
-            .filter_map(|psm| Some(psm.precursor_ppm - centre.get(psm.file.as_str())?))
-            .collect::<Vec<_>>();
-        if reference.len() < MOD009_MIN_PSMS {
-            return Err(format!(
-                "{} unmodified confident PSMs, fewer than the {MOD009_MIN_PSMS} needed as the reference",
-                reference.len()
-            ));
-        }
+        let mut reference = Vec::new();
         let mut groups: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
-        for psm in psms.iter().filter(usable) {
+        for (psm, mods) in &usable {
             let Some(centre) = centre.get(psm.file.as_str()) else {
                 continue;
             };
+            let error = psm.precursor_ppm - centre;
+            if mods.is_empty() {
+                reference.push(error);
+            }
             let mut seen = std::collections::BTreeSet::new();
-            for (site, label) in peptide_modifications(&psm.peptide) {
+            for (site, label) in mods {
                 let key = format!("{site}[{label}]");
                 if seen.insert(key.clone()) {
-                    groups
-                        .entry(key)
-                        .or_default()
-                        .push((psm.precursor_ppm - centre, psm.expmass));
+                    groups.entry(key).or_default().push((error, psm.expmass));
                 }
             }
+        }
+        if reference.len() < MOD009_MIN_PSMS {
+            return Err(format!(
+                "{} confident PSMs without variable modifications in files with at least {MOD009_MIN_FILE_REFERENCE}, fewer than the {MOD009_MIN_PSMS} needed as the reference",
+                reference.len()
+            ));
         }
         let judged = groups
             .values()
@@ -1815,58 +1898,75 @@ impl Checker<'_> {
             .count();
         if judged == 0 {
             return Err(format!(
-                "no modification has {MOD009_MIN_PSMS} confident PSMs"
+                "no variable modification has {MOD009_MIN_PSMS} confident PSMs"
             ));
         }
         let reference_centre = median(&reference).unwrap_or(0.0);
         let reference_spread = robust_sd(&reference).max(MOD009_SPREAD_FLOOR_PPM);
+        // Two populations the reference has too (a lock mass lost for part
+        // of the run, a step in the calibration) are not the modification's.
+        let reference_split = two_populations(&thinned(&reference, MOD009_MAX_FIT));
+        let in_reference = |mean: f64| {
+            reference_split.is_some_and(|split| {
+                (mean - split.mean1).abs() <= 2.0 * split.sd1
+                    || (mean - split.mean2).abs() <= 2.0 * split.sd2
+            })
+        };
         for (key, group) in groups {
             if group.len() < MOD009_MIN_PSMS {
                 continue;
             }
             let errors = group.iter().map(|g| g.0).collect::<Vec<_>>();
-            let mass = median(
-                &group
-                    .iter()
-                    .map(|g| g.1)
-                    .filter(|m| m.is_finite())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap_or(f64::NAN);
             let shift = median(&errors).unwrap_or(0.0) - reference_centre;
             let mut parts = Vec::new();
             if shift.abs() > reference_spread {
                 parts.push(format!(
-                    "its median precursor error is shifted by {shift:+.1} ppm against the {} unmodified PSMs (their spread {reference_spread:.1} ppm)",
+                    "its median precursor error is shifted by {shift:+.1} ppm against the {} PSMs without variable modifications (their spread {reference_spread:.1} ppm)",
                     reference.len()
                 ));
             }
             let mut measure = measured("median_shift", shift, "ppm");
-            if let Some(split) = two_populations(&errors) {
+            let split = two_populations(&thinned(&errors, MOD009_MAX_FIT));
+            if let Some(split) =
+                split.filter(|split| !(in_reference(split.mean1) && in_reference(split.mean2)))
+            {
                 // The population farther from the reference is the second.
-                let (near, far) = if (split.mean1 - reference_centre).abs()
-                    <= (split.mean2 - reference_centre).abs()
-                {
-                    (
-                        (split.weight, split.mean1),
-                        (1.0 - split.weight, split.mean2, split.sd2),
-                    )
-                } else {
+                let first_far =
+                    (split.mean1 - reference_centre).abs() > (split.mean2 - reference_centre).abs();
+                let (near, far) = if first_far {
                     (
                         (1.0 - split.weight, split.mean2),
                         (split.weight, split.mean1, split.sd1),
                     )
+                } else {
+                    (
+                        (split.weight, split.mean1),
+                        (1.0 - split.weight, split.mean2, split.sd2),
+                    )
                 };
                 let offset_ppm = far.1 - reference_centre;
-                let offset_da = offset_ppm * mass * 1e-6;
+                // In Da from the second population's own PSMs and masses.
+                let members = group
+                    .iter()
+                    .filter(|(error, mass)| mass.is_finite() && split.in_first(*error) == first_far)
+                    .collect::<Vec<_>>();
+                let offset_da = median(
+                    &members
+                        .iter()
+                        .map(|(error, mass)| (error - reference_centre) * mass * 1e-6)
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap_or(f64::NAN);
+                let mass =
+                    median(&members.iter().map(|m| m.1).collect::<Vec<_>>()).unwrap_or(f64::NAN);
                 let tolerance = (2.0 * far.2 * mass * 1e-6).max(MOD009_MIN_DA_TOLERANCE);
                 let explanations = NEAR_ISOBARIC
                     .iter()
-                    .filter(|(_, delta)| (offset_da.abs() - delta).abs() <= tolerance)
-                    .map(|(what, delta)| format!("{what} ({delta:.4} Da)"))
+                    .filter(|(_, delta)| (offset_da - delta).abs() <= tolerance)
+                    .map(|(what, delta)| format!("{what} ({delta:+.4} Da)"))
                     .collect::<Vec<_>>();
                 parts.push(format!(
-                    "its errors form two populations: {:.0}% at {:+.1} ppm and {:.0}% at {offset_ppm:+.1} ppm ({offset_da:+.4} Da at the median precursor mass of {mass:.0} Da){}",
+                    "its errors form two populations: {:.0}% at {:+.1} ppm and {:.0}% at {offset_ppm:+.1} ppm ({offset_da:+.4} Da at that population's median precursor mass of {mass:.0} Da){}",
                     near.0 * 100.0,
                     near.1 - reference_centre,
                     far.0 * 100.0,
@@ -1891,7 +1991,7 @@ impl Checker<'_> {
                 threshold: threshold(
                     ">",
                     reference_spread,
-                    "median shift beyond the unmodified PSMs' robust spread, or a two-component mixture better by BIC 10 with a share of at least 10% and Ashman's D above 2; conventions, not cut from data",
+                    "median shift beyond the robust spread of PSMs without variable modifications, or a two-component mixture better by BIC 10 with a share of at least 10% and Ashman's D above 2, not shared by those PSMs; conventions, not cut from data",
                 ),
                 confidence: None,
                 evidence: vec![Evidence {

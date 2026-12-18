@@ -1311,15 +1311,18 @@ fn a_modification_whose_mass_errors_shift_or_split_is_reported() {
     let shift = found[0].measured.as_ref().unwrap().value;
     assert!((2.0..3.0).contains(&shift), "{shift}");
 
-    // Deamidated N: half its PSMs sit 0.0193 Da low, as when a 13C isotope
-    // peak was picked for a deamidated peptide.
+    // Deamidated N: half its PSMs sit 0.0193 Da high (observed minus
+    // calculated), as when the 13C peak of the unmodified peptide (+1.00335)
+    // is called deamidated (+0.98402). Those PSMs have their own, larger
+    // masses: the offset in Da comes from them, not the group's median.
     let mut sources = self::sources();
     let mut n = 0usize;
     for psm in sources.psms.as_mut().unwrap() {
         if !psm.peptide.contains('[') && psm.file == "a.mzML" && n < 160 {
             psm.peptide = format!("PEPN[+0.9840]TIDE{n}K");
             if n.is_multiple_of(2) {
-                psm.precursor_ppm -= 0.019335 / psm.expmass * 1e6;
+                psm.expmass += 1500.0;
+                psm.precursor_ppm += 0.019335 / psm.expmass * 1e6;
             }
             n += 1;
         }
@@ -1330,8 +1333,28 @@ fn a_modification_whose_mass_errors_shift_or_split_is_reported() {
     assert!(message.contains("N[+0.9840]"), "{message}");
     assert!(message.contains("two populations"), "{message}");
     assert!(message.contains("consistent with"), "{message}");
-    assert!(message.contains("deamidation"), "{message}");
+    assert!(message.contains("called deamidated"), "{message}");
     assert!(!message.contains("sulfation"), "{message}");
+
+    // The same offset with the opposite sign (observed lighter than
+    // calculated) is not that confusion.
+    let mut sources = self::sources();
+    let mut n = 0usize;
+    for psm in sources.psms.as_mut().unwrap() {
+        if !psm.peptide.contains('[') && psm.file == "a.mzML" && n < 160 {
+            psm.peptide = format!("PEPN[+0.9840]TIDE{n}K");
+            if n.is_multiple_of(2) {
+                psm.expmass += 1500.0;
+                psm.precursor_ppm -= 0.019335 / psm.expmass * 1e6;
+            }
+            n += 1;
+        }
+    }
+    let found = codes(&run(&sources), "SP-MOD-009");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let message = &found[0].message;
+    assert!(message.contains("two populations"), "{message}");
+    assert!(message.contains("matching no known"), "{message}");
 
     // Fewer than 50 PSMs of a modification: not judged.
     let mut sources = self::sources();
@@ -1798,4 +1821,80 @@ fn a_drift_already_corrected_by_recalibration_is_not_reported() {
         found[0].suggested_change,
         vec![json!({"op": "replace", "path": "/mass_recalibration", "value": "linear"})]
     );
+}
+
+#[test]
+fn static_modifications_belong_to_the_reference() {
+    // A TMT run: every peptide carries the static label on its N-terminus
+    // and lysines, written into the peptide. They are the reference, not a
+    // modification; oxidized M is still compared with them.
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["static_mods"] =
+        json!({"C": 57.021465, "^": 229.162932, "K": 229.162932});
+    for psm in sources.psms.as_mut().unwrap() {
+        psm.peptide = format!(
+            "[+229.1629]-{}",
+            psm.peptide.replacen("K", "K[+229.1629]", 1)
+        );
+        if psm.peptide.contains("[+15.9949]") {
+            psm.precursor_ppm += 2.5;
+        }
+    }
+    let findings = run(&sources);
+    assert!(!findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MOD-009"));
+    let found = codes(&findings, "SP-MOD-009");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].message.contains("M[+15.9949]"),
+        "{}",
+        found[0].message
+    );
+}
+
+#[test]
+fn a_file_with_too_few_reference_psms_is_left_out() {
+    // c.mzML has 5 unmodified PSMs at +20 ppm and 60 oxidized ones at 0:
+    // its 5 cannot set its baseline.
+    let mut sources = sources();
+    let psms = sources.psms.as_mut().unwrap();
+    for n in 0..65usize {
+        let oxidized = n >= 5;
+        psms.push(Psm {
+            file: "c.mzML".into(),
+            peptide: if oxidized {
+                format!("PEPM[+15.9949]C{n}K")
+            } else {
+                format!("PEPC{n}K")
+            },
+            stripped: format!("PEPC{n}K"),
+            proteins: "sp|P00001|PROT1_HUMAN".into(),
+            rt: n as f64,
+            precursor_ppm: if oxidized {
+                0.5 + jitter(n)
+            } else {
+                20.0 + jitter(n)
+            },
+            calibrated_ppm: f64::NAN,
+            expmass: 1500.0,
+            protein_q: 0.001,
+            contaminant: false,
+        });
+    }
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
+}
+
+#[test]
+fn two_populations_shared_with_the_reference_are_not_reported() {
+    // Every PSM of the run, modified or not, has two populations (a lock
+    // mass lost for a third of the run): nothing specific to oxidation.
+    let mut sources = sources();
+    for psm in sources.psms.as_mut().unwrap() {
+        if (psm.expmass as usize).is_multiple_of(3) {
+            psm.precursor_ppm += 6.0;
+        }
+    }
+    assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
 }

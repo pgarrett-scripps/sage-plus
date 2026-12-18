@@ -211,22 +211,29 @@ configuration; check the alkylation step (iodoacetamide amount, time, temperatur
 
 ### SP-MOD-009
 
-**A modification's PSMs show a shifted or second mass population.** For each modification written
-in the confident PSMs' peptides (per site and label, static ones included) with at least 50 PSMs,
-its precursor mass errors are compared with the run's unmodified confident PSMs (at least 50). Each
-file's errors are first centred on its own unmodified PSMs, so files with different offsets do
-not look like two populations. Reported: (a) a median shifted by more than the unmodified PSMs'
-robust spread (1.4826 x MAD, at least 1 ppm); (b) two populations, when a two-component Gaussian
-mixture fits better than one by a BIC of 10, the smaller component holds at least 10% and the
-components are separated (Ashman's D above 2). The second population's offset is converted to Da at
-the modification's median precursor mass and matched, within twice its spread (at least 0.002 Da),
-against a short table of near-isobaric confusions: one 13C isotope (1.00335 Da); deamidation
-against a 13C isotope peak (0.0193 Da); acetylation against trimethylation, or K against Q
-(0.0364 Da); phosphorylation against sulfation (0.0095 Da). The message says "consistent with",
-never "is". Skipped with a reason when no modification or too few unmodified PSMs reach 50. The cuts
-are conventions: `info`, no confidence. Evidence: the results table (`peptide`, `precursor_ppm`,
-`expmass`). Fix: none from the configuration; check the named explanation, for example whether
-the isotope error setting lets a deamidated peptide be matched one 13C peak off.
+**A modification's PSMs show a shifted or second mass population.** For each variable modification
+written in the confident PSMs' peptides (per site and label) with at least 50 PSMs, its precursor
+mass errors are compared with the run's confident PSMs without variable modifications (at least
+50). Static modifications are written into every peptide they apply to, so they belong to the
+reference and are not judged; a TMT or iTRAQ run keeps its reference. Each file's errors are
+first centred on its own reference PSMs, so files with different offsets do not look like two
+populations; a file with fewer than 20 reference PSMs is left out. Reported: (a) a median shifted
+by more than the reference's robust spread (1.4826 x MAD, at least 1 ppm); (b) two populations,
+when a two-component Gaussian mixture fits better than one by a BIC of 10, the smaller component
+holds at least 10% and the components are separated (Ashman's D above 2), and the reference does
+not show the same two populations (a lock mass lost for part of the run splits every PSM, not one
+modification's). Mixtures are fitted to at most 5,000 errors (thinned evenly), stopping when the
+fit stops improving. The second population's signed offset (observed minus calculated) is put in
+Da from its own PSMs' masses and matched, within twice its spread (at least 0.002 Da), against a
+short table of near-isobaric confusions: the unmodified peptide's 13C peak called deamidated
+(+0.0193 Da); trimethylation called acetylation, or K called Q (+0.0364 Da), and the reverse
+(-0.0364 Da); phosphorylation called sulfation (+0.0095 Da), and the reverse (-0.0095 Da). A whole
+13C isotope is not listed: a closed search already removes isotope errors from `precursor_ppm`.
+The message says "consistent with", never "is". Skipped with a reason when no variable
+modification or too few reference PSMs reach 50. The cuts are conventions: `info`, no confidence.
+Evidence: the results table (`peptide`, `precursor_ppm`, `expmass`). Fix: none from the
+configuration; check the named explanation, for example whether the isotope error setting lets an
+unmodified peptide's 13C peak be matched as deamidated.
 
 ### SP-ID-002
 
