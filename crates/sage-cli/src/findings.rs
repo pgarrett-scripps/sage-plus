@@ -1916,9 +1916,19 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         .is_none()
         .then(|| text("results.sage.tsv").map(|text| Table::parse(&text)))
         .flatten();
-    let decoy_psms = parquet
+    // Only SP-IO-006 reads the spectrum ids and mobility, and only for a
+    // run with mzML input (a .d is read with its mobility). They are read
+    // in the same pass over the table as the decoy count.
+    let mzml_input = summary
+        .pointer("/inputs/mzml_files")
+        .and_then(Value::as_u64)
+        .is_some_and(|files| files > 0);
+    let scan = parquet
         .as_deref()
-        .and_then(decoy_psms_in_parquet)
+        .and_then(|reader| scan_results_parquet(reader, mzml_input));
+    let decoy_psms = scan
+        .as_ref()
+        .map(|(decoys, _)| *decoys)
         .or_else(|| tsv.as_ref().map(decoy_psms_in_tsv));
     let results_rows = match (&parquet, &tsv) {
         // From the footer: no row is read.
@@ -1929,24 +1939,11 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         (None, Some(table)) => Some(("results.sage.tsv".to_string(), table.rows.len())),
         (None, None) => None,
     };
-    // Only SP-IO-006 reads the spectrum ids, and only for a run with mzML
-    // input (a .d is read with its mobility). It samples the first rows of
-    // each file and stops once every file is sampled.
-    let mzml_input = summary
-        .pointer("/inputs/mzml_files")
-        .and_then(Value::as_u64)
-        .is_some_and(|files| files > 0);
-    let files = summary
-        .get("files")
-        .and_then(Value::as_u64)
-        .map(|n| n as usize);
-    let bruker_id_files = mzml_input
-        .then(|| match (&parquet, &tsv) {
-            (Some(reader), _) => bruker_id_files_in_parquet(reader.as_ref(), files),
-            (None, Some(table)) => Some(bruker_id_files_in_tsv(table)),
-            (None, None) => None,
-        })
-        .flatten();
+    let bruker_id_files = match (&scan, &tsv) {
+        (Some((_, files)), _) => files.clone(),
+        (None, Some(table)) if mzml_input => Some(bruker_id_files_in_tsv(table)),
+        _ => None,
+    };
     let contaminant_overlap = contaminant_overlap(&summary);
     // SP-DB-001 reads the FASTA only when no contaminant FASTA was searched;
     // it is streamed from the URL the run recorded.
@@ -1978,30 +1975,23 @@ fn is_bruker_tdf_id(id: &str) -> bool {
         .any(|token| token.starts_with("frame="))
 }
 
-/// Rows of each file SP-IO-006 samples: a file is reported when its
-/// spectrum ids are Bruker TDF ids and none of these rows has a mobility.
-const MOBILITY_SAMPLE_ROWS: usize = 20;
-
-/// Per-file sample for SP-IO-006: (rows seen, Bruker TDF ids, any mobility).
+/// What SP-IO-006 learns of one file from its PSMs: whether its spectrum
+/// ids are Bruker TDF ids, and whether any PSM carries ion mobility.
 #[derive(Default)]
 struct MobilitySample {
-    rows: usize,
     bruker: bool,
     mobility: bool,
 }
 
 impl MobilitySample {
     fn add(&mut self, scannr: &str, mobility: f64) {
-        if self.rows == 0 {
-            self.bruker = is_bruker_tdf_id(scannr);
-        }
-        self.rows += 1;
+        self.bruker |= is_bruker_tdf_id(scannr);
         self.mobility |= mobility.is_finite() && mobility > 0.0;
     }
 }
 
-/// Files, sorted, whose spectrum ids are Bruker TDF ids but whose sampled
-/// rows carry no ion mobility.
+/// Files, sorted, whose spectrum ids are Bruker TDF ids but none of whose
+/// PSMs carries ion mobility.
 fn stripped_mobility_files(
     samples: std::collections::BTreeMap<String, MobilitySample>,
 ) -> Vec<String> {
@@ -2012,58 +2002,78 @@ fn stripped_mobility_files(
         .collect()
 }
 
-/// SP-IO-006's files from `results.sage.parquet`, reading the first
-/// [`MOBILITY_SAMPLE_ROWS`] rows of each file and stopping once all `files`
-/// of the run (when known) are sampled.
-fn bruker_id_files_in_parquet(
+/// One pass over `results.sage.parquet`: the rank-1 decoy PSMs at
+/// spectrum q-value <= 0.01, and, when `mobility` is asked for, SP-IO-006's
+/// files judged from every PSM (`None` when the table lacks the columns).
+/// `None` when the decoy columns cannot be read.
+fn scan_results_parquet(
     reader: &dyn parquet::file::reader::FileReader,
-    files: Option<usize>,
-) -> Option<Vec<String>> {
+    mobility: bool,
+) -> Option<(usize, Option<Vec<String>>)> {
     use parquet::record::Field;
     let schema = reader.metadata().file_metadata().schema();
+    let has = |name: &str| schema.get_fields().iter().any(|field| field.name() == name);
+    if !["is_decoy", "rank", "spectrum_q"]
+        .iter()
+        .all(|name| has(name))
+    {
+        return None;
+    }
+    let mobility = mobility
+        && ["filename", "scannr", "ion_mobility"]
+            .iter()
+            .all(|name| has(name));
     let fields = schema
         .get_fields()
         .iter()
-        .filter(|field| matches!(field.name(), "filename" | "scannr" | "ion_mobility"))
+        .filter(|field| match field.name() {
+            "is_decoy" | "rank" | "spectrum_q" => true,
+            "filename" | "scannr" | "ion_mobility" => mobility,
+            _ => false,
+        })
         .cloned()
         .collect::<Vec<_>>();
-    if fields.len() != 3 {
-        return None;
-    }
     let projection = parquet::schema::types::Type::group_type_builder(schema.name())
         .with_fields(fields)
         .build()
         .ok()?;
+    let mut decoys = 0;
     let mut samples: std::collections::BTreeMap<String, MobilitySample> = Default::default();
-    let mut complete = 0;
     for row in reader.get_row_iter(Some(projection)).ok()? {
         let row = row.ok()?;
-        let (mut file, mut scannr, mut mobility) = (None, None, 0.0);
+        let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
+        let (mut file, mut scannr, mut ion_mobility) = (None, None, 0.0);
         for (name, value) in row.get_column_iter() {
+            let number = match value {
+                Field::Int(v) => Some(*v as f64),
+                Field::Long(v) => Some(*v as f64),
+                Field::Float(v) => Some(*v as f64),
+                Field::Double(v) => Some(*v),
+                Field::Bool(v) => Some(f64::from(u8::from(*v))),
+                _ => None,
+            };
             match (name.as_str(), value) {
                 ("filename", Field::Str(text)) => file = Some(text),
                 ("scannr", Field::Str(text)) => scannr = Some(text),
-                ("ion_mobility", Field::Float(v)) => mobility = f64::from(*v),
-                ("ion_mobility", Field::Double(v)) => mobility = *v,
+                ("is_decoy", _) => decoy = number.is_some_and(|n| n != 0.0),
+                ("rank", _) => rank = number.unwrap_or(0.0),
+                ("spectrum_q", _) => q = number.unwrap_or(f64::INFINITY),
+                ("ion_mobility", _) => ion_mobility = number.unwrap_or(0.0),
                 _ => {}
             }
         }
-        let (Some(file), Some(scannr)) = (file, scannr) else {
-            continue;
-        };
-        let sample = samples.entry(file.clone()).or_default();
-        if sample.rows >= MOBILITY_SAMPLE_ROWS {
-            continue;
-        }
-        sample.add(scannr, mobility);
-        if sample.rows == MOBILITY_SAMPLE_ROWS {
-            complete += 1;
-            if files.is_some_and(|files| complete >= files) {
-                break;
+        decoys += usize::from(decoy && rank == 1.0 && q <= 0.01);
+        if let (Some(file), Some(scannr)) = (file, scannr) {
+            if !samples.contains_key(file) {
+                samples.insert(file.clone(), MobilitySample::default());
             }
+            samples
+                .get_mut(file)
+                .expect("inserted above")
+                .add(scannr, ion_mobility);
         }
     }
-    Some(stripped_mobility_files(samples))
+    Some((decoys, mobility.then(|| stripped_mobility_files(samples))))
 }
 
 /// The same from `results.sage.tsv`.
@@ -2073,10 +2083,10 @@ fn bruker_id_files_in_tsv(table: &Table) -> Vec<String> {
         let (Some(file), Some(scannr)) = (row.text("filename"), row.text("scannr")) else {
             continue;
         };
-        let sample = samples.entry(file.to_string()).or_default();
-        if sample.rows < MOBILITY_SAMPLE_ROWS {
-            sample.add(scannr, row.number("ion_mobility").unwrap_or(0.0));
-        }
+        samples
+            .entry(file.to_string())
+            .or_default()
+            .add(scannr, row.number("ion_mobility").unwrap_or(0.0));
     }
     stripped_mobility_files(samples)
 }
@@ -2132,9 +2142,13 @@ fn contaminant_overlap(summary: &Value) -> Option<ContaminantOverlap> {
         .pointer("/provenance/metadata/config/database/decoy_tag")
         .and_then(Value::as_str)
         .filter(|tag| !tag.is_empty());
+    // The search drops an accession holding the decoy tag anywhere in it.
+    let decoy = |accession: &str| decoy_tag.is_some_and(|tag| accession.contains(tag));
     let mut contaminants = Vec::new();
     for_each_fasta_entry(contaminant_path, |accession, hash| {
-        contaminants.push((accession, hash))
+        if !decoy(&accession) {
+            contaminants.push((accession, hash))
+        }
     })?;
     if contaminants.is_empty() {
         return None;
@@ -2142,7 +2156,7 @@ fn contaminant_overlap(summary: &Value) -> Option<ContaminantOverlap> {
     // Only the hashes of the targets are kept.
     let mut targets = std::collections::HashSet::new();
     for_each_fasta_entry(target_path, |accession, hash| {
-        if !decoy_tag.is_some_and(|tag| accession.starts_with(tag)) {
+        if !decoy(&accession) {
             targets.insert(hash);
         }
     })?;
@@ -2186,50 +2200,6 @@ fn fasta_has_contaminant_entry(path: &str) -> Option<bool> {
     })
     .ok()?;
     Some(found)
-}
-
-/// Rank-1 decoy PSMs at spectrum q-value <= 0.01 among the PSMs reported in
-/// `results.sage.parquet`.
-fn decoy_psms_in_parquet(reader: &dyn parquet::file::reader::FileReader) -> Option<usize> {
-    use parquet::record::Field;
-    // Only the three columns the count needs.
-    let schema = reader.metadata().file_metadata().schema();
-    let fields = schema
-        .get_fields()
-        .iter()
-        .filter(|field| matches!(field.name(), "is_decoy" | "rank" | "spectrum_q"))
-        .cloned()
-        .collect::<Vec<_>>();
-    if fields.len() != 3 {
-        return None;
-    }
-    let projection = parquet::schema::types::Type::group_type_builder(schema.name())
-        .with_fields(fields)
-        .build()
-        .ok()?;
-    let mut count = 0;
-    for row in reader.get_row_iter(Some(projection)).ok()? {
-        let row = row.ok()?;
-        let (mut decoy, mut rank, mut q) = (false, 0.0, f64::INFINITY);
-        for (name, value) in row.get_column_iter() {
-            let number = match value {
-                Field::Int(v) => *v as f64,
-                Field::Long(v) => *v as f64,
-                Field::Float(v) => *v as f64,
-                Field::Double(v) => *v,
-                Field::Bool(v) => f64::from(u8::from(*v)),
-                _ => continue,
-            };
-            match name.as_str() {
-                "is_decoy" => decoy = number != 0.0,
-                "rank" => rank = number,
-                "spectrum_q" => q = number,
-                _ => {}
-            }
-        }
-        count += usize::from(decoy && rank == 1.0 && q <= 0.01);
-    }
-    Some(count)
 }
 
 /// The same count from `results.sage.tsv`.

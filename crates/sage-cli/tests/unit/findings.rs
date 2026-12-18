@@ -1018,3 +1018,153 @@ fn a_modification_searched_on_some_sites_lists_the_others() {
     let message = codes(&run(&sources), "SP-ID-009")[0].message.clone();
     assert!(message.contains("Deamidated (Q)"), "{message}");
 }
+
+/// A `results.sage.parquet` with the columns the findings read, one row per
+/// (filename, scannr, ion_mobility, is_decoy, rank, spectrum_q).
+fn write_results_parquet(path: &std::path::Path, rows: &[(&str, &str, f32, bool, i32, f32)]) {
+    use parquet::data_type::{BoolType, ByteArray, ByteArrayType, FloatType, Int32Type};
+    use parquet::file::{properties::WriterProperties, writer::SerializedFileWriter};
+    use std::sync::Arc;
+    let schema = Arc::new(
+        parquet::schema::parser::parse_message_type(
+            "message results { required binary filename (UTF8); required binary scannr (UTF8); \
+             required float ion_mobility; required boolean is_decoy; required int32 rank; \
+             required float spectrum_q; }",
+        )
+        .unwrap(),
+    );
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer =
+        SerializedFileWriter::new(file, schema, Arc::new(WriterProperties::builder().build()))
+            .unwrap();
+    let mut group = writer.next_row_group().unwrap();
+    let names = rows
+        .iter()
+        .map(|row| ByteArray::from(row.0))
+        .collect::<Vec<_>>();
+    let scans = rows
+        .iter()
+        .map(|row| ByteArray::from(row.1))
+        .collect::<Vec<_>>();
+    for values in [names, scans] {
+        let mut column = group.next_column().unwrap().unwrap();
+        column
+            .typed::<ByteArrayType>()
+            .write_batch(&values, None, None)
+            .unwrap();
+        column.close().unwrap();
+    }
+    let mut column = group.next_column().unwrap().unwrap();
+    let mobility = rows.iter().map(|row| row.2).collect::<Vec<_>>();
+    column
+        .typed::<FloatType>()
+        .write_batch(&mobility, None, None)
+        .unwrap();
+    column.close().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    let decoy = rows.iter().map(|row| row.3).collect::<Vec<_>>();
+    column
+        .typed::<BoolType>()
+        .write_batch(&decoy, None, None)
+        .unwrap();
+    column.close().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    let rank = rows.iter().map(|row| row.4).collect::<Vec<_>>();
+    column
+        .typed::<Int32Type>()
+        .write_batch(&rank, None, None)
+        .unwrap();
+    column.close().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    let q = rows.iter().map(|row| row.5).collect::<Vec<_>>();
+    column
+        .typed::<FloatType>()
+        .write_batch(&q, None, None)
+        .unwrap();
+    column.close().unwrap();
+    group.close().unwrap();
+    writer.close().unwrap();
+}
+
+#[test]
+fn every_psm_of_a_file_decides_whether_it_lost_its_mobility() {
+    let directory = TempDir::new("mobility-parquet");
+    let summary = summary();
+    std::fs::write(
+        directory.path().join("run-summary.json"),
+        serde_json::to_vec(&summary).unwrap(),
+    )
+    .unwrap();
+    let mut rows = vec![
+        ("a.mzML", "scan=1", 0.0, true, 1, 0.005),
+        // A rank-2 decoy and a decoy above 1%: neither counts.
+        ("a.mzML", "scan=2", 0.0, true, 2, 0.5),
+        ("a.mzML", "scan=3", 0.0, true, 1, 0.5),
+    ];
+    // b.mzML: Bruker ids, no mobility anywhere. c.mzML: Bruker ids, its
+    // mobility only after the first 20 PSMs: it kept its mobility.
+    for n in 0..25 {
+        rows.push((
+            "b.mzML",
+            "merged=1 frame=7 scanStart=1 scanEnd=9",
+            0.0,
+            false,
+            1,
+            0.001,
+        ));
+        let mobility = if n < 22 { 0.0 } else { 0.93 };
+        rows.push((
+            "c.mzML",
+            "merged=2 frame=9 scanStart=3 scanEnd=8",
+            mobility,
+            false,
+            1,
+            0.001,
+        ));
+    }
+    write_results_parquet(&directory.path().join("results.sage.parquet"), &rows);
+    let read = read_directory(directory.path()).unwrap();
+    assert_eq!(read.bruker_id_files, Some(vec!["b.mzML".to_string()]));
+    // The same pass counts the decoys: one rank-1 decoy at q <= 0.01.
+    assert_eq!(read.decoy_psms, Some(1));
+    assert_eq!(read.results_rows, Some(("results.sage.parquet".into(), 53)));
+}
+
+#[test]
+fn decoys_are_neither_targets_nor_contaminants_wherever_the_tag_sits() {
+    let directory = TempDir::new("decoy-tag");
+    let targets = directory.path().join("targets.fasta");
+    // A decoy with the tag inside the accession, as the search finds it.
+    std::fs::write(
+        &targets,
+        ">sp|P02768|ALBU_HUMAN Albumin\nMKWVTF\n>sp|rev_P04264|K2C1 Decoy\nSRYGSRSSFQRSM\n",
+    )
+    .unwrap();
+    let contaminants = directory.path().join("cont.fasta");
+    std::fs::write(
+        &contaminants,
+        ">Cont_P04264 Reversed keratin\nSRYGSRSSFQRSM\n>Cont_P02768 Albumin\nMKWVTF\n>rev_Cont_P00761 Decoy\nKCYHAASVVWQSNILSGGCFHSG\n",
+    )
+    .unwrap();
+    let mut summary = summary();
+    summary["provenance"]["metadata"]["config"]["database"]["decoy_tag"] = json!("rev_");
+    summary["provenance"]["metadata"]["fasta"] =
+        json!({"path": url::Url::from_file_path(&targets).unwrap().as_str()});
+    let input = crate::provenance::InputFile {
+        role: Some("contaminant_fasta".into()),
+        path: url::Url::from_file_path(&contaminants).unwrap().to_string(),
+        ..Default::default()
+    };
+    summary["provenance"]["metadata"]["database_inputs"] =
+        json!([serde_json::to_value(&input).unwrap()]);
+    let read = sources_from(summary, &|_| None);
+    assert_eq!(
+        read.contaminant_overlap,
+        Some(ContaminantOverlap {
+            // The tagged decoy is not a contaminant protein.
+            contaminant_proteins: 2,
+            // Cont_P04264 matches only the decoy sp|rev_P04264, not a target.
+            identical: vec!["Cont_P02768".into()],
+        })
+    );
+}

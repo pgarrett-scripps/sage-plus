@@ -252,9 +252,10 @@ none unless the question needs a wider search; then add the modification or loos
 **timsTOF spectra were searched without ion mobility.** An mzML file whose PSM spectrum ids are
 Bruker TDF native ids (`frame=`, as ProteoWizard writes timsTOF data) and whose PSMs carry no ion
 mobility: the conversion dropped the mobility arrays, so mobility did not separate co-eluting
-precursors, enter the score or constrain quantification. Judged per file from the first 20 PSM
-rows of each file in the results table, so a stripped file is found next to files that kept
-their mobility. Only files with at least one reported PSM are seen; other converters' ids are
+precursors, enter the score or constrain quantification. Judged per file from every PSM of the
+file in the results table (read in the same pass as SP-ID-001's decoy count), so a stripped file
+is found next to files that kept their mobility, and a file with any PSM carrying mobility is not
+reported. Only files with at least one reported PSM are seen; other converters' ids are
 not recognized. A fact: `info`, no
 confidence. Evidence: `results.sage.parquet` (`scannr`, `ion_mobility`) for the file,
 `/models/ion_mobility_observed`. Fix: search the `.d` directly, or convert keeping the mobility
@@ -268,7 +269,8 @@ sequence as a protein of the FASTA: human keratins or albumin in a human sample,
 non-decoy entry of the FASTA counts as a target, its own keratins included. Every peptide of a
 contaminant protein is flagged `is_contaminant`, so filtering contaminants removes the sample's
 own protein. Both FASTAs are streamed from the URLs the run recorded and compared by whole
-sequence; skipped when no `contaminant_fasta` was searched (contaminant entries inside the FASTA
+sequence. Decoy entries (the decoy tag anywhere in the accession, as the search reads it) are
+left out of both. Skipped when no `contaminant_fasta` was searched (contaminant entries inside the FASTA
 itself are not classed as contaminants by the search).
 A fact: `info`, no confidence. Evidence: `/provenance/metadata/database_inputs`,
 `/provenance/metadata/fasta`. Fix: remove those entries from the contaminant FASTA, or keep
