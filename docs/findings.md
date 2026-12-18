@@ -229,9 +229,10 @@ was detected; it is meant for heavy chemical artefacts (an iodine reagent can de
 **Gly-Gly sites look like over-alkylation.** When Gly-Gly on K (+114.0429) is searched, the
 distinct Gly-Gly sites in the confident PSMs are counted, each once however many PSMs and
 peptidoforms show it, and the share with it on the peptide's first residue reported when it reaches
-50% (at least 30 sites). The results do not give the protein position, so a site is the first
-protein with the modified K and up to six residues after it; a site is on the first residue when
-every peptide that shows it has it there. Two carbamidomethyl groups on a peptide's N-terminal amine are
+50% (at least 30 sites). A site is the modified K's position in the first protein the peptide
+maps to (`protein_sites`), so peptides of one site that end at different residues count it once;
+a results table without `protein_sites` falls back to the protein and the K with up to six
+residues after it. A site is on the first residue when every peptide that shows it has it there. Two carbamidomethyl groups on a peptide's N-terminal amine are
 isobaric with Gly-Gly (both C4H6N2O2), so over-alkylation by iodoacetamide is read as Gly-Gly on an
 N-terminal K, while genuine Gly-Gly blocks trypsin at its K and so mostly sits inside the peptide
 (a first-residue K needs a cleavage just before it, which happens but rarely dominates). Mass cannot separate them; only the site pattern is judged, and the message says

@@ -281,6 +281,9 @@ pub struct Psm {
     /// Protein q-value; infinite when absent.
     pub protein_q: f64,
     pub contaminant: bool,
+    /// The first protein the peptide maps to and the peptide's start in it
+    /// (`protein_sites`); `None` when the results table does not have it.
+    pub first_site: Option<(String, i64)>,
 }
 
 /// Contaminant proteins with the same sequence as a target protein: their
@@ -564,13 +567,16 @@ fn thinned(values: &[f64], limit: usize) -> Vec<f64> {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    // A partial Fisher-Yates shuffle picks `limit` distinct indices.
-    let mut indices = (0..values.len()).collect::<Vec<_>>();
-    for n in 0..limit {
-        let pick = n + (next() % (values.len() - n) as u64) as usize;
-        indices.swap(n, pick);
+    // Reservoir sampling (Algorithm R): `limit` values chosen uniformly,
+    // holding only the reservoir, never an index per input value.
+    let mut reservoir = values[..limit].to_vec();
+    for (n, &value) in values.iter().enumerate().skip(limit) {
+        let pick = (next() % (n as u64 + 1)) as usize;
+        if pick < limit {
+            reservoir[pick] = value;
+        }
     }
-    indices[..limit].iter().map(|&n| values[n]).collect()
+    reservoir
 }
 
 /// The mixture fit stops after this many EM passes at most.
@@ -2363,21 +2369,31 @@ impl Checker<'_> {
             label_mass(label, &database).is_some_and(|mass| (mass - GLY_GLY).abs() < 0.01)
         };
         // Gly-Gly sites, each counted once however many PSMs and
-        // peptidoforms show it. A site is its K in context: the first
-        // protein and the K with up to six residues after it (the protein
-        // position is not in the results). A site is on the first residue
-        // when every peptide that shows it has it there.
+        // peptidoforms show it. A site is its K's position in the first
+        // protein (`protein_sites`); a results table without it keys the K
+        // in context instead: the protein and the K with up to six residues
+        // after it. A site is on the first residue when every peptide that
+        // shows it has it there.
         let mut sites: BTreeMap<(&str, String), bool> = BTreeMap::new();
         for psm in psms {
-            let protein = psm.proteins.split(';').next().unwrap_or_default();
             let stripped = psm.stripped.as_bytes();
             for (index, residue, label) in residue_modifications(&psm.peptide) {
                 if residue != 'K' || !is_gg(&label) || index >= stripped.len() {
                     continue;
                 }
-                let end = (index + MOD007_SITE_CONTEXT).min(stripped.len());
-                let context = String::from_utf8_lossy(&stripped[index..end]).into_owned();
-                let on_first = sites.entry((protein, context)).or_insert(true);
+                let key = match &psm.first_site {
+                    Some((protein, start)) => {
+                        (protein.as_str(), format!("@{}", start + index as i64))
+                    }
+                    None => {
+                        let end = (index + MOD007_SITE_CONTEXT).min(stripped.len());
+                        (
+                            psm.proteins.split(';').next().unwrap_or_default(),
+                            String::from_utf8_lossy(&stripped[index..end]).into_owned(),
+                        )
+                    }
+                };
+                let on_first = sites.entry(key).or_insert(true);
                 *on_first &= index == 0;
             }
         }
@@ -3496,15 +3512,17 @@ fn lfq_features_in_passes(
     let mut features = 0;
     let mut colliding = std::collections::HashSet::new();
     for pass in 0..passes {
-        let mut pairs = Vec::new();
+        // Deduplicated as they are read, so rows repeating one feature and
+        // peptide hold one entry, not one per row.
+        let mut seen = std::collections::HashSet::new();
         each_lfq_feature(reader, &mut |peptide, file, apex, intensity| {
             let key = key_hash(file, apex, intensity);
             if key % passes == pass {
-                pairs.push((key, hash(&|h| peptide.hash(h))));
+                seen.insert((key, hash(&|h| peptide.hash(h))));
             }
         })?;
+        let mut pairs = seen.into_iter().collect::<Vec<_>>();
         pairs.sort_unstable();
-        pairs.dedup();
         for run in pairs.chunk_by(|a, b| a.0 == b.0) {
             features += 1;
             if run.len() > 1 {
@@ -3635,6 +3653,24 @@ struct ResultsScan {
 /// The columns a confident [`Psm`] needs; the others are optional.
 const PSM_COLUMNS: &[&str] = &["filename", "peptide", "rt", "precursor_ppm"];
 
+/// The protein and start of one `protein_sites` element.
+fn protein_site(site: &parquet::record::Field) -> Option<(String, i64)> {
+    use parquet::record::Field;
+    let Field::Group(site) = site else {
+        return None;
+    };
+    let (mut protein, mut start) = (None, None);
+    for (name, value) in site.get_column_iter() {
+        match (name.as_str(), value) {
+            ("protein", Field::Str(text)) => protein = Some(text.clone()),
+            ("start", Field::Int(value)) => start = Some(i64::from(*value)),
+            ("start", Field::Long(value)) => start = Some(*value),
+            _ => {}
+        }
+    }
+    protein.zip(start)
+}
+
 /// One pass over `results.sage.parquet`: the decoy count, SP-IO-006's
 /// files judged from every PSM (when `mobility` is asked for), and the
 /// confident PSMs. `None` when the decoy columns cannot be read.
@@ -3671,7 +3707,8 @@ fn scan_results_parquet(
             | "calibrated_precursor_ppm"
             | "expmass"
             | "protein_q"
-            | "is_contaminant" => psms_readable,
+            | "is_contaminant"
+            | "protein_sites" => psms_readable,
             _ => false,
         })
         .cloned()
@@ -3692,6 +3729,7 @@ fn scan_results_parquet(
         let (mut rt, mut ppm, mut calibrated, mut expmass) =
             (f64::NAN, f64::NAN, f64::NAN, f64::NAN);
         let (mut protein_q, mut contaminant) = (f64::INFINITY, false);
+        let mut first_site = None;
         for (name, value) in row.get_column_iter() {
             let number = match value {
                 Field::Int(v) => Some(*v as f64),
@@ -3717,6 +3755,9 @@ fn scan_results_parquet(
                 ("expmass", _) => expmass = number.unwrap_or(f64::NAN),
                 ("protein_q", _) => protein_q = number.unwrap_or(f64::INFINITY),
                 ("is_contaminant", _) => contaminant = number.is_some_and(|n| n != 0.0),
+                ("protein_sites", Field::ListInternal(sites)) => {
+                    first_site = sites.elements().first().and_then(protein_site)
+                }
                 _ => {}
             }
         }
@@ -3743,6 +3784,7 @@ fn scan_results_parquet(
                 expmass,
                 protein_q,
                 contaminant,
+                first_site: first_site.take(),
             });
         }
     }
@@ -3779,6 +3821,7 @@ fn psms_in_tsv(table: &Table) -> Option<Vec<Psm>> {
                 expmass: row.number("expmass").unwrap_or(f64::NAN),
                 protein_q: row.number("protein_q").unwrap_or(f64::INFINITY),
                 contaminant: flag(&row, "is_contaminant"),
+                first_site: None,
             })
             .collect(),
     )

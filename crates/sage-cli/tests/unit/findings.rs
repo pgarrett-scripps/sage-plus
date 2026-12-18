@@ -105,6 +105,7 @@ fn clean_psms() -> Vec<Psm> {
                 expmass: 1500.0 + n as f64,
                 protein_q: 0.001,
                 contaminant: false,
+                first_site: None,
             });
         }
     }
@@ -1494,6 +1495,7 @@ fn species_psms(species: &str, proteins: usize, peptides: usize, q: f64) -> Vec<
                 expmass: 1500.0,
                 protein_q: q,
                 contaminant: false,
+                first_site: None,
             });
         }
     }
@@ -1881,6 +1883,7 @@ fn a_file_with_too_few_reference_psms_is_left_out() {
             expmass: 1500.0,
             protein_q: 0.001,
             contaminant: false,
+            first_site: None,
         });
     }
     assert!(codes(&run(&sources), "SP-MOD-009").is_empty());
@@ -2468,4 +2471,41 @@ fn repeated_targeted_scans_with_a_charge_are_not_dia() {
     let found = codes(&run(&sources), "SP-MASS-001");
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(!found[0].suggested_change.is_empty());
+}
+
+#[test]
+fn a_gly_gly_site_is_its_protein_position_however_the_peptides_end() {
+    // 10 first-residue sites, each seen as K[GG]AAAAR and as the longer
+    // K[GG]AAAARPEPTIDER (a missed cleavage past the 7-residue context),
+    // and 20 internal sites: 10 of 30 sites on the first residue. Keyed by
+    // context the 10 sites count twice (20 of 40, 50%) and fire.
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] =
+        json!({"M": [15.994915], "K": [114.042927]});
+    let template = clean_psms()[0].clone();
+    let mut psms = Vec::new();
+    for site in 0..10i64 {
+        let protein = format!("sp|Q{site:05}|P{site}_HUMAN");
+        for stripped in ["KAAAAR", "KAAAARPEPTIDER"] {
+            psms.push(Psm {
+                peptide: format!("K[+114.0429]{}", &stripped[1..]),
+                stripped: stripped.into(),
+                proteins: protein.clone(),
+                first_site: Some((protein.clone(), 100)),
+                ..template.clone()
+            });
+        }
+    }
+    for site in 0..20i64 {
+        let protein = format!("sp|R{site:05}|P{site}_HUMAN");
+        psms.push(Psm {
+            peptide: "PEPK[+114.0429]TIDER".into(),
+            stripped: "PEPKTIDER".into(),
+            proteins: protein.clone(),
+            first_site: Some((protein, 40)),
+            ..template.clone()
+        });
+    }
+    sources.psms = Some(psms);
+    assert!(codes(&run(&sources), "SP-MOD-007").is_empty());
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": 10,
-  "runtime_secs": 6,
+  "runtime_secs": 5,
   "files": 1,
   "peptides_in_database": 901179,
   "fragments_in_database": 72882668,
@@ -573,7 +573,7 @@
       "recommended_ppm": 10.0
     }
   },
-  "peak_rss_bytes": 933429248,
+  "peak_rss_bytes": 941424640,
   "findings": {
     "path": "findings.json",
     "error": 0,

@@ -11,7 +11,7 @@ import pyarrow.parquet as pq
 RESULTS = ["filename", "scannr", "peptide", "stripped_peptide", "proteins", "rank", "is_decoy",
            "expmass", "missed_cleavages", "semi_enzymatic", "precursor_ppm",
            "calibrated_precursor_ppm", "rt", "ion_mobility", "spectrum_q", "peptide_q",
-           "protein_q", "is_contaminant"]
+           "protein_q", "is_contaminant", "protein_sites"]
 LFQ = ["peptide", "stripped_peptide", "proteins", "is_decoy", "filename", "intensity", "apex_rt"]
 
 src, dest = sys.argv[1:3]

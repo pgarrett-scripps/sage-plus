@@ -68,6 +68,7 @@ fn psm(peptide: String, stripped: String, proteins: String, rt: f64, ppm: f64, m
         expmass: mass,
         protein_q: 0.001,
         contaminant: false,
+        first_site: None,
     }
 }
 

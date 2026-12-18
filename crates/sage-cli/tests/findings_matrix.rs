@@ -541,6 +541,13 @@ fn sp_mod_007_fires_on_gly_gly_on_first_lysines() {
             json!({"mass": 114.042927, "sites": ["K"]})
     });
     let mut sources = run.sources();
+    // Sites are keyed by protein position, read from `protein_sites`.
+    assert!(sources
+        .psms
+        .as_ref()
+        .unwrap()
+        .iter()
+        .all(|psm| psm.first_site.is_some()));
     let mut changed = 0;
     for psm in sources.psms.as_mut().unwrap() {
         if psm.peptide.starts_with('K') && !psm.peptide.starts_with("K[") {
