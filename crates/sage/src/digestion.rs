@@ -11,7 +11,7 @@ use crate::cleavage::ValidatedCustomCleavageLibrary;
 use crate::enzyme::{Enzyme, ProteinOccurrence, METAP_SECOND_RESIDUES};
 use crate::peptide::Peptide;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// How a peptide's termini sit against its protein.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +113,7 @@ pub fn classify_peptide(
     peptide: &Peptide,
     clip_n_term_met: bool,
 ) -> Option<TerminusClass> {
-    classify_cleavages(enzyme, peptide, clip_n_term_met, None).1
+    classify_cleavages(enzyme, peptide, clip_n_term_met, None, &|_| false).1
 }
 
 /// Missed cleavages and termini class of `peptide` at its most enzymatic
@@ -125,6 +125,7 @@ fn classify_cleavages(
     peptide: &Peptide,
     clip_n_term_met: bool,
     custom_cleavages: Option<&ValidatedCustomCleavageLibrary>,
+    blocked: &dyn Fn(usize) -> bool,
 ) -> (usize, Option<TerminusClass>) {
     let rank = |class: TerminusClass| match class {
         TerminusClass::Enzymatic => 0,
@@ -150,12 +151,30 @@ fn classify_cleavages(
                     clip_n_term_met,
                     custom_boundaries,
                 ),
-                missed_cleavages(enzyme, &written),
+                unblocked_missed_cleavages(enzyme, &written, blocked),
             )
         })
         .min_by_key(|&(class, missed)| (rank(class), missed))
         .map(|(class, missed)| (missed, Some(class)))
-        .unwrap_or_else(|| (missed_cleavages(enzyme, peptide.sequence.as_bytes()), None))
+        .unwrap_or_else(|| {
+            (
+                unblocked_missed_cleavages(enzyme, peptide.sequence.as_bytes(), blocked),
+                None,
+            )
+        })
+}
+
+/// [`missed_cleavages`], leaving out a site after a residue `blocked` names.
+fn unblocked_missed_cleavages(
+    enzyme: &Enzyme,
+    sequence: &[u8],
+    blocked: &dyn Fn(usize) -> bool,
+) -> usize {
+    sequence
+        .windows(2)
+        .enumerate()
+        .filter(|(index, pair)| enzyme.cleaves_between(pair[0], pair[1]) && !blocked(*index))
+        .count()
 }
 
 /// `peptide`'s residues as written in the FASTA at `occurrence`. Only a
@@ -305,18 +324,51 @@ pub fn summarize_with_custom_cleavages<'a, I>(
 where
     I: IntoIterator<Item = &'a Peptide>,
 {
-    let mut seen = HashSet::new();
-    let mut targets = DigestionCounts::default();
-    let mut decoys = DigestionCounts::default();
+    summarize_with_blocked_sites(
+        enzyme,
+        clip_n_term_met,
+        custom_cleavages,
+        |_, _| false,
+        peptides,
+    )
+}
+
+/// [`summarize_with_custom_cleavages`], where a cleavage site after the
+/// residue at index `i` is not counted as missed when `blocked(peptide, i)`:
+/// a modification the protease does not cut after, such as Gly-Gly or an
+/// acetyl group on lysine. A sequence identified in several peptidoforms
+/// counts its fewest missed cleavages.
+pub fn summarize_with_blocked_sites<'a, I, B>(
+    enzyme: Option<&Enzyme>,
+    clip_n_term_met: bool,
+    custom_cleavages: Option<&ValidatedCustomCleavageLibrary>,
+    blocked: B,
+    peptides: I,
+) -> DigestionSummary
+where
+    I: IntoIterator<Item = &'a Peptide>,
+    B: Fn(&Peptide, usize) -> bool,
+{
+    let mut seen: HashMap<(bool, &[u8]), (usize, Option<TerminusClass>)> = HashMap::new();
     for peptide in peptides {
-        if !seen.insert((peptide.decoy, peptide.sequence.as_bytes())) {
-            continue;
-        }
         let (missed, class) = match enzyme {
-            Some(enzyme) => classify_cleavages(enzyme, peptide, clip_n_term_met, custom_cleavages),
+            Some(enzyme) => classify_cleavages(
+                enzyme,
+                peptide,
+                clip_n_term_met,
+                custom_cleavages,
+                &|index| blocked(peptide, index),
+            ),
             None => (0, Some(TerminusClass::Enzymatic)),
         };
-        if peptide.decoy {
+        seen.entry((peptide.decoy, peptide.sequence.as_bytes()))
+            .and_modify(|entry| entry.0 = entry.0.min(missed))
+            .or_insert((missed, class));
+    }
+    let mut targets = DigestionCounts::default();
+    let mut decoys = DigestionCounts::default();
+    for ((decoy, _), (missed, class)) in seen {
+        if decoy {
             decoys.add(missed, class);
         } else {
             targets.add(missed, class);

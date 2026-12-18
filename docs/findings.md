@@ -103,9 +103,14 @@ never appears here.
 ### SP-IO-002
 
 **A stretch of the gradient lost its MS2 spectra.** A retention-time bin inside the file's MS2
-range (between its first and last bin with at least 10% of the file's median MS2 spectra per bin,
-never the file's first or last bin) holding under 0.25 of the file's typical (median) MS2 spectra
-per bin in that range. `info` (confidence 0.75): it catches an outage that covers most of a bin
+range (between its first and last bin with at least 10% of the file's median identified MS2
+spectra per bin, or of its acquired MS2 spectra in a `qc.gradient.tsv` without identifications;
+never the file's first or last bin) holding under 0.25 of the file's typical (median) acquired MS2
+spectra per bin in that range, with a bin above that cut somewhere before it and somewhere after
+it in the range. Identified spectra bound the range because the instrument keeps acquiring MS2
+spectra of noise before peptides elute and during the wash; the bracket keeps a slow ramp-up or
+ramp-down from counting as a dip. A spray failure that lasts to the end of the run is therefore
+not reported here. `info` (confidence 0.75): it catches an outage that covers most of a bin
 (2 of 4 planted, none falsely), not one split across two bins. Evidence: `qc.gradient.tsv` rows of
 the file (`bin`, `ms2_acquired`). Fix: check the spray and the LC; not a configuration change.
 
@@ -121,20 +126,35 @@ finding. BoxCar box scans (`SIM msx`) are left out; the interleaved full scans a
 `info`, no confidence. Evidence: `run-summary.json` `/excluded_ms1_scans/files/<n>`. Fix: none
 needed; it says why the file's MS1 counts differ from its scan count.
 
+### SP-IO-007
+
+**Spectra could not be read and were left out.** The reader could not decode some of a file's
+spectra and left them out of the search, quantification and quality control; the run went on.
+Only the Bruker TDF reader does this (a frame that fails to decompress, a precursor whose frames
+cannot be read); every other reader stops the run on an unreadable spectrum. A timsTOF frame that
+holds no peaks also fails to decode with sage-plus-tdf 0.3.0, and then nothing is lost. The log
+names the first reason. A fact: `warning`, no confidence. Evidence: `run-summary.json`
+`/qc/acquisition/files/<n>/unreadable_spectra` (`ms1`, `ms2`). Fix: none in the configuration;
+check the file (an incomplete copy, a damaged acquisition).
+
 ### SP-MASS-001
 
 **The precursor window clips real mass errors.** The precursor error the confident PSMs need
 (`recommended_tolerances.precursor.required_ppm`) reaches 1.25 times the configured
 `precursor_tol` on its narrower side, so real matches beyond the window are lost. Only for ppm
-tolerances; skipped for Da and for a window that does not straddle 0 ppm. `warning` (confidence
-0.8). Evidence:
+tolerances; skipped for Da and for a window that does not straddle 0 ppm. Skipped for a
+wide-window (DIA) search and for a file whose MS2 spectra cycle through a few isolation windows (a
+DIA acquisition searched as DDA, see SP-ID-002): there a precursor error is the distance from the
+isolation window's centre, not a mass error, and widening `precursor_tol` fixes nothing.
+`warning` (confidence 0.8). Evidence:
 `/recommended_tolerances/precursor`, `/provenance/metadata/config/precursor_tol`. Fix: a symmetric
 window of the recommended width (patch given).
 
 ### SP-MASS-002
 
 **Masses are systematically offset.** The precursor or fragment errors of the confident PSMs are
-centred more than 1.5 times max(2 ppm, half their spread) from zero. `warning` (confidence 0.75);
+centred more than 1.5 times max(2 ppm, half their spread) from zero. Precursor errors are not
+judged when SP-MASS-001 skips for a wide-window or DIA acquisition. `warning` (confidence 0.75);
 `info` when `mass_recalibration` is already on, which corrects the offset during the search.
 Evidence: `/recommended_tolerances/precursor` or `/fragment`. Fix: `mass_recalibration: "auto"`
 (patch given when it is off).
@@ -143,6 +163,12 @@ Evidence: `/recommended_tolerances/precursor` or `/fragment`. Fix: `mass_recalib
 
 **Digestion looks incomplete.** More than 50% of a file's confident peptides have a missed
 cleavage, or its share is more than 3 robust standard deviations above the run's other files.
+A cleavage site whose residue carries a variable modification in the identified peptidoform is
+not counted as missed (`digestion.tsv`, `qc.tsv` and `/qc/digestion` count the same way): the
+protease does not cut after Gly-Gly, acetyl or methyl on lysine, or after citrulline, so a diGly
+enrichment is not under-digestion. A static modification (TMT, carbamidomethyl) and an isotope
+label do not block, since they sit on every such residue, cut or not. A sequence identified in
+several peptidoforms counts its fewest missed cleavages.
 Files with fewer than 100 confident peptides are not judged. `info`, confidence null: under-
 digestion cannot be planted in silico, so the check has a false-alarm rate (none in 53 clean files)
 but no measured detection; the clean ETD run reaches 44.5%. Evidence: `digestion.tsv` row,
@@ -240,12 +266,27 @@ unmodified peptide's 13C peak be matched as deamidated.
 
 **Few MS2 spectra were identified.** Below 10% of a file's MS2 spectra identified at 1% FDR, or
 more than 3 robust standard deviations below the run's other files. The message names the likely
-causes from the run's other findings (SP-MASS-001, SP-MASS-002, SP-MOD-001, SP-MOD-002,
-SP-IO-002), or, when none fired, the database (species), the enzyme and the instrument settings.
-Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. `info`
-(confidence 0.94): it caught every file searched against the wrong species but not a wrong enzyme
-(tryptic data searched as Arg-C kept 13% identified; clean files go as low as 16.7%). Evidence:
-`qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
+causes from the run's other findings (SP-MASS-001, SP-MASS-002, SP-MASS-005, SP-MASS-007,
+SP-MOD-001, SP-MOD-002, SP-IO-002, SP-IO-007), or, when none fired, the database (species), the
+enzyme and the instrument settings.
+
+Two acquisitions are judged differently, from `run-summary.json`
+`/qc/acquisition/files/<n>/ms2_precursors` (distinct precursors: selected m/z and charge). A file
+with 1.5 to 20 MS2 spectra per distinct precursor repeats its precursors (a timsTOF conversion
+that keeps every repeat of a PASEF precursor, several activations of one precursor), so its
+identified spectra are counted against its distinct precursors, capped at 100%: a converted
+timsTOF file identifying 9.8% of its spectra identifies 26% of its precursors, as the same
+acquisition read from the `.d` does (24.7%). A file with 20 or more MS2 spectra per distinct
+precursor cycles through a few isolation windows: a DIA acquisition searched as DDA, which the
+message names first, with `wide_window` or the DIA mode as the fix. Summaries written before the
+count existed are judged on spectra.
+
+A file that identified nothing is a fact, not a threshold: a `warning` (the file contributes
+nothing to the results), and an `error` when no file of the run identified anything (the results
+are empty). Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's. Any
+other low rate is `info` (confidence 0.94): it caught every file searched against the wrong
+species but not a wrong enzyme (tryptic data searched as Arg-C kept 13% identified; clean files go
+as low as 16.7%). Evidence: `qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
 
 ### SP-MASS-005
 
@@ -261,6 +302,19 @@ not cut from data, and the check is not validated: `info`, no confidence. Eviden
 `/qc/acquisition/files`, `/provenance/metadata/config/fragment_tol`. Fix: `fragment_tol`
 `{"da": [-0.5, 0.5]}` for ion-trap MS2 or `{"ppm": [-20, 20]}` for accurate MS2; when one run
 mixes both, no patch is given, since one window cannot suit both: search them separately.
+
+### SP-MASS-007
+
+**The fragment window clips real mass errors.** The fragment error the confident PSMs need
+(`recommended_tolerances.fragment.required_ppm`) reaches twice the configured `fragment_tol` on
+its narrower side, so real fragment matches beyond the window are lost, and with them PSMs. The
+fragment twin of SP-MASS-001, at a higher multiple: clean timsTOF runs need up to 1.69 times a
++-20 ppm window (their fragment m/z carries an offset), while the same timsTOF file searched at
++-8 ppm needs 2.31 times it and loses 11.6% of its PSMs. Only for ppm tolerances; skipped for Da,
+for a window that does not straddle 0 ppm, and below 500 confident PSMs. Not validated: `info`,
+no confidence. Evidence: `/recommended_tolerances/fragment`,
+`/provenance/metadata/config/fragment_tol`. Fix: a symmetric window of the recommended width
+(patch given); a rerun.
 
 ### SP-MASS-006
 

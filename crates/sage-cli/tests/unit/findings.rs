@@ -1958,3 +1958,313 @@ fn contaminant_entries_merged_into_the_fasta_are_not_a_species() {
     sources.psms = Some(psms);
     assert!(codes(&run(&sources), "SP-DB-005").is_empty());
 }
+
+#[test]
+fn a_wide_window_search_is_not_told_to_widen_its_precursor_window() {
+    // Sweep t20, T04, T10, T22: a wide-window precursor error is the
+    // distance from the window centre (tens of thousands of ppm).
+    let mut sources = sources();
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(48259.7);
+    sources.summary["recommended_tolerances"]["precursor"]["bias_ppm"] = json!(900.0);
+    assert_eq!(codes(&run(&sources), "SP-MASS-001").len(), 1);
+    sources.summary["provenance"]["metadata"]["config"]["wide_window"] = json!(true);
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-MASS-001").is_empty());
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-001" && skip.reason.contains("wide-window")));
+    // Nor told its precursor masses are offset.
+    assert!(codes(&findings, "SP-MASS-002").is_empty(), "{findings:#?}");
+}
+
+#[test]
+fn a_dia_acquisition_searched_as_dda_is_named_and_not_patched() {
+    // Sweep T11: 74,557 MS2 spectra cycling through a few hundred windows,
+    // searched without wide_window. SP-MASS-001 patched the precursor
+    // window to +-50 ppm, which fixes nothing.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 74557, 5e10, 683, 0.9),
+        ("b.mzML", 21000, 5.2e10, 8100, 38.6),
+    ])));
+    sources.summary["recommended_tolerances"]["precursor"]["required_ppm"] = json!(23.3);
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"astral": 74557});
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(300);
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(20900);
+    let findings = run(&sources);
+    assert!(codes(&findings, "SP-MASS-001").is_empty(), "{findings:#?}");
+    assert!(findings
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-001" && skip.reason.contains("DIA")));
+    let id002 = codes(&findings, "SP-ID-002");
+    assert_eq!(id002.len(), 1, "{id002:#?}");
+    assert!(
+        id002[0].message.contains("300 isolation windows")
+            && id002[0].message.contains("wide_window"),
+        "{}",
+        id002[0].message
+    );
+    // A DDA file (one spectrum per precursor) is not one.
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(74000);
+    assert_eq!(codes(&run(&sources), "SP-MASS-001").len(), 1);
+}
+
+#[test]
+fn the_gradient_ramp_and_the_wash_are_not_a_dead_stretch() {
+    let mut sources = sources();
+    let table = |rows: &[(&str, &[(u32, u32)])]| {
+        let mut text = "file\tbin\tms2_acquired\tms2_identified\tms1_tic\n".to_string();
+        for (file, bins) in rows {
+            for (bin, (acquired, identified)) in bins.iter().enumerate() {
+                text += &format!("{file}\t{bin}\t{acquired}\t{identified}\t100\n");
+            }
+        }
+        Table::parse(&text)
+    };
+    sources.gradient = Some(table(&[
+        // Sweep t16: bin 1 is the ramp-up; bin 0 below it holds fewer.
+        (
+            "ramp.d",
+            &[
+                (1776, 1),
+                (2979, 1123),
+                (11474, 5776),
+                (15845, 8167),
+                (17681, 8709),
+                (19041, 8986),
+                (19925, 9708),
+                (19498, 10080),
+                (17869, 9543),
+                (12970, 6410),
+            ],
+        ),
+        // Sweep t03: elution ends at bin 5; bins 7-9 are the wash, where
+        // PASEF picks noise again with nothing identified.
+        (
+            "wash.d",
+            &[
+                (2136, 0),
+                (2125, 14),
+                (2329, 287),
+                (3981, 1390),
+                (2558, 843),
+                (410, 12),
+                (182, 0),
+                (1336, 0),
+                (1431, 0),
+                (1327, 0),
+            ],
+        ),
+        // A spray failure mid-run: bins 4-5 lose their MS2 spectra.
+        (
+            "outage.d",
+            &[
+                (500, 10),
+                (9000, 3000),
+                (10000, 4000),
+                (10000, 4000),
+                (300, 20),
+                (200, 10),
+                (10000, 4000),
+                (10000, 4000),
+                (9000, 3000),
+                (800, 5),
+            ],
+        ),
+    ]));
+    let findings = codes(&run(&sources), "SP-IO-002");
+    assert_eq!(findings.len(), 1, "{findings:#?}");
+    assert_eq!(findings[0].scope.file.as_deref(), Some("outage.d"));
+    assert!(
+        findings[0].message.contains("(4, 5)"),
+        "{}",
+        findings[0].message
+    );
+}
+
+#[test]
+fn repeated_precursors_are_judged_against_distinct_precursors() {
+    // Sweep t26: msconvert wrote 112,891 MS2 spectra for 42,324 PASEF
+    // precursors; 11,063 identified is 9.8% of spectra but 26% of
+    // precursors, as the same acquisition read from the .d (24.7%).
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(
+        "file\tms2_spectra\tms1_tic\tpsms\tms2_identified\tms2_identified_pct\n\
+         a.mzML\t112891\t5e10\t11093\t11063\t9.8\n\
+         b.mzML\t21000\t5.2e10\t8100\t8100\t38.6\n",
+    ));
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_by_analyzer"] = json!({"tof": 112891});
+    sources.summary["qc"]["acquisition"]["files"][0]["ms2_precursors"] = json!(42324);
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_precursors"] = json!(20950);
+    assert!(codes(&run(&sources), "SP-ID-002").is_empty());
+    // A low rate is still found, against the precursors, and says so.
+    sources.qc = Some(Table::parse(
+        "file\tms2_spectra\tms1_tic\tpsms\tms2_identified\tms2_identified_pct\n\
+         a.mzML\t112891\t5e10\t2000\t2000\t1.8\n\
+         b.mzML\t21000\t5.2e10\t8100\t8100\t38.6\n",
+    ));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 1);
+    let measure = found[0].measured.as_ref().unwrap();
+    assert_eq!(measure.name, "ms2_identified_per_precursor_pct");
+    assert!((measure.value - 100.0 * 2000.0 / 42324.0).abs() < 1e-9);
+    assert!(
+        found[0].message.contains("2.7 spectra each"),
+        "{}",
+        found[0].message
+    );
+    // Without a precursor count (an older summary), spectra decide.
+    for file in [0, 1] {
+        sources.summary["qc"]["acquisition"]["files"][file]
+            .as_object_mut()
+            .unwrap()
+            .remove("ms2_precursors");
+    }
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(
+        found[0].measured.as_ref().unwrap().name,
+        "ms2_identified_pct"
+    );
+}
+
+#[test]
+fn a_fragment_window_the_errors_reach_well_past_is_reported() {
+    let mut sources = sources();
+    // Sweep t08: a clean timsTOF run needs 33.8 ppm at +-20 ppm (1.69 x).
+    sources.summary["recommended_tolerances"]["fragment"]["required_ppm"] = json!(33.8);
+    sources.summary["recommended_tolerances"]["fragment"]["recommended_ppm"] = json!(50.0);
+    assert!(codes(&run(&sources), "SP-MASS-007").is_empty());
+    // Sweep t37: the same file at +-8 ppm needs 18.4 ppm (2.3 x).
+    sources.summary["provenance"]["metadata"]["config"]["fragment_tol"] =
+        json!({"ppm": [-8.0, 8.0]});
+    sources.summary["recommended_tolerances"]["fragment"]["required_ppm"] = json!(18.4);
+    sources.summary["recommended_tolerances"]["fragment"]["recommended_ppm"] = json!(20.0);
+    let found = codes(&run(&sources), "SP-MASS-007");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!(found[0].confidence, None);
+    assert_eq!(
+        found[0].suggested_change,
+        vec![json!({"op": "replace", "path": "/fragment_tol", "value": {"ppm": [-20.0, 20.0]}})]
+    );
+    // Just under twice the half-width is not reported.
+    sources.summary["recommended_tolerances"]["fragment"]["required_ppm"] = json!(15.9);
+    assert!(codes(&run(&sources), "SP-MASS-007").is_empty());
+    // Too few confident PSMs to judge.
+    sources.summary["recommended_tolerances"]["fragment"]["required_ppm"] = json!(18.4);
+    sources.summary["recommended_tolerances"]["psms"] = json!(400);
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-007"));
+    // Da windows are not judged.
+    sources.summary["recommended_tolerances"]["psms"] = json!(5000);
+    sources.summary["provenance"]["metadata"]["config"]["fragment_tol"] =
+        json!({"da": [-0.02, 0.02]});
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-MASS-007"));
+}
+
+#[test]
+fn no_identification_at_all_is_a_warning_and_an_empty_run_an_error() {
+    // Sweep T08, T09, T16, T21: single-file runs with 0 identified were
+    // only `info`, with 0 errors and 0 warnings in the summary.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 8000, 40.0),
+        ("b.mzML", 21000, 5.2e10, 0, 0.0),
+    ])));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert!(
+        found[0].message.contains("contributes nothing"),
+        "{}",
+        found[0].message
+    );
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 0, 0.0),
+        ("b.mzML", 21000, 5.2e10, 0, 0.0),
+    ])));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(found.len(), 2);
+    assert!(found
+        .iter()
+        .all(|finding| finding.severity == Severity::Error));
+    // A low rate above zero stays a validated `info`.
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 800, 4.0),
+        ("b.mzML", 21000, 5.2e10, 8100, 38.6),
+    ])));
+    let found = codes(&run(&sources), "SP-ID-002");
+    assert_eq!(
+        (found[0].severity, found[0].confidence),
+        (Severity::Info, Some(0.94))
+    );
+}
+
+#[test]
+fn a_fragment_tolerance_misfit_is_named_as_the_cause_of_few_identifications() {
+    // Sweep T16: ion-trap MS2 at +-20 ppm, 0 PSMs; SP-MASS-005 named the
+    // cause, SP-ID-002 said no other check did.
+    let mut sources = sources();
+    sources.qc = Some(Table::parse(&qc_tsv(&[
+        ("a.mzML", 20000, 5e10, 8000, 40.0),
+        ("b.mzML", 21000, 5.2e10, 0, 0.0),
+    ])));
+    sources.summary["qc"]["acquisition"]["files"][1]["ms2_by_analyzer"] =
+        json!({"ion_trap": 21000});
+    let findings = run(&sources);
+    assert_eq!(codes(&findings, "SP-MASS-005").len(), 1);
+    let id002 = codes(&findings, "SP-ID-002");
+    assert!(
+        id002[0].message.contains("SP-MASS-005"),
+        "{}",
+        id002[0].message
+    );
+}
+
+#[test]
+fn spectra_the_reader_left_out_are_a_warning() {
+    // Sweep t08: 88 timsTOF MS1 frames failed to decode, logged one line
+    // each and dropped, exit 0, no finding.
+    let mut sources = sources();
+    assert!(codes(&run(&sources), "SP-IO-007").is_empty());
+    sources.summary["qc"]["acquisition"]["files"][1]["unreadable_spectra"] =
+        json!({"ms1": 88, "ms2": 0});
+    let found = codes(&run(&sources), "SP-IO-007");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Warning);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].scope.file_id, Some(1));
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 88.0);
+    assert_eq!(
+        found[0].evidence[0].pointer.as_deref(),
+        Some("/qc/acquisition/files/1/unreadable_spectra")
+    );
+}
+
+#[test]
+fn without_identifications_a_low_bin_at_the_ramp_is_an_edge_not_a_dip() {
+    // A gradient table without `ms2_identified` bounds the range by
+    // acquired MS2. Sweep t16's ramp-up: bin 0 (1776) is in the range,
+    // bin 1 (2979) is under a quarter of the typical bin, but nothing
+    // above the cut precedes it.
+    let mut sources = sources();
+    let mut text = "file\tbin\tms2_acquired\tms1_tic\n".to_string();
+    for (bin, acquired) in [
+        1776, 2979, 11474, 15845, 17681, 19041, 19925, 19498, 17869, 12970,
+    ]
+    .iter()
+    .enumerate()
+    {
+        text += &format!("ramp.d\t{bin}\t{acquired}\t100\n");
+    }
+    sources.gradient = Some(Table::parse(&text));
+    let findings = codes(&run(&sources), "SP-IO-002");
+    assert!(findings.is_empty(), "{findings:#?}");
+}

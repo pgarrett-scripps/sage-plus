@@ -208,7 +208,8 @@ impl Dropped {
         self.first.lock().unwrap().get_or_insert(why);
     }
 
-    fn log(self, path: &Path, what: &str) {
+    /// Log the count and the first reason once; returns the count.
+    fn log(self, path: &Path, what: &str) -> usize {
         let count = self.count.into_inner();
         if count > 0 {
             log::warn!(
@@ -217,6 +218,7 @@ impl Dropped {
                 self.first.into_inner().unwrap().unwrap_or_default()
             );
         }
+        count as usize
     }
 }
 
@@ -228,11 +230,27 @@ impl TdfReader {
         config: BrukerProcessingConfig,
         requires_ms1: bool,
     ) -> Result<Vec<RawSpectrum>, crate::Error> {
+        self.parse_counted(path_name, file_id, config, requires_ms1)
+            .map(|(spectra, _)| spectra)
+    }
+
+    /// [`Self::parse`], also returning how many spectra could not be read
+    /// and were left out (a frame that fails to decode, a precursor whose
+    /// frames are missing).
+    pub fn parse_counted(
+        &self,
+        path_name: impl AsRef<Path>,
+        file_id: usize,
+        config: BrukerProcessingConfig,
+        requires_ms1: bool,
+    ) -> Result<(Vec<RawSpectrum>, crate::UnreadableSpectra), crate::Error> {
         let path = path_name.as_ref();
+        let mut unreadable = crate::UnreadableSpectra::default();
         // timsrust's detection order: TDF, then TSF, then miniTDF.
         let Some(tdf) = analysis_tdf(path) else {
             if let Some(directory) = crate::bruker_formats::tsf_directory(path) {
-                return crate::bruker_formats::read_tsf(path, &directory, file_id, requires_ms1);
+                return crate::bruker_formats::read_tsf(path, &directory, file_id, requires_ms1)
+                    .map(|spectra| (spectra, unreadable));
             }
             if let Some(directory) = crate::bruker_formats::minitdf_directory(path)? {
                 return crate::bruker_formats::read_minitdf(
@@ -240,7 +258,8 @@ impl TdfReader {
                     &directory,
                     file_id,
                     requires_ms1,
-                );
+                )
+                .map(|spectra| (spectra, unreadable));
             }
             return Err(crate::Error::Unsupported(format!(
                 "{}: not a Bruker TDF, TSF or miniTDF acquisition (a .d directory with \
@@ -254,7 +273,7 @@ impl TdfReader {
         let reader = sage_plus_tdf::TdfReader::open(directory)?;
         let scale = MobilityScale::new(path, config.ion_mobility_scale)?;
         let mz_scale = reader.linear_mz_scale()?;
-        let mut spectra = match reader.acquisition_type() {
+        let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
             AcquisitionType::DdaPasef => {
                 self.read_dda_spectra(path, file_id, &reader, &mz_scale, &scale, config.ms2)?
             }
@@ -268,8 +287,9 @@ impl TdfReader {
                 )))
             }
         };
+        unreadable.ms2 = ms2_unreadable;
         if requires_ms1 {
-            let ms1s = self.read_ms1_spectra(
+            let (ms1s, ms1_unreadable) = self.read_ms1_spectra(
                 path,
                 file_id,
                 &reader,
@@ -279,9 +299,10 @@ impl TdfReader {
                 &scale,
             )?;
             spectra.extend(ms1s);
+            unreadable.ms1 = ms1_unreadable;
         }
 
-        Ok(spectra)
+        Ok((spectra, unreadable))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,8 +315,9 @@ impl TdfReader {
         config: BrukerMS1CentoidingConfig,
         denoise: BrukerDenoiseConfig,
         scale: &MobilityScale,
-    ) -> Result<Vec<RawSpectrum>, crate::Error> {
+    ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
         let start = std::time::Instant::now();
+        let dropped = Dropped::default();
         // The denoiser borrows its parameters, so both live for the whole read.
         let denoise_params = denoise.enabled.then(|| denoise.params());
         let denoiser = match &denoise_params {
@@ -387,13 +409,14 @@ impl TdfReader {
                         Ok(Some(spec))
                     }
                     Err(x) => {
-                        log::error!("error parsing spectrum: {x}");
+                        dropped.drop_spectrum(format!("frame {id}: {x}"));
                         Ok(None)
                     }
                 },
             )
             .filter_map(Result::transpose)
             .collect::<Result<_, DenoiseError>>()?;
+        let unreadable = dropped.log(path, "MS1");
         log::info!(
             "read {} ms1 spectra in {:#?}",
             ms1_spectra.len(),
@@ -408,7 +431,7 @@ impl TdfReader {
                 100.0 * kept as f64 / raw.max(1) as f64
             );
         }
-        Ok(ms1_spectra)
+        Ok((ms1_spectra, unreadable))
     }
 
     /// ddaPASEF spectra, one per precursor, in precursor `Id` order. The id is
@@ -421,7 +444,7 @@ impl TdfReader {
         mz_scale: &LinearMzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,
-    ) -> Result<Vec<RawSpectrum>, crate::Error> {
+    ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
         let start = std::time::Instant::now();
         let rows = reader.pasef_frame_msms_info()?;
         // timsrust paired the n-th spectrum with the n-th Precursors row; pairing by
@@ -503,13 +526,13 @@ impl TdfReader {
                 spectrum.map_err(|why| dropped.drop_spectrum(why)).ok()
             })
             .collect();
-        dropped.log(path, "ddaPASEF");
+        let unreadable = dropped.log(path, "ddaPASEF");
         log::info!(
             "read {} ddaPASEF spectra in {:#?}",
             spectra.len(),
             start.elapsed()
         );
-        Ok(spectra)
+        Ok((spectra, unreadable))
     }
 
     /// diaPASEF MS2 spectra, one per window split, with the window center as the precursor
@@ -527,7 +550,7 @@ impl TdfReader {
         mz_scale: &LinearMzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,
-    ) -> Result<Vec<RawSpectrum>, crate::Error> {
+    ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
         let start = std::time::Instant::now();
         let failed =
             |why: String| crate::Error::Unsupported(format!("{}: diaPASEF {why}", path.display()));
@@ -607,13 +630,13 @@ impl TdfReader {
                 })
             })
             .collect();
-        dropped.log(path, "diaPASEF");
+        let unreadable = dropped.log(path, "diaPASEF");
         log::info!(
             "read {} diaPASEF window spectra in {:#?}",
             spectra.len(),
             start.elapsed()
         );
-        Ok(spectra)
+        Ok((spectra, unreadable))
     }
 
     #[allow(clippy::too_many_arguments)]

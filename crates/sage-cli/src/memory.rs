@@ -167,6 +167,42 @@ impl MemoryLimits {
     }
 }
 
+/// The memory a run can use, and what sets it: `max_memory_gb` when set,
+/// else the container's memory limit when it is below physical memory, else
+/// physical memory. `None` when none of them is known.
+pub fn available_memory(limits: MemoryLimits) -> Option<(u64, &'static str)> {
+    if let Some(limit) = limits.max_bytes {
+        return Some((limit, "max_memory_gb"));
+    }
+    let mut system = System::new();
+    system.refresh_memory();
+    let physical = system.total_memory();
+    match system.cgroup_limits() {
+        Some(cgroup) if cgroup.total_memory > 0 && cgroup.total_memory < physical => {
+            Some((cgroup.total_memory, "the container's memory limit"))
+        }
+        _ => (physical > 0).then_some((physical, "physical memory")),
+    }
+}
+
+/// A warning when the database is estimated to need more memory than the
+/// run has, before the index is built; `None` when it fits. Estimates can be
+/// far off, so this never stops a run.
+pub fn database_memory_warning(estimate_bytes: u64, available: (u64, &str)) -> Option<String> {
+    let (available_bytes, source) = available;
+    (estimate_bytes > available_bytes).then(|| {
+        format!(
+            "the database is estimated to need {:.1} GiB, more than the {:.1} GiB of {source}; \
+             the run will probably run out of memory while building it. Turn on \
+             `database.prefilter`, or search fewer variable modifications \
+             (`max_variable_mods`), missed cleavages or proteins; `sage --estimate` \
+             previews a configuration",
+            bytes_to_gib(estimate_bytes),
+            bytes_to_gib(available_bytes)
+        )
+    })
+}
+
 fn gib_to_bytes(name: &str, value: Option<f64>) -> Result<Option<u64>> {
     let value = match value {
         Some(value) => value,

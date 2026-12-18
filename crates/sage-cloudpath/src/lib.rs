@@ -25,6 +25,15 @@ pub mod tims_mobility;
 pub mod util;
 pub use util::FileFormat;
 
+/// Spectra a reader could not decode and left out of a file, by MS level.
+/// Only the Bruker TDF reader skips spectra; every other reader stops on an
+/// unreadable spectrum, and reports none here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnreadableSpectra {
+    pub ms1: usize,
+    pub ms2: usize,
+}
+
 #[cfg(feature = "parquet")]
 pub mod parquet;
 

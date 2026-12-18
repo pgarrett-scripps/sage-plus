@@ -62,6 +62,27 @@ entries are retained below for provenance.
   read as 1/K0; an mzMLb spectrum without arrays no longer panics; diaPASEF `Window` splitting
   covers the windows each piece overlaps, and `Even` splitting keeps the remainder scans.
 - Two input files with the same file name, which the outputs could not tell apart, are an error.
+- Findings, from sweeps of 30 timsTOF and 35 Thermo searches: `SP-MASS-001` no longer fires on
+  wide-window (DIA) searches or on a DIA acquisition searched as DDA, where it patched
+  `precursor_tol` to as much as +-53,819 ppm (precursor errors there are distances from the
+  window centre), and `SP-MASS-002` no longer judges their precursor errors; `SP-IO-002` bounds
+  the gradient by identified MS2 spectra and needs a dip, so a ramp-up or the wash after elution
+  is not a dead stretch (4 of 24 DDA runs); `SP-ID-002` judges a file whose MS2 spectra repeat
+  their precursors (msconvert timsTOF mzML, 2.7 spectra per precursor) against its distinct
+  precursors, names a DIA acquisition searched as DDA, lists `SP-MASS-005` among the causes, and
+  reports a file with no identification as a `warning` (an `error` when the whole run has none);
+  `SP-DIG-001` and the digestion QC (`digestion.tsv`, `qc.tsv`, `/qc/digestion`) no longer count a
+  cleavage site carrying a variable modification (Gly-Gly or acetyl on lysine) as missed, so a
+  diGly enrichment is not reported as under-digested. New: `SP-MASS-007`, a fragment window
+  that clips real errors (`info`), and `SP-IO-007`, spectra the reader could not decode and
+  left out (`warning`). `qc.acquisition` gains each file's distinct MS2 precursors
+  (`ms2_precursors`) and the spectra left out (`unreadable_spectra`, absent when none were).
+- A timsTOF frame that fails to decode was logged one line each and silently dropped; the
+  count is now logged once with the first reason, recorded per file and reported (`SP-IO-007`).
+- A search whose database is estimated to need more memory than the run has (`max_memory_gb`,
+  else the container limit or physical memory) now warns before the index is built, naming
+  `database.prefilter`; it started with no message and was killed for memory. Runs that fit are
+  unchanged.
 - Selected ion monitoring (SIM) and zoom MS1 scans are no longer treated as full MS1 scans. They
   were added to label-free quantification like any MS1 scan, so a precursor a SIM or zoom scan
   covered gained a second sample: on an Orbitrap run with SIM-like +-5 m/z scans inserted around

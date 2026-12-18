@@ -839,12 +839,85 @@ fn census_counts_ms2_spectra_by_mass_analyzer() {
     let block = serde_json::to_value(AcquisitionFileStats {
         file: "a.raw".into(),
         ms2_by_analyzer: [(MassAnalyzer::IonTrap, 3)].into_iter().collect(),
+        ms2_precursors: Some(3),
+        unreadable_spectra: None,
         isolation: None,
     })
     .unwrap();
     assert_eq!(block["ms2_by_analyzer"]["ion_trap"], 3);
-    // No isolation purity: no key, as before it existed.
+    assert_eq!(block["ms2_precursors"], 3);
+    // No isolation purity, nothing left out: no keys, as before they existed.
     assert!(block.get("isolation").is_none());
+    assert!(block.get("unreadable_spectra").is_none());
+}
+
+#[test]
+fn census_counts_distinct_precursors_of_the_ms2_spectra() {
+    use sage_core::spectrum::Precursor;
+    let ms2 = |mz: f32, charge: Option<u8>| RawSpectrum {
+        ms_level: 2,
+        precursors: vec![Precursor {
+            mz,
+            charge,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    // A DIA cycle repeats its windows; a converted timsTOF file repeats a
+    // precursor once per frame it was fragmented in.
+    let census = census(&[
+        ms2(500.25, Some(2)),
+        ms2(500.25, Some(2)),
+        ms2(500.25, Some(3)),
+        ms2(612.8, None),
+        ms2(612.8, None),
+        ms2(612.8, None),
+        RawSpectrum {
+            ms_level: 1,
+            ..Default::default()
+        },
+    ]);
+    assert_eq!(census.ms2_spectra, 6);
+    assert_eq!(census.ms2_precursors, 3);
+}
+
+#[test]
+fn a_variable_modification_blocks_the_cleavage_site_it_sits_on() {
+    use sage_core::modification::{ModificationSpecificity, StaticModEntry};
+    use sage_core::peptide::{AppliedModification, ModificationKind, Site};
+    let peptide = |sites: &[(u32, f32)]| {
+        let applied = sites
+            .iter()
+            .map(|&(index, mass)| AppliedModification {
+                site: Site::Sequence(index),
+                modification: std::sync::Arc::new(
+                    sage_core::modification::ModificationDefinition::bare(mass),
+                ),
+                kind: ModificationKind::Ordinary,
+            })
+            .collect::<Vec<_>>();
+        let mut peptide = sage_core::peptide::Peptide::try_from(sage_core::enzyme::Digest {
+            sequence: "PEPKTIDEK".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        peptide.modifications =
+            sage_core::peptide::CompactModifications::from_applied(applied).unwrap();
+        peptide
+    };
+    let statics = [(
+        ModificationSpecificity::Residue(b'K'),
+        StaticModEntry::Mass(229.1629),
+    )]
+    .into_iter()
+    .collect::<std::collections::HashMap<_, _>>();
+    // Gly-Gly on the internal K: trypsin does not cut there.
+    assert!(blocked_site(&statics, &peptide(&[(3, 114.0429)]), 3));
+    // TMT on every K (static): cut or not, not a block.
+    assert!(!blocked_site(&statics, &peptide(&[(3, 229.1629)]), 3));
+    // Unmodified, or modified elsewhere.
+    assert!(!blocked_site(&statics, &peptide(&[]), 3));
+    assert!(!blocked_site(&statics, &peptide(&[(0, 79.9663)]), 3));
 }
 
 #[test]

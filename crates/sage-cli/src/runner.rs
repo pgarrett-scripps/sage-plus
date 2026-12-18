@@ -641,6 +641,22 @@ impl Runner {
                 false => {
                     let digests = database_parameters
                         .digest_unmodified_with_custom_cleavages(&fasta, custom_cleavages.as_ref());
+                    // Warn before the modified peptides and the fragment
+                    // index are built, while the run can still be stopped.
+                    let estimate = database_parameters
+                        .estimate_modified_memory(&digests)
+                        .peak_bytes();
+                    if let Some(message) =
+                        crate::memory::available_memory(limits).and_then(|available| {
+                            crate::memory::database_memory_warning(estimate, available)
+                        })
+                    {
+                        warn!("{message}");
+                        events.emit(EventKind::Warning {
+                            code: "database_memory_estimate".into(),
+                            message,
+                        });
+                    }
                     database_parameters.modify_digests(digests)
                 }
                 true => {

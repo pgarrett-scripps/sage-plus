@@ -80,6 +80,23 @@ pub fn read_spectra(
     bruker_processor: BrukerProcessingConfig,
     requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
+    read_spectra_counted(url, file_id, sn, bruker_processor, requires_ms1)
+        .map(|(spectra, _)| spectra)
+}
+
+/// [`read_spectra`], also returning the spectra the reader could not decode
+/// and left out.
+pub fn read_spectra_counted(
+    url: &Url,
+    file_id: usize,
+    sn: Option<u8>,
+    bruker_processor: BrukerProcessingConfig,
+    requires_ms1: bool,
+) -> Result<(Vec<RawSpectrum>, crate::UnreadableSpectra), Error> {
+    if FileFormat::from(url.as_ref()) == FileFormat::TDF {
+        return read_tdf_counted(url, file_id, bruker_processor, requires_ms1);
+    }
+    let none = crate::UnreadableSpectra::default();
     match FileFormat::from(url.as_ref()) {
         FileFormat::MzML => read_mzml_spectra(url, file_id, sn, requires_ms1),
         FileFormat::MzMLb => read_mzmlb_spectra(url, file_id, sn, requires_ms1),
@@ -90,6 +107,7 @@ pub fn read_spectra(
             "unable to determine the spectra format for `{url}`"
         ))),
     }
+    .map(|spectra| (spectra, none))
 }
 
 /// Read every spectrum of a local mzMLb file, MS1 arrays included.
@@ -197,13 +215,23 @@ pub fn read_tdf(
     bruker_spectrum_processor: BrukerProcessingConfig,
     requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
+    read_tdf_counted(url, file_id, bruker_spectrum_processor, requires_ms1)
+        .map(|(spectra, _)| spectra)
+}
+
+fn read_tdf_counted(
+    url: &Url,
+    file_id: usize,
+    bruker_spectrum_processor: BrukerProcessingConfig,
+    requires_ms1: bool,
+) -> Result<(Vec<RawSpectrum>, crate::UnreadableSpectra), Error> {
     if url.scheme() != "file" {
         log::error!("Bruker files must be local: {}", url);
         return Err(Error::InvalidUri);
     }
 
     let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
-    crate::tdf::TdfReader.parse(&path, file_id, bruker_spectrum_processor, requires_ms1)
+    crate::tdf::TdfReader.parse_counted(&path, file_id, bruker_spectrum_processor, requires_ms1)
 }
 
 pub fn read_mgf(url: &Url, file_id: usize) -> Result<Vec<RawSpectrum>, Error> {

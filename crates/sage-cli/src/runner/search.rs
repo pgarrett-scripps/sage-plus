@@ -803,14 +803,18 @@ impl Runner {
                     sage_cloudpath::Error::Unsupported(format!("DIA pseudo-spectra: {e:#}"))
                 });
                 match pseudo {
-                    Ok(mut pseudo) if requires_ms1 => sage_cloudpath::util::read_spectra(
+                    Ok(mut pseudo) if requires_ms1 => sage_cloudpath::util::read_spectra_counted(
                         path,
                         file_id,
                         sn,
                         self.parameters.bruker_config,
                         true,
                     )
-                    .map(|s| self.tdf_dia_with_ms1(file_id, s, &mut pseudo)),
+                    .map(|(s, unreadable)| {
+                        let spectra = self.tdf_dia_with_ms1(file_id, s, &mut pseudo);
+                        self.record_unreadable(file_id, unreadable);
+                        spectra
+                    }),
                     // Without MS1 the pseudo-spectra are all that is read:
                     // scan them so the file still gets diagnostic-ion QC
                     // (polymer QC needs MS1 and is reported as absent).
@@ -821,13 +825,18 @@ impl Runner {
                     Err(e) => Err(e),
                 }
             } else {
-                let mut res = sage_cloudpath::util::read_spectra(
+                let mut unreadable = sage_cloudpath::UnreadableSpectra::default();
+                let mut res = sage_cloudpath::util::read_spectra_counted(
                     path,
                     file_id,
                     sn,
                     self.parameters.bruker_config,
                     requires_ms1 || !dia.is_off() || self.decodes_ms1_for_quality_control(path),
-                );
+                )
+                .map(|(spectra, counts)| {
+                    unreadable = counts;
+                    spectra
+                });
                 if let Ok(spectra) = &mut res {
                     // SIM and zoom MS1 scans are not full scans: left out of
                     // LFQ, MS1 QC and DIA here, before any of them sees them.
@@ -843,6 +852,7 @@ impl Runner {
                         );
                     }
                     self.collect_file_qc(file_id, spectra, excluded);
+                    self.record_unreadable(file_id, unreadable);
                 }
                 // DIA pseudo mode: replace the MS2 scans with MS1-anchored
                 // pseudo-MS2 spectra before the usual processing.

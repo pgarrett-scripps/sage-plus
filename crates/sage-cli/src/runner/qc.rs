@@ -2,6 +2,7 @@
 
 use super::*;
 use fnv::FnvHashMap;
+use sage_cloudpath::UnreadableSpectra;
 use sage_core::chromatography::{
     quantification_by_file, repeat_psm_spread, ChromatographyStats, PeakWidth, RepeatRts,
 };
@@ -68,6 +69,8 @@ pub struct FileQc {
     /// Precursor isolation purity; `None` when no MS2 spectrum could be
     /// judged.
     pub isolation: Option<IsolationStats>,
+    /// Spectra the reader could not decode and left out.
+    pub unreadable: UnreadableSpectra,
 }
 
 /// Precursor isolation purity of one file's MS2 spectra: the share of the
@@ -211,6 +214,11 @@ pub struct SpectrumCensus {
     /// MS2 spectra (MS level 2 exactly) by the mass analyzer that recorded
     /// them (`unknown` when the file does not say).
     pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
+    /// Distinct precursors among the MS2 spectra: the same selected m/z and
+    /// charge count once. A DDA file has about one MS2 spectrum per
+    /// precursor; a DIA file cycles through a few isolation windows, and a
+    /// conversion that keeps each repeat of a precursor writes several.
+    pub ms2_precursors: usize,
 }
 
 /// One retention-time bin of a file's acquisition.
@@ -274,6 +282,7 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
     census.rt_start = start;
     census.rt_end = end;
     census.bins = vec![GradientBinCensus::default(); GRADIENT_BINS];
+    let mut precursors = std::collections::HashSet::new();
     for spectrum in spectra {
         let bin = &mut census.bins[gradient_bin(spectrum.scan_start_time, start, end)];
         match spectrum.ms_level {
@@ -298,6 +307,9 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
                         .ms2_by_analyzer
                         .entry(spectrum.acquisition.analyzer)
                         .or_default() += 1;
+                    if let Some(precursor) = spectrum.precursors.first() {
+                        precursors.insert((precursor.mz.to_bits(), precursor.charge));
+                    }
                 }
             }
             // MS level 0 is not a spectrum either side of this counts.
@@ -305,6 +317,7 @@ fn census(spectra: &[RawSpectrum]) -> SpectrumCensus {
         }
     }
     census.ms1_read = census.ms1_spectra > 0;
+    census.ms2_precursors = precursors.len();
     census
 }
 
@@ -349,6 +362,14 @@ pub struct AcquisitionFileStats {
     /// MS2 spectra (MS level 2 exactly) by the analyzer that recorded them:
     /// `orbitrap`, `astral`, `tof`, `ion_trap`, `other`, `unknown`.
     pub ms2_by_analyzer: std::collections::BTreeMap<sage_core::spectrum::MassAnalyzer, usize>,
+    /// Distinct precursors (selected m/z and charge) among the MS2 spectra;
+    /// absent in summaries written before it was counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms2_precursors: Option<usize>,
+    /// Spectra the reader could not decode and left out, by MS level;
+    /// absent when none was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable_spectra: Option<UnreadableSpectra>,
     /// Precursor isolation purity; absent when no MS2 spectrum could be
     /// judged (no decoded MS1, an ion-trap or ion-mobility MS1, no charge or
     /// isolation window).
@@ -608,6 +629,43 @@ fn scan_polymers(spectra: &[RawSpectrum]) -> Option<PolymerFileStats> {
     Some(stats)
 }
 
+/// Whether the residue at `index` of `peptide` carries a variable
+/// modification, which keeps a protease from cutting after it: Gly-Gly,
+/// acetyl or methyl on lysine, citrulline. A static modification (TMT,
+/// carbamidomethyl) and an isotope label (SILAC) do not count: they are on
+/// every such residue, cut or not.
+pub(crate) fn blocked_site(
+    static_mods: &std::collections::HashMap<
+        sage_core::modification::ModificationSpecificity,
+        sage_core::modification::StaticModEntry,
+    >,
+    peptide: &sage_core::peptide::Peptide,
+    index: usize,
+) -> bool {
+    use sage_core::modification::ModificationSpecificity;
+    use sage_core::peptide::{ModificationKind, Site};
+    let Some(&residue) = peptide.sequence.as_bytes().get(index) else {
+        return false;
+    };
+    let static_mass = |specificity| {
+        static_mods
+            .get(&specificity)
+            .map(|entry| entry.definition().mass)
+    };
+    let statics = [
+        static_mass(ModificationSpecificity::Residue(residue)),
+        static_mass(ModificationSpecificity::Internal(residue)),
+    ];
+    peptide.applied_modifications().any(|applied| {
+        applied.site == Site::Sequence(index as u32)
+            && applied.kind == ModificationKind::Ordinary
+            && !statics
+                .iter()
+                .flatten()
+                .any(|mass| (mass - applied.modification.mass).abs() < 1e-3)
+    })
+}
+
 /// Digestion summary of rank-1 PSMs at 1% spectrum and peptide q-value,
 /// counted over distinct peptide sequences with decoys subtracted.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -719,12 +777,26 @@ impl Runner {
             isolation: isolation_purity(spectra),
             scan_ms: start.elapsed().as_millis(),
             excluded_ms1,
+            unreadable: UnreadableSpectra::default(),
         };
         log::debug!("- file {file_id}: QC scan {} ms", qc.scan_ms);
         self.file_qc
             .lock()
             .expect("file QC lock")
             .insert(file_id, qc);
+    }
+
+    /// Record the spectra the reader left out of a file, once its QC scan
+    /// exists; a reread does not add to them.
+    pub(super) fn record_unreadable(&self, file_id: usize, unreadable: UnreadableSpectra) {
+        if unreadable.ms1 + unreadable.ms2 == 0 {
+            return;
+        }
+        if let Some(qc) = self.file_qc.lock().expect("file QC lock").get_mut(&file_id) {
+            if qc.unreadable.ms1 + qc.unreadable.ms2 == 0 {
+                qc.unreadable = unreadable;
+            }
+        }
     }
 
     /// Each read file's MS2 spectra by mass analyzer; `None` when no file
@@ -739,6 +811,9 @@ impl Runner {
                 Some(AcquisitionFileStats {
                     file: file.clone(),
                     ms2_by_analyzer: qc.census.ms2_by_analyzer.clone(),
+                    ms2_precursors: Some(qc.census.ms2_precursors),
+                    unreadable_spectra: Some(qc.unreadable)
+                        .filter(|counts| counts.ms1 + counts.ms2 > 0),
                     isolation: qc.isolation.clone(),
                 })
             })
@@ -827,6 +902,9 @@ impl Runner {
     ) -> DigestionRunStats {
         let enzyme = EnzymeParameters::from(self.database_parameters.enzyme.clone()).enzyme;
         let clip = self.database_parameters.clip_n_term_met;
+        let blocked = |peptide: &sage_core::peptide::Peptide, index: usize| {
+            blocked_site(&self.database_parameters.static_mods, peptide, index)
+        };
         let passing = features
             .iter()
             .filter(|feature| {
@@ -840,10 +918,11 @@ impl Runner {
             .enumerate()
             .map(|(file_id, file)| DigestionFileStats {
                 file: file.clone(),
-                summary: sage_core::digestion::summarize_with_custom_cleavages(
+                summary: sage_core::digestion::summarize_with_blocked_sites(
                     enzyme.as_ref(),
                     clip,
                     self.custom_cleavages.as_ref(),
+                    blocked,
                     passing
                         .iter()
                         .filter(|feature| feature.file_id == file_id)
@@ -851,10 +930,11 @@ impl Runner {
                 ),
             })
             .collect();
-        let total = sage_core::digestion::summarize_with_custom_cleavages(
+        let total = sage_core::digestion::summarize_with_blocked_sites(
             enzyme.as_ref(),
             clip,
             self.custom_cleavages.as_ref(),
+            blocked,
             passing
                 .iter()
                 .map(|feature| &self.database[feature.peptide_idx]),

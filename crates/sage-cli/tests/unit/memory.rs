@@ -129,3 +129,29 @@ fn reports_a_peak_rss() {
     let from_rusage = max_rss_from_rusage().expect("getrusage on Unix");
     assert!(from_rusage > 0);
 }
+
+#[test]
+fn a_database_estimated_past_the_memory_warns_before_the_build() {
+    // Sweep T25: --estimate put the search at ~130 GiB; it started with no
+    // warning and was killed for memory at 10, 16 and 24 GB.
+    let gib = 1024 * 1024 * 1024;
+    let message = database_memory_warning(130 * gib, (64 * gib, "physical memory")).unwrap();
+    assert!(
+        message.contains("130.0 GiB") && message.contains("64.0 GiB of physical memory"),
+        "{message}"
+    );
+    assert!(message.contains("prefilter"), "{message}");
+    // Just past it warns too; the estimate is the whole judgement.
+    assert!(database_memory_warning(65 * gib, (64 * gib, "physical memory")).is_some());
+    // A run that fits is not told anything.
+    assert_eq!(
+        database_memory_warning(8 * gib, (64 * gib, "physical memory")),
+        None
+    );
+    // `max_memory_gb` is the limit when set.
+    assert_eq!(
+        available_memory(MemoryLimits::from_gib(Some(12.0)).unwrap()),
+        Some((12 * gib, "max_memory_gb"))
+    );
+    assert!(available_memory(MemoryLimits::default()).is_some_and(|(bytes, _)| bytes > 0));
+}
