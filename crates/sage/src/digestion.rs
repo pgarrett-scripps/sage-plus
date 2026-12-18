@@ -333,6 +333,9 @@ where
     )
 }
 
+/// A distinct sequence of one population: (decoy, residues).
+type SequenceKey<'a> = (bool, &'a [u8]);
+
 /// [`summarize_with_custom_cleavages`], where a cleavage site after the
 /// residue at index `i` is not counted as missed when `blocked(peptide, i)`:
 /// a modification the protease does not cut after, such as Gly-Gly or an
@@ -349,7 +352,7 @@ where
     I: IntoIterator<Item = &'a Peptide>,
     B: Fn(&Peptide, usize) -> bool,
 {
-    let mut seen: HashMap<(bool, &[u8]), (usize, Option<TerminusClass>)> = HashMap::new();
+    let mut seen: HashMap<SequenceKey<'_>, (usize, Option<TerminusClass>)> = HashMap::new();
     for peptide in peptides {
         let (missed, class) = match enzyme {
             Some(enzyme) => classify_cleavages(
