@@ -208,6 +208,59 @@ Skipped for wide-window (DIA) searches. Files with no MS2 at all are SP-IO-001's
 (tryptic data searched as Arg-C kept 13% identified; clean files go as low as 16.7%). Evidence:
 `qc.tsv` row (`ms2_identified_pct`). Fix: the named cause.
 
+### SP-ID-008
+
+**Rows of the results table are not identifications.** `results.sage.parquet` (or `.tsv`) holds
+every reported PSM: all ranks (`report_psms`), targets and decoys, at any q-value. Counting its
+rows overstates the identifications, often several-fold. Fires when the table holds more rows
+than `psms_at_one_percent_fdr`; the message gives the PSM, peptide and protein counts at 1% FDR.
+A fact: `info`, no confidence. Evidence: the results table (`rank`, `is_decoy`, `spectrum_q`,
+`peptide_q`, `protein_q`) and `/psms_at_one_percent_fdr`. Fix: none needed; count identifications
+with `rank = 1`, `is_decoy = false` and `spectrum_q <= 0.01` (`peptide_q`, `protein_q` for
+peptides and proteins).
+
+### SP-ID-009
+
+**What the search did not look for.** A peptide, modification or protein outside the search
+space cannot be found, so its absence from the results is untested, not shown. On every search
+the message lists: common modifications not searched, as static or variable (Carbamidomethyl C,
+Oxidation M, Phospho S/T/Y, Acetyl protein N-term, Deamidated N/Q, GlyGly K, matched within
+0.01 Da at a covering site); the digestion (cleavage rule, specificity, missed cleavages,
+length); and the target proteins of the FASTA with their UniProt organisms. A fact: `info`, no
+confidence. Evidence: `/provenance/metadata/config/database`, `/provenance/metadata/fasta`. Fix:
+none unless the question needs a wider search; then add the modification or loosen the digestion.
+
+### SP-IO-006
+
+**timsTOF spectra were searched without ion mobility.** An mzML file whose PSM spectrum ids are
+Bruker TDF native ids (`frame=`, as ProteoWizard writes timsTOF data) in a run that observed no
+ion mobility: the conversion dropped the mobility arrays, so mobility did not separate
+co-eluting precursors, enter the score or constrain quantification. Only files with at least
+one reported PSM are seen; other converters' ids are not recognized. A fact: `info`, no
+confidence. Evidence: `results.sage.parquet` (`scannr`, `ion_mobility`) for the file,
+`/models/ion_mobility_observed`. Fix: search the `.d` directly, or convert keeping the mobility
+arrays; a rerun.
+
+### SP-DB-004
+
+**Contaminant proteins are identical to target proteins.** A contaminant protein (from
+`contaminant_fasta`, or a contaminant entry of the FASTA, see SP-DB-001 for the accession rule)
+has exactly the same sequence as a target protein: human keratins or albumin in a human
+sample, say. Every peptide of a contaminant protein is flagged `is_contaminant`, so filtering
+contaminants removes the sample's own protein. Both FASTAs are streamed from the URLs the run
+recorded and compared by whole sequence; skipped when no contaminant proteins were searched.
+A fact: `info`, no confidence. Evidence: `/provenance/metadata/database_inputs`,
+`/provenance/metadata/fasta`. Fix: remove those entries from the contaminant FASTA, or keep
+them and do not filter on `is_contaminant` for those proteins; a rerun to clear the flag.
+
+### SP-QNT-006
+
+**TMT reporter intensities are not corrected for isotope impurities.** Sage Plus reports
+reporter ion intensities as measured; it has no isotope impurity correction, so each channel
+carries a few percent of its neighbours' signal. Fires on every TMT search. A fact: `info`, no
+confidence. Evidence: `/provenance/metadata/config/quant/tmt`. Fix: correct downstream with the
+reagent lot's impurity table.
+
 ## Validation
 
 33 searches with the run's correct configuration or one planted problem, on five datasets:

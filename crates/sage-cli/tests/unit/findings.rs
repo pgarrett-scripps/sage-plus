@@ -5,6 +5,11 @@ fn summary() -> Value {
     json!({
         "schema_version": 10,
         "warnings": [],
+        "psms_at_one_percent_fdr": 16100,
+        "peptides_at_one_percent_fdr": 9000,
+        "proteins_at_one_percent_fdr": 1500,
+        "inputs": {"mzml_files": 2, "thermo_raw_files": 0, "other_files": 0},
+        "models": {"ion_mobility_observed": false},
         "recommended_tolerances": {
             "psms": 5000,
             "precursor": {"bias_ppm": 0.5, "sigma_ppm": 2.0, "required_ppm": 7.0, "recommended_ppm": 8.0},
@@ -43,6 +48,12 @@ fn sources() -> Sources {
         composition: None,
         decoy_psms: Some(300),
         fasta_has_contaminants: Some(true),
+        results_rows: Some(("results.sage.parquet".into(), 16100)),
+        bruker_id_files: Some(Vec::new()),
+        contaminant_overlap: Some(ContaminantOverlap {
+            contaminant_proteins: 380,
+            identical: Vec::new(),
+        }),
     }
 }
 
@@ -80,7 +91,13 @@ fn a_clean_run_has_no_findings_and_runs_every_check_it_can() {
          a.mzML\tL\t18200\t1000\t0.9\t0.0\n",
     ));
     let findings = run(&sources);
-    assert!(findings.findings.is_empty(), "{:#?}", findings.findings);
+    // SP-ID-009 is a fact about every search (what it did not search for).
+    let others = findings
+        .findings
+        .iter()
+        .filter(|finding| finding.code != "SP-ID-009")
+        .collect::<Vec<_>>();
+    assert!(others.is_empty(), "{others:#?}");
     assert_eq!(findings.checks_skipped, Vec::<SkippedCheck>::new());
     assert_eq!(findings.checks_run.len(), CHECKS.len());
     assert_eq!(findings.schema_version, SCHEMA_VERSION);
@@ -105,12 +122,16 @@ fn the_three_run_warnings_become_findings_with_their_meaning() {
         Severity::Warning
     );
     assert_eq!(codes(&findings, "SP-ID-003")[0].severity, Severity::Warning);
-    assert_eq!(findings.findings.len(), 3);
+    // The three, and the search-space fact every run has (SP-ID-009).
+    assert_eq!(findings.findings.len(), 4);
     // Most severe first.
     assert_eq!(findings.findings[0].code, "SP-ID-000");
     let summary = findings.summary();
-    assert_eq!((summary.error, summary.warning, summary.info), (1, 2, 0));
-    assert_eq!(summary.codes, ["SP-CON-001", "SP-ID-000", "SP-ID-003"]);
+    assert_eq!((summary.error, summary.warning, summary.info), (1, 2, 1));
+    assert_eq!(
+        summary.codes,
+        ["SP-CON-001", "SP-ID-000", "SP-ID-003", "SP-ID-009"]
+    );
 }
 
 #[test]
@@ -483,8 +504,8 @@ fn every_finding_links_its_documentation_and_takes_its_validated_severity() {
                 Severity::Warning,
                 Some(validated_confidence(&finding.code).unwrap()),
             ),
-            // A configuration fact, not a threshold: info, no confidence.
-            "SP-DB-001" => (Severity::Info, None),
+            // Configuration facts, not thresholds: info, no confidence.
+            "SP-DB-001" | "SP-ID-009" => (Severity::Info, None),
             "SP-ID-002" => (Severity::Info, Some(0.94)),
             other => panic!("unexpected {other}"),
         };
@@ -520,12 +541,21 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
     std::fs::write(directory.path().join("qc.tsv"), &qc).unwrap();
     std::fs::write(
         directory.path().join("results.sage.tsv"),
-        "rank\tis_decoy\tspectrum_q\n1\ttrue\t0.005\n1\ttrue\t0.5\n2\ttrue\t0.001\n1\tfalse\t0.001\n",
+        "rank\tis_decoy\tspectrum_q\tfilename\tscannr\n\
+         1\ttrue\t0.005\ta.mzML\tscan=1\n\
+         1\ttrue\t0.5\ta.mzML\tscan=2\n\
+         2\ttrue\t0.001\tb.mzML\tmerged=4 frame=12 scanStart=310 scanEnd=334\n\
+         1\tfalse\t0.001\ta.mzML\tscan=4\n",
     )
     .unwrap();
     let read = read_directory(directory.path()).unwrap();
     assert_eq!(read.decoy_psms, Some(1));
     assert_eq!(read.fasta_has_contaminants, Some(false));
+    assert_eq!(read.results_rows, Some(("results.sage.tsv".into(), 4)));
+    // An mzML run with no mobility: b.mzML has Bruker TDF spectrum ids.
+    assert_eq!(read.bruker_id_files, Some(vec!["b.mzML".to_string()]));
+    // No contaminant proteins anywhere: nothing to compare.
+    assert_eq!(read.contaminant_overlap, None);
     let expected = Sources {
         summary,
         qc: Some(Table::parse(&qc)),
@@ -533,6 +563,7 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
         composition: None,
         decoy_psms: Some(1),
         fasta_has_contaminants: Some(false),
+        ..read.clone()
     };
     assert_eq!(run(&read), run(&expected));
     let findings = run(&read);
@@ -555,6 +586,32 @@ fn a_directory_on_disk_gives_the_findings_of_the_same_sources() {
     });
     assert_eq!(read.fasta_has_contaminants, None);
     assert!(codes(&run(&read), "SP-DB-001").is_empty());
+
+    // The recorded contaminant FASTA is compared with the targets: one of
+    // its two proteins is the target albumin.
+    let contaminants = directory.path().join("cont.fasta");
+    std::fs::write(
+        &contaminants,
+        ">CON__P02768 Albumin\nMKW\nvtf\n>CON__P00761 Trypsin\nIVGGYTCAANSIPYQVSLNSGSHFCGG\n",
+    )
+    .unwrap();
+    let mut summary = read.summary.clone();
+    summary["provenance"]["metadata"]["database_inputs"] = json!([{
+        "name": "contaminant_fasta",
+        "path": url::Url::from_file_path(&contaminants).unwrap().as_str()
+    }]);
+    let read = sources_from(summary, &|name| {
+        let path = directory.path().join(name);
+        path.is_file().then(|| path.to_string_lossy().into_owned())
+    });
+    assert_eq!(
+        read.contaminant_overlap,
+        Some(ContaminantOverlap {
+            contaminant_proteins: 2,
+            identical: vec!["CON__P02768".into()],
+        })
+    );
+    assert_eq!(codes(&run(&read), "SP-DB-004").len(), 1);
 }
 
 /// A fresh directory under the system temporary directory, removed on drop.
@@ -709,4 +766,118 @@ fn excluded_narrow_ms1_scans_are_reported_per_file() {
         findings[0].evidence[0].pointer.as_deref(),
         Some("/excluded_ms1_scans/files/0")
     );
+}
+
+#[test]
+fn a_results_table_with_more_rows_than_confident_psms_says_so() {
+    let mut sources = sources();
+    // Rows equal to the PSMs at 1%: nothing to say.
+    assert!(codes(&run(&sources), "SP-ID-008").is_empty());
+    sources.results_rows = Some(("results.sage.parquet".into(), 52_000));
+    let found = codes(&run(&sources), "SP-ID-008");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 52_000.0);
+    assert!(
+        found[0].message.contains("16100 PSMs"),
+        "{}",
+        found[0].message
+    );
+    assert!(found[0].message.contains("1500 proteins"));
+    assert_eq!(found[0].evidence[0].path, "results.sage.parquet");
+    sources.results_rows = None;
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-ID-008"));
+}
+
+#[test]
+fn the_search_space_lists_common_modifications_not_searched() {
+    let mut sources = sources();
+    sources.summary["provenance"]["metadata"]["config"]["database"]["enzyme"] = json!({
+        "cleave_at": "KR", "restrict": "P", "c_terminal": null, "semi_enzymatic": false,
+        "missed_cleavages": 2, "min_len": 7, "max_len": 50
+    });
+    let found = codes(&run(&sources), "SP-ID-009");
+    assert_eq!(found.len(), 1);
+    let message = &found[0].message;
+    assert_eq!(found[0].severity, Severity::Info);
+    assert!(found[0].measured.is_none());
+    // C and M are searched (site-keyed style); the others are not.
+    assert!(!message.contains("Oxidation"), "{message}");
+    assert!(!message.contains("Carbamidomethyl"), "{message}");
+    for name in [
+        "Phospho (S, T, Y)",
+        "Acetyl (protein N-term)",
+        "Deamidated (N, Q)",
+        "GlyGly (K)",
+    ] {
+        assert!(message.contains(name), "{name}: {message}");
+    }
+    assert!(message.contains("up to 2 missed cleavages"), "{message}");
+    assert!(message.contains("fully specific"), "{message}");
+    // Named style: Phospho searched, so it is no longer listed.
+    sources.summary["provenance"]["metadata"]["config"]["database"]["variable_mods"] = json!({
+        "Phospho": {"mass": 79.966331, "sites": ["S", "T", "Y"]},
+        "Acetyl": {"mass": 42.010565, "sites": ["["]}
+    });
+    let message = codes(&run(&sources), "SP-ID-009")[0].message.clone();
+    assert!(!message.contains("Phospho"), "{message}");
+    assert!(!message.contains("Acetyl"), "{message}");
+    assert!(message.contains("Oxidation (M)"), "{message}");
+}
+
+#[test]
+fn timstof_spectra_read_without_mobility_are_reported() {
+    let mut sources = sources();
+    sources.bruker_id_files = Some(vec!["b.mzML".into()]);
+    let found = codes(&run(&sources), "SP-IO-006");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].scope.file.as_deref(), Some("b.mzML"));
+    assert_eq!(found[0].scope.file_id, Some(1));
+    assert!(found[0].requires_rerun);
+    // Mobility observed: the spectra carried it, nothing to report.
+    sources.summary["models"]["ion_mobility_observed"] = json!(true);
+    assert!(codes(&run(&sources), "SP-IO-006").is_empty());
+    // No mzML input (a .d is read with mobility): nothing to report.
+    sources.summary["models"]["ion_mobility_observed"] = json!(false);
+    sources.summary["inputs"]["mzml_files"] = json!(0);
+    assert!(codes(&run(&sources), "SP-IO-006").is_empty());
+}
+
+#[test]
+fn contaminants_identical_to_target_proteins_are_reported() {
+    let mut sources = sources();
+    assert!(codes(&run(&sources), "SP-DB-004").is_empty());
+    sources.contaminant_overlap = Some(ContaminantOverlap {
+        contaminant_proteins: 380,
+        identical: vec!["CON__P02768".into(), "CON__P04264".into()],
+    });
+    let found = codes(&run(&sources), "SP-DB-004");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 2.0);
+    assert!(
+        found[0].message.contains("CON__P02768"),
+        "{}",
+        found[0].message
+    );
+    assert!(found[0].message.contains("of 380"), "{}", found[0].message);
+    sources.contaminant_overlap = None;
+    assert!(run(&sources)
+        .checks_skipped
+        .iter()
+        .any(|skip| skip.code == "SP-DB-004"));
+}
+
+#[test]
+fn a_tmt_search_is_told_reporter_impurities_are_not_corrected() {
+    let mut sources = sources();
+    assert!(codes(&run(&sources), "SP-QNT-006").is_empty());
+    sources.summary["provenance"]["metadata"]["config"]["quant"] =
+        json!({"tmt": "Tmt16", "lfq": false});
+    let found = codes(&run(&sources), "SP-QNT-006");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info);
+    assert!(found[0].message.contains("Tmt16"), "{}", found[0].message);
 }

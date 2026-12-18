@@ -30,6 +30,13 @@ entries are retained below for provenance.
   unchanged. `sage diagnose <output_directory>` runs the same checks on any existing local
   output directory and reproduces the run's own `findings.json`. Codes and the agent guide: `docs/findings.md`; schema:
   `schemas/findings.v1.schema.json`.
+- Five more findings, all `info` facts: the results table's rows are not identifications
+  (`SP-ID-008`, with the PSM, peptide and protein counts at 1% FDR); what the search did not look
+  for, on every search (`SP-ID-009`: common modifications not searched, the digestion, the
+  proteins searched); timsTOF spectra converted to mzML without ion mobility (`SP-IO-006`);
+  contaminant proteins identical to target proteins, whose peptides are all flagged
+  `is_contaminant` (`SP-DB-004`); and TMT reporter intensities not corrected for isotope
+  impurities (`SP-QNT-006`). Search outputs are unchanged.
 
 ### Fixed
 - Selected ion monitoring (SIM) and zoom MS1 scans are no longer treated as full MS1 scans. They

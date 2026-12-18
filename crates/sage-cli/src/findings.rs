@@ -227,6 +227,30 @@ pub struct Sources {
     /// Whether the searched FASTA holds contaminant or keratin entries;
     /// `None` when it could not be read.
     pub fasta_has_contaminants: Option<bool>,
+    /// The results table's name and its row count (every reported PSM: all
+    /// ranks, targets and decoys, any q-value); `None` when it could not be
+    /// read.
+    pub results_rows: Option<(String, usize)>,
+    /// Files whose PSM spectrum ids are Bruker TDF native ids (`frame=`).
+    /// Read only for a run of mzML input in which no ion mobility was
+    /// observed; `None` otherwise or when the results table could not be
+    /// read.
+    pub bruker_id_files: Option<Vec<String>>,
+    /// Contaminant proteins whose sequence equals a target protein's; `None`
+    /// when no contaminant proteins were searched or a FASTA could not be
+    /// read.
+    pub contaminant_overlap: Option<ContaminantOverlap>,
+}
+
+/// Contaminant proteins with the same sequence as a target protein: their
+/// peptides are all flagged `is_contaminant`, the sample's own included.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ContaminantOverlap {
+    /// Contaminant proteins searched (from `contaminant_fasta` and the
+    /// contaminant entries of the FASTA).
+    pub contaminant_proteins: usize,
+    /// Accessions of those identical to a target protein, in file order.
+    pub identical: Vec<String>,
 }
 
 /// The checks, in the order they run. A check is validated (its threshold
@@ -250,6 +274,11 @@ const CHECKS: &[&str] = &[
     "SP-MOD-001",
     "SP-MOD-002",
     "SP-ID-002",
+    "SP-ID-008",
+    "SP-ID-009",
+    "SP-IO-006",
+    "SP-DB-004",
+    "SP-QNT-006",
 ];
 
 /// Run-relative robust z-scores need this many files.
@@ -320,6 +349,11 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-MOD-001" => checker.cysteine_depleted(),
             "SP-MOD-002" => checker.residue_depleted(),
             "SP-ID-002" => checker.low_identification(),
+            "SP-ID-008" => checker.rows_are_not_identifications(),
+            "SP-ID-009" => checker.search_space(),
+            "SP-IO-006" => checker.mobility_not_used(),
+            "SP-DB-004" => checker.contaminants_overlap_targets(),
+            "SP-QNT-006" => checker.tmt_impurities(),
             _ => unreachable!("every code in CHECKS has a check"),
         };
         match result {
@@ -1155,6 +1189,301 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// SP-ID-008: the results table holds more rows than identifications:
+    /// every reported PSM, all ranks, targets and decoys, at any q-value.
+    /// A fact: `info`.
+    fn rows_are_not_identifications(&mut self) -> Outcome {
+        let (table, rows) = self
+            .sources
+            .results_rows
+            .clone()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        let summary = &self.sources.summary;
+        let count = |key: &str| summary.get(key).and_then(Value::as_u64);
+        let psms = count("psms_at_one_percent_fdr")
+            .ok_or_else(|| "run-summary.json has no psms_at_one_percent_fdr".to_string())?;
+        if rows as u64 <= psms {
+            return Ok(());
+        }
+        let level = |key: &str, what: &str| {
+            count(key)
+                .map(|n| format!(", {n} {what}"))
+                .unwrap_or_default()
+        };
+        self.push(Finding {
+            code: "SP-ID-008".into(),
+            title: "Rows of the results table are not identifications".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{table} holds {rows} rows (every reported PSM: all ranks, targets and decoys, any q-value); {psms} PSMs{}{} pass 1% FDR. Count identifications with rank = 1, is_decoy = false and spectrum_q <= 0.01 (peptide_q, protein_q for peptides and proteins)",
+                level("peptides_at_one_percent_fdr", "peptides"),
+                level("proteins_at_one_percent_fdr", "proteins"),
+            ),
+            scope: run_scope(),
+            measured: measured("results_rows", rows as f64, "rows"),
+            threshold: threshold(">", psms as f64, "fact: rows beyond the PSMs at 1% FDR"),
+            confidence: None,
+            evidence: vec![
+                Evidence {
+                    path: table,
+                    pointer: None,
+                    row: None,
+                    columns: ["rank", "is_decoy", "spectrum_q", "peptide_q", "protein_q"]
+                        .map(String::from)
+                        .to_vec(),
+                },
+                pointer_evidence("/psms_at_one_percent_fdr"),
+            ],
+            suggested_change: Vec::new(),
+            requires_rerun: false,
+            docs: docs("SP-ID-008"),
+        });
+        Ok(())
+    }
+
+    /// SP-ID-009: what the search space leaves out, so its absence from the
+    /// results is untested: common modifications not searched, the enzyme's
+    /// specificity and missed cleavages, the proteins searched. A fact on
+    /// every search: `info`.
+    fn search_space(&mut self) -> Outcome {
+        let database = config(&self.sources.summary)
+            .and_then(|config| config.get("database"))
+            .ok_or_else(|| "the run's configuration was not recorded".to_string())?;
+        let mut parts = Vec::new();
+        let missing = COMMON_MODIFICATIONS
+            .iter()
+            .filter(|(_, mass, sites)| {
+                !["static_mods", "variable_mods"].iter().any(|section| {
+                    modification_entries(database.get(*section).unwrap_or(&Value::Null))
+                        .iter()
+                        .any(|(site, searched)| {
+                            (searched - mass).abs() < 0.01
+                                && sites.iter().any(|wanted| site_matches(site, wanted))
+                        })
+                })
+            })
+            .map(|(name, _, sites)| {
+                let sites = sites
+                    .iter()
+                    .map(|site| if *site == "[" { "protein N-term" } else { site })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{name} ({sites})")
+            })
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            parts.push(format!(
+                "modifications not searched: {}",
+                missing.join(", ")
+            ));
+        }
+        if let Some(enzyme) = database.get("enzyme") {
+            let text = |key: &str| enzyme.get(key).and_then(Value::as_str).unwrap_or("");
+            let number = |key: &str| enzyme.get(key).and_then(Value::as_u64);
+            let mut described = match text("cleave_at") {
+                "" | "$" => "no enzyme (non-specific)".to_string(),
+                sites => {
+                    let side = match enzyme.get("c_terminal").and_then(Value::as_bool) {
+                        Some(false) => "before",
+                        _ => "after",
+                    };
+                    let mut rule = format!("cleavage {side} {sites}");
+                    if !text("restrict").is_empty() {
+                        rule += &format!(", not next to {}", text("restrict"));
+                    }
+                    let specific =
+                        if enzyme.get("semi_enzymatic").and_then(Value::as_bool) == Some(true) {
+                            "semi-specific"
+                        } else {
+                            "fully specific"
+                        };
+                    format!("{rule}, {specific}")
+                }
+            };
+            if let Some(missed) = number("missed_cleavages") {
+                described += &format!(", up to {missed} missed cleavages");
+            }
+            if let (Some(min), Some(max)) = (number("min_len"), number("max_len")) {
+                described += &format!(", {min}-{max} residues");
+            }
+            parts.push(format!("digestion: {described}"));
+        }
+        let fasta = self.sources.summary.pointer("/provenance/metadata/fasta");
+        if let Some(proteins) = fasta
+            .and_then(|fasta| fasta.get("target_proteins"))
+            .and_then(Value::as_u64)
+        {
+            let organisms = fasta
+                .and_then(|fasta| fasta.pointer("/uniprot/organisms"))
+                .and_then(Value::as_array)
+                .map(|organisms| {
+                    organisms
+                        .iter()
+                        .filter_map(|organism| organism.get("name").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|names| !names.is_empty());
+            parts.push(match organisms {
+                Some(names) => {
+                    format!("proteins: the {proteins} target proteins of the FASTA ({names})")
+                }
+                None => format!("proteins: the {proteins} target proteins of the FASTA"),
+            });
+        }
+        self.push(Finding {
+            code: "SP-ID-009".into(),
+            title: "What the search did not look for".into(),
+            severity: Severity::Info,
+            message: format!(
+                "an absence outside the search space is untested, not shown: {}",
+                parts.join("; ")
+            ),
+            scope: run_scope(),
+            measured: None,
+            threshold: None,
+            confidence: None,
+            evidence: vec![
+                pointer_evidence("/provenance/metadata/config/database"),
+                pointer_evidence("/provenance/metadata/fasta"),
+            ],
+            suggested_change: Vec::new(),
+            requires_rerun: false,
+            docs: docs("SP-ID-009"),
+        });
+        Ok(())
+    }
+
+    /// SP-IO-006: timsTOF spectra searched without their ion mobility: an
+    /// mzML of Bruker TDF data (`frame=` spectrum ids) in a run that
+    /// observed no mobility. A fact: `info`.
+    fn mobility_not_used(&mut self) -> Outcome {
+        let summary = &self.sources.summary;
+        let mzml = summary
+            .pointer("/inputs/mzml_files")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "run-summary.json does not record its inputs".to_string())?;
+        let observed = summary
+            .pointer("/models/ion_mobility_observed")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "run-summary.json does not record ion mobility".to_string())?;
+        if mzml == 0 || observed {
+            return Ok(());
+        }
+        let files = self
+            .sources
+            .bruker_id_files
+            .clone()
+            .ok_or_else(|| "the results table could not be read".to_string())?;
+        for file in files {
+            let file_id = self
+                .sources
+                .qc
+                .as_ref()
+                .and_then(|qc| self.file_id(&file, qc));
+            self.push(Finding {
+                code: "SP-IO-006".into(),
+                title: "timsTOF spectra were searched without ion mobility".into(),
+                severity: Severity::Info,
+                message: format!(
+                    "{file}: its spectrum ids are Bruker TDF ids (frame=), but no spectrum carried ion mobility, so mobility was not used to separate precursors, score or quantify; search the .d directly, or convert keeping the mobility arrays"
+                ),
+                scope: file_scope(&file, file_id),
+                measured: None,
+                threshold: None,
+                confidence: None,
+                evidence: vec![
+                    Evidence {
+                        path: "results.sage.parquet".into(),
+                        pointer: None,
+                        row: Some(BTreeMap::from([("filename".to_string(), file.clone())])),
+                        columns: vec!["scannr".into(), "ion_mobility".into()],
+                    },
+                    pointer_evidence("/models/ion_mobility_observed"),
+                ],
+                suggested_change: Vec::new(),
+                requires_rerun: true,
+                docs: docs("SP-IO-006"),
+            });
+        }
+        Ok(())
+    }
+
+    /// SP-DB-004: contaminant proteins identical to target proteins. Their
+    /// peptides are flagged `is_contaminant`, the sample's own included, so
+    /// filtering contaminants removes real proteins. A fact: `info`.
+    fn contaminants_overlap_targets(&mut self) -> Outcome {
+        let overlap = self.sources.contaminant_overlap.clone().ok_or_else(|| {
+            "no contaminant proteins were searched, or a FASTA could not be read".to_string()
+        })?;
+        if overlap.identical.is_empty() {
+            return Ok(());
+        }
+        let shown = overlap
+            .identical
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>();
+        let more = overlap.identical.len() - shown.len();
+        self.push(Finding {
+            code: "SP-DB-004".into(),
+            title: "Contaminant proteins are identical to target proteins".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{} of {} contaminant proteins have the same sequence as a target protein ({}{}); every peptide of those proteins is flagged is_contaminant, so filtering contaminants removes the sample's own proteins",
+                overlap.identical.len(),
+                overlap.contaminant_proteins,
+                shown.join(", "),
+                if more > 0 { format!(" and {more} more") } else { String::new() },
+            ),
+            scope: run_scope(),
+            measured: measured("identical_contaminant_proteins", overlap.identical.len() as f64, "proteins"),
+            threshold: threshold(">", 0.0, "fact: any contaminant identical to a target"),
+            confidence: None,
+            evidence: vec![
+                pointer_evidence("/provenance/metadata/database_inputs"),
+                pointer_evidence("/provenance/metadata/fasta"),
+            ],
+            suggested_change: Vec::new(),
+            requires_rerun: true,
+            docs: docs("SP-DB-004"),
+        });
+        Ok(())
+    }
+
+    /// SP-QNT-006: TMT reporter intensities are not corrected for isotope
+    /// impurities; Sage Plus has no correction. A fact on every TMT search:
+    /// `info`.
+    fn tmt_impurities(&mut self) -> Outcome {
+        let config = config(&self.sources.summary)
+            .ok_or_else(|| "the run's configuration was not recorded".to_string())?;
+        let Some(tmt) = config.pointer("/quant/tmt").filter(|tmt| !tmt.is_null()) else {
+            return Ok(());
+        };
+        let label = tmt
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| tmt.to_string());
+        self.push(Finding {
+            code: "SP-QNT-006".into(),
+            title: "TMT reporter intensities are not corrected for isotope impurities".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{label} reporter ion intensities are reported as measured: Sage Plus does not correct them for the reagent lot's isotope impurities, so each channel carries a few percent of its neighbours'; correct them downstream with the lot's impurity table"
+            ),
+            scope: run_scope(),
+            measured: None,
+            threshold: None,
+            confidence: None,
+            evidence: vec![pointer_evidence("/provenance/metadata/config/quant/tmt")],
+            suggested_change: Vec::new(),
+            requires_rerun: false,
+            docs: docs("SP-QNT-006"),
+        });
+        Ok(())
+    }
+
     fn composition(&self) -> Result<Table, String> {
         self.sources
             .composition
@@ -1441,9 +1770,41 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         Some(String::from_utf8_lossy(&bytes).into_owned())
     };
     let table = |name: &str| text(name).map(|text| Table::parse(&text));
-    let decoy_psms = locate("results.sage.parquet")
-        .and_then(|path| decoy_psms_in_parquet(&path))
-        .or_else(|| text("results.sage.tsv").map(|text| decoy_psms_in_tsv(&text)));
+    let parquet = locate("results.sage.parquet");
+    // The TSV is read only when there is no Parquet table.
+    let tsv = parquet
+        .is_none()
+        .then(|| text("results.sage.tsv").map(|text| Table::parse(&text)))
+        .flatten();
+    let decoy_psms = parquet
+        .as_deref()
+        .and_then(decoy_psms_in_parquet)
+        .or_else(|| tsv.as_ref().map(decoy_psms_in_tsv));
+    let results_rows = match (&parquet, &tsv) {
+        (Some(path), _) => open_parquet(path).map(|reader| {
+            (
+                "results.sage.parquet".to_string(),
+                reader.metadata().file_metadata().num_rows() as usize,
+            )
+        }),
+        (None, Some(table)) => Some(("results.sage.tsv".to_string(), table.rows.len())),
+        (None, None) => None,
+    };
+    // Only SP-IO-006 reads the spectrum ids, and only for an mzML run that
+    // observed no ion mobility.
+    let mobility_unobserved = summary
+        .pointer("/inputs/mzml_files")
+        .and_then(Value::as_u64)
+        .is_some_and(|files| files > 0)
+        && summary.pointer("/models/ion_mobility_observed") == Some(&Value::Bool(false));
+    let bruker_id_files = mobility_unobserved
+        .then(|| match (&parquet, &tsv) {
+            (Some(path), _) => bruker_id_files_in_parquet(path),
+            (None, Some(table)) => Some(bruker_id_files_in_tsv(table)),
+            (None, None) => None,
+        })
+        .flatten();
+    let contaminant_overlap = contaminant_overlap(&summary);
     // Only SP-DB-001 reads the FASTA, and only when no contaminant FASTA was
     // searched; it is streamed from the URL the run recorded.
     let contaminants_searched = summary
@@ -1461,6 +1822,162 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         summary,
         decoy_psms,
         fasta_has_contaminants,
+        results_rows,
+        bruker_id_files,
+        contaminant_overlap,
+    }
+}
+
+/// Whether a spectrum id is a Bruker TDF native id (`frame=...`), as
+/// ProteoWizard writes timsTOF spectra to mzML.
+fn is_bruker_tdf_id(id: &str) -> bool {
+    id.split_whitespace()
+        .any(|token| token.starts_with("frame="))
+}
+
+/// Files of `results.sage.parquet` with Bruker TDF spectrum ids, sorted.
+fn bruker_id_files_in_parquet(path: &str) -> Option<Vec<String>> {
+    use parquet::record::Field;
+    let reader = open_parquet(path)?;
+    let schema = reader.metadata().file_metadata().schema();
+    let fields = schema
+        .get_fields()
+        .iter()
+        .filter(|field| matches!(field.name(), "filename" | "scannr"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if fields.len() != 2 {
+        return None;
+    }
+    let projection = parquet::schema::types::Type::group_type_builder(schema.name())
+        .with_fields(fields)
+        .build()
+        .ok()?;
+    let mut files = std::collections::BTreeSet::new();
+    for row in reader.get_row_iter(Some(projection)).ok()? {
+        let row = row.ok()?;
+        let (mut file, mut bruker) = (None, false);
+        for (name, value) in row.get_column_iter() {
+            if let Field::Str(text) = value {
+                match name.as_str() {
+                    "filename" => file = Some(text),
+                    "scannr" => bruker = is_bruker_tdf_id(text),
+                    _ => {}
+                }
+            }
+        }
+        if let (Some(file), true) = (file, bruker) {
+            files.insert(file.clone());
+        }
+    }
+    Some(files.into_iter().collect())
+}
+
+/// The same from `results.sage.tsv`.
+fn bruker_id_files_in_tsv(table: &Table) -> Vec<String> {
+    let files = table
+        .rows()
+        .filter(|row| row.text("scannr").is_some_and(is_bruker_tdf_id))
+        .filter_map(|row| row.text("filename").map(str::to_owned))
+        .collect::<std::collections::BTreeSet<_>>();
+    files.into_iter().collect()
+}
+
+/// A FASTA's entries as (accession, hash of the sequence), streamed from a
+/// path or URL; `None` when it cannot be read.
+fn fasta_sequences(path: &str) -> Option<Vec<(String, u64)>> {
+    use std::hash::{Hash, Hasher};
+    fn finish(
+        entries: &mut Vec<(String, u64)>,
+        accession: &mut Option<String>,
+        sequence: &mut String,
+    ) {
+        if let Some(accession) = accession.take() {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            sequence.trim_end_matches('*').hash(&mut hasher);
+            entries.push((accession, hasher.finish()));
+        }
+        sequence.clear();
+    }
+    let (mut entries, mut accession, mut sequence) = (Vec::new(), None, String::new());
+    sage_cloudpath::hash::for_each_line(path, |line| {
+        if let Some(header) = line.strip_prefix('>') {
+            finish(&mut entries, &mut accession, &mut sequence);
+            accession = Some(header.split_whitespace().next().unwrap_or("").to_string());
+        } else {
+            sequence.extend(
+                line.chars()
+                    .filter(|c| !c.is_whitespace())
+                    .map(|c| c.to_ascii_uppercase()),
+            );
+        }
+    })
+    .ok()?;
+    finish(&mut entries, &mut accession, &mut sequence);
+    Some(entries)
+}
+
+/// SP-DB-004's input: contaminant proteins (from `contaminant_fasta` and
+/// the FASTA's own contaminant entries) whose sequence equals a target
+/// protein's. `None` when none were searched or a FASTA cannot be read.
+fn contaminant_overlap(summary: &Value) -> Option<ContaminantOverlap> {
+    let target_path = summary
+        .pointer("/provenance/metadata/fasta/path")
+        .and_then(Value::as_str)?;
+    let contaminant_path = summary
+        .pointer("/provenance/metadata/database_inputs")
+        .and_then(Value::as_array)
+        .and_then(|inputs| {
+            inputs.iter().find(|input| {
+                input.get("name").and_then(Value::as_str) == Some("contaminant_fasta")
+            })
+        })
+        .and_then(|input| input.get("path").and_then(Value::as_str));
+    let decoy_tag = summary
+        .pointer("/provenance/metadata/config/database/decoy_tag")
+        .and_then(Value::as_str)
+        .filter(|tag| !tag.is_empty());
+    let mut targets = std::collections::HashSet::new();
+    let mut contaminants = Vec::new();
+    for (accession, hash) in fasta_sequences(target_path)? {
+        if decoy_tag.is_some_and(|tag| accession.starts_with(tag)) {
+            continue;
+        }
+        if is_contaminant_entry(&accession) {
+            contaminants.push((accession, hash));
+        } else {
+            targets.insert(hash);
+        }
+    }
+    if let Some(path) = contaminant_path {
+        contaminants.extend(fasta_sequences(path)?);
+    }
+    if contaminants.is_empty() {
+        return None;
+    }
+    Some(ContaminantOverlap {
+        contaminant_proteins: contaminants.len(),
+        identical: contaminants
+            .into_iter()
+            .filter(|(_, hash)| targets.contains(hash))
+            .map(|(accession, _)| accession)
+            .collect(),
+    })
+}
+
+/// A Parquet file at a local path or an object-store URL.
+fn open_parquet(path: &str) -> Option<Box<dyn parquet::file::reader::FileReader>> {
+    use parquet::file::reader::SerializedFileReader;
+    let local = std::path::Path::new(path);
+    if local.is_file() {
+        Some(Box::new(
+            SerializedFileReader::new(std::fs::File::open(local).ok()?).ok()?,
+        ))
+    } else {
+        let bytes = sage_cloudpath::util::read_bytes(path).ok()?;
+        Some(Box::new(
+            SerializedFileReader::new(bytes::Bytes::from(bytes)).ok()?,
+        ))
     }
 }
 
@@ -1483,15 +2000,8 @@ fn fasta_has_contaminant_entry(path: &str) -> Option<bool> {
 /// Rank-1 decoy PSMs at spectrum q-value <= 0.01 among the PSMs reported in
 /// `results.sage.parquet` (a local path or an object-store URL).
 fn decoy_psms_in_parquet(path: &str) -> Option<usize> {
-    use parquet::file::reader::{FileReader, SerializedFileReader};
     use parquet::record::Field;
-    let local = std::path::Path::new(path);
-    let reader: Box<dyn FileReader> = if local.is_file() {
-        Box::new(SerializedFileReader::new(std::fs::File::open(local).ok()?).ok()?)
-    } else {
-        let bytes = sage_cloudpath::util::read_bytes(path).ok()?;
-        Box::new(SerializedFileReader::new(bytes::Bytes::from(bytes)).ok()?)
-    };
+    let reader = open_parquet(path)?;
     // Only the three columns the count needs.
     let schema = reader.metadata().file_metadata().schema();
     let fields = schema
@@ -1533,8 +2043,8 @@ fn decoy_psms_in_parquet(path: &str) -> Option<usize> {
 }
 
 /// The same count from `results.sage.tsv`.
-fn decoy_psms_in_tsv(text: &str) -> usize {
-    Table::parse(text)
+fn decoy_psms_in_tsv(table: &Table) -> usize {
+    table
         .rows()
         .filter(|row| {
             (matches!(row.text("is_decoy"), Some("true") | Some("1"))
@@ -1543,6 +2053,61 @@ fn decoy_psms_in_tsv(text: &str) -> usize {
                 && row.number("spectrum_q").is_some_and(|q| q <= 0.01)
         })
         .count()
+}
+
+/// Common modifications SP-ID-009 names when they were not searched:
+/// (name, monoisotopic mass, sites). `[` is the protein N-terminus.
+const COMMON_MODIFICATIONS: &[(&str, f64, &[&str])] = &[
+    ("Carbamidomethyl", 57.021464, &["C"]),
+    ("Oxidation", 15.994915, &["M"]),
+    ("Phospho", 79.966331, &["S", "T", "Y"]),
+    ("Acetyl", 42.010565, &["["]),
+    ("Deamidated", 0.984016, &["N", "Q"]),
+    ("GlyGly", 114.042927, &["K"]),
+];
+
+/// Every (site, mass) a recorded modification section holds, in either
+/// recording style (see [`searched_masses`]).
+fn modification_entries(section: &Value) -> Vec<(String, f64)> {
+    let mass_of = |value: &Value| {
+        value
+            .as_f64()
+            .or_else(|| value.get("mass").and_then(Value::as_f64))
+    };
+    let Some(entries) = section.as_object() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (key, value) in entries {
+        if let Some(sites) = value.get("sites").and_then(Value::as_array) {
+            if let Some(mass) = mass_of(value) {
+                found.extend(
+                    sites
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|site| (site.to_string(), mass)),
+                );
+            }
+        } else {
+            match value.as_array() {
+                Some(list) => {
+                    found.extend(list.iter().filter_map(mass_of).map(|m| (key.clone(), m)))
+                }
+                None => found.extend(mass_of(value).map(|m| (key.clone(), m))),
+            }
+        }
+    }
+    found
+}
+
+/// Whether a recorded site covers a wanted one: the residue itself, or for
+/// the protein N-terminus `[`, any N-terminal site (`[`, `[X`, `^`, `^X`).
+fn site_matches(site: &str, wanted: &str) -> bool {
+    if wanted == "[" {
+        site.starts_with('[') || site.starts_with('^')
+    } else {
+        site == wanted
+    }
 }
 
 /// Masses a recorded `static_mods` or `variable_mods` section puts on a
