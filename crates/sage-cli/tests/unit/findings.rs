@@ -59,6 +59,10 @@ fn sources() -> Sources {
             identical: Vec::new(),
         }),
         psms: Some(clean_psms()),
+        lfq_features: Some(LfqFeatures {
+            features: 5000,
+            shared: Vec::new(),
+        }),
     }
 }
 
@@ -1540,4 +1544,122 @@ fn a_minor_species_resting_on_single_peptides_is_reported() {
     few.extend(species_psms("ECOLI", 9, 1, 0.008));
     sources.psms = Some(few);
     assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+}
+
+/// An `lfq.parquet` with (peptide, filename, apex_rt, intensity, is_decoy).
+fn write_lfq_parquet(path: &std::path::Path, rows: &[(&str, &str, f32, f64, bool)]) {
+    use parquet::data_type::{BoolType, ByteArray, ByteArrayType, DoubleType, FloatType};
+    use parquet::file::{properties::WriterProperties, writer::SerializedFileWriter};
+    use std::sync::Arc;
+    let schema = Arc::new(
+        parquet::schema::parser::parse_message_type(
+            "message lfq { required binary peptide (UTF8); required binary filename (UTF8); \
+             required float apex_rt; required double intensity; required boolean is_decoy; }",
+        )
+        .unwrap(),
+    );
+    let file = std::fs::File::create(path).unwrap();
+    let mut writer =
+        SerializedFileWriter::new(file, schema, Arc::new(WriterProperties::builder().build()))
+            .unwrap();
+    let mut group = writer.next_row_group().unwrap();
+    for text in [
+        rows.iter()
+            .map(|row| ByteArray::from(row.0))
+            .collect::<Vec<_>>(),
+        rows.iter()
+            .map(|row| ByteArray::from(row.1))
+            .collect::<Vec<_>>(),
+    ] {
+        let mut column = group.next_column().unwrap().unwrap();
+        column
+            .typed::<ByteArrayType>()
+            .write_batch(&text, None, None)
+            .unwrap();
+        column.close().unwrap();
+    }
+    let mut column = group.next_column().unwrap().unwrap();
+    let apex = rows.iter().map(|row| row.2).collect::<Vec<_>>();
+    column
+        .typed::<FloatType>()
+        .write_batch(&apex, None, None)
+        .unwrap();
+    column.close().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    let intensity = rows.iter().map(|row| row.3).collect::<Vec<_>>();
+    column
+        .typed::<DoubleType>()
+        .write_batch(&intensity, None, None)
+        .unwrap();
+    column.close().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    let decoy = rows.iter().map(|row| row.4).collect::<Vec<_>>();
+    column
+        .typed::<BoolType>()
+        .write_batch(&decoy, None, None)
+        .unwrap();
+    column.close().unwrap();
+    group.close().unwrap();
+    writer.close().unwrap();
+}
+
+#[test]
+fn one_lfq_feature_credited_to_two_peptides_is_reported() {
+    let directory = TempDir::new("lfq-shared");
+    std::fs::write(
+        directory.path().join("run-summary.json"),
+        serde_json::to_vec(&summary()).unwrap(),
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    let names = (0..40).map(|n| format!("PEPTIDE{n}K")).collect::<Vec<_>>();
+    let others = (0..40).map(|n| format!("OTHER{n}R")).collect::<Vec<_>>();
+    for n in 0..40 {
+        rows.push((
+            names[n].as_str(),
+            "a.mzML",
+            n as f32,
+            1000.0 + n as f64,
+            false,
+        ));
+        // The first 12 have a second peptide on the same trace.
+        if n < 12 {
+            rows.push((
+                others[n].as_str(),
+                "a.mzML",
+                n as f32,
+                1000.0 + n as f64,
+                false,
+            ));
+        }
+        // Same trace in another file is another feature; a decoy, or an
+        // unquantified row (intensity 0), shares nothing.
+        rows.push((
+            others[n].as_str(),
+            "b.mzML",
+            n as f32,
+            1000.0 + n as f64,
+            false,
+        ));
+        rows.push(("DECOY", "a.mzML", 39.0, 1039.0, true));
+        rows.push(("ZERO", "a.mzML", 38.0, 0.0, false));
+        rows.push(("ZERO2", "a.mzML", 38.0, 0.0, false));
+    }
+    write_lfq_parquet(&directory.path().join("lfq.parquet"), &rows);
+    let read = read_directory(directory.path()).unwrap();
+    let lfq = read.lfq_features.clone().unwrap();
+    assert_eq!(lfq.shared.len(), 12);
+    assert_eq!(lfq.shared[0].0, "a.mzML");
+    let found = codes(&run(&read), "SP-QNT-004");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].severity, Severity::Info);
+    assert_eq!(found[0].measured.as_ref().unwrap().value, 12.0);
+    assert!(found[0].message.contains("OTHER0R"), "{}", found[0].message);
+    // Fewer than 10 shared features: not reported.
+    let mut sources = sources();
+    sources.lfq_features = Some(LfqFeatures {
+        features: 5000,
+        shared: lfq.shared[..9].to_vec(),
+    });
+    assert!(codes(&run(&sources), "SP-QNT-004").is_empty());
 }

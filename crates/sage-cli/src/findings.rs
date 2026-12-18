@@ -244,6 +244,19 @@ pub struct Sources {
     /// q-value <= 0.01), for the checks that judge identifications; `None`
     /// when the results table could not be read.
     pub psms: Option<Vec<Psm>>,
+    /// `lfq.parquet`'s features and those credited to more than one
+    /// peptide; `None` when there is no LFQ table.
+    pub lfq_features: Option<LfqFeatures>,
+}
+
+/// LFQ features: (file, apex retention time, intensity) of quantified
+/// target rows. One credited to two or more peptides is shared.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LfqFeatures {
+    /// Distinct quantified target features.
+    pub features: usize,
+    /// Shared features, as (file, peptides), sorted.
+    pub shared: Vec<(String, Vec<String>)>,
 }
 
 /// A confident PSM: rank 1, target, spectrum q-value <= 0.01, with the
@@ -309,6 +322,7 @@ const CHECKS: &[&str] = &[
     "SP-DB-004",
     "SP-DB-005",
     "SP-QNT-006",
+    "SP-QNT-004",
 ];
 
 /// Run-relative robust z-scores need this many files.
@@ -349,6 +363,8 @@ const MOD002_LOG2: f64 = -1.2;
 const MASS001_RATIO: f64 = 1.25;
 /// SP-MASS-002 fires when the bias exceeds this multiple of max(2 ppm, sigma / 2).
 const MASS002_RATIO: f64 = 1.5;
+/// SP-QNT-004: shared LFQ features needed before they are reported.
+const QNT004_MIN_SHARED: usize = 10;
 /// SP-DB-005: proteins a species needs before it is judged.
 const DB005_MIN_PROTEINS: usize = 10;
 /// SP-DB-005: a species with at most this share of the run's proteins is
@@ -590,6 +606,7 @@ pub fn diagnose(sources: &Sources, sage_version: &str) -> Findings {
             "SP-DB-004" => checker.contaminants_overlap_targets(),
             "SP-DB-005" => checker.minor_species(),
             "SP-QNT-006" => checker.tmt_impurities(),
+            "SP-QNT-004" => checker.shared_lfq_features(),
             _ => unreachable!("every code in CHECKS has a check"),
         };
         match result {
@@ -2007,6 +2024,51 @@ impl Checker<'_> {
         Ok(())
     }
 
+    /// SP-QNT-004: one LFQ feature (the same file, apex retention time and
+    /// intensity) credited to two or more peptides: their precursors fall in
+    /// one extraction window, so each is given the other's signal. Reported
+    /// from [`QNT004_MIN_SHARED`] shared features.
+    fn shared_lfq_features(&mut self) -> Outcome {
+        let Some(lfq) = self.sources.lfq_features.clone() else {
+            return Ok(());
+        };
+        if lfq.shared.len() < QNT004_MIN_SHARED {
+            return Ok(());
+        }
+        let examples = lfq
+            .shared
+            .iter()
+            .take(3)
+            .map(|(file, peptides)| format!("{} in {file}", peptides.join(" and ")))
+            .collect::<Vec<_>>();
+        let share = 100.0 * lfq.shared.len() as f64 / lfq.features.max(1) as f64;
+        self.push(Finding {
+            code: "SP-QNT-004".into(),
+            title: "One LFQ feature is credited to more than one peptide".into(),
+            severity: Severity::Info,
+            message: format!(
+                "{} of {} quantified features ({share:.2}%) carry the same intensity and apex for two or more peptides, e.g. {}; their precursors fall in one extraction window, so each is quantified from the same signal and their ratios are not independent",
+                lfq.shared.len(),
+                lfq.features,
+                examples.join("; ")
+            ),
+            scope: run_scope(),
+            measured: measured("shared_features", lfq.shared.len() as f64, "features"),
+            threshold: threshold(">=", QNT004_MIN_SHARED as f64, "convention: a handful of coincidences is noise; not cut from data"),
+            confidence: None,
+            evidence: vec![Evidence {
+                path: "lfq.parquet".into(),
+                pointer: None,
+                row: None,
+                columns: vec!["peptide".into(), "filename".into(), "apex_rt".into(), "intensity".into()],
+            }],
+            suggested_change: Vec::new(),
+            requires_rerun: false,
+            docs: docs("SP-QNT-004"),
+        });
+        Ok(())
+    }
+
     /// The results table's name, as the run wrote it.
     fn results_table(&self) -> String {
         self.sources
@@ -2665,7 +2727,74 @@ pub fn sources_from(summary: Value, locate: &dyn Fn(&str) -> Option<String>) -> 
         bruker_id_files,
         contaminant_overlap,
         psms,
+        lfq_features: locate("lfq.parquet")
+            .as_deref()
+            .and_then(open_parquet)
+            .and_then(|reader| lfq_features(reader.as_ref())),
     }
+}
+
+/// SP-QNT-004's input from `lfq.parquet`: quantified target features, keyed
+/// by (file, apex retention time, intensity), and those credited to more
+/// than one peptide. `None` without the columns.
+fn lfq_features(reader: &dyn parquet::file::reader::FileReader) -> Option<LfqFeatures> {
+    use parquet::record::Field;
+    const COLUMNS: [&str; 5] = ["peptide", "filename", "apex_rt", "intensity", "is_decoy"];
+    let schema = reader.metadata().file_metadata().schema();
+    let fields = schema
+        .get_fields()
+        .iter()
+        .filter(|field| COLUMNS.contains(&field.name()))
+        .cloned()
+        .collect::<Vec<_>>();
+    if fields.len() != COLUMNS.len() {
+        return None;
+    }
+    let projection = parquet::schema::types::Type::group_type_builder(schema.name())
+        .with_fields(fields)
+        .build()
+        .ok()?;
+    let mut features: BTreeMap<(String, u64, u64), std::collections::BTreeSet<String>> =
+        BTreeMap::new();
+    for row in reader.get_row_iter(Some(projection)).ok()? {
+        let row = row.ok()?;
+        let (mut peptide, mut file, mut apex, mut intensity, mut decoy) =
+            (None, None, f64::NAN, 0.0, false);
+        for (name, value) in row.get_column_iter() {
+            let number = match value {
+                Field::Float(v) => Some(f64::from(*v)),
+                Field::Double(v) => Some(*v),
+                Field::Bool(v) => Some(f64::from(u8::from(*v))),
+                _ => None,
+            };
+            match (name.as_str(), value) {
+                ("peptide", Field::Str(text)) => peptide = Some(text.clone()),
+                ("filename", Field::Str(text)) => file = Some(text.clone()),
+                ("apex_rt", _) => apex = number.unwrap_or(f64::NAN),
+                ("intensity", _) => intensity = number.unwrap_or(0.0),
+                ("is_decoy", _) => decoy = number.is_some_and(|n| n != 0.0),
+                _ => {}
+            }
+        }
+        let (Some(peptide), Some(file)) = (peptide, file) else {
+            continue;
+        };
+        if decoy || intensity.is_nan() || intensity <= 0.0 || !apex.is_finite() {
+            continue;
+        }
+        features
+            .entry((file, apex.to_bits(), intensity.to_bits()))
+            .or_default()
+            .insert(peptide);
+    }
+    Some(LfqFeatures {
+        features: features.len(),
+        shared: features
+            .into_iter()
+            .filter(|(_, peptides)| peptides.len() > 1)
+            .map(|((file, _, _), peptides)| (file, peptides.into_iter().collect()))
+            .collect(),
+    })
 }
 
 /// Whether a spectrum id is a Bruker TDF native id (`frame=...`), as

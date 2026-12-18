@@ -332,6 +332,17 @@ proteins may be false matches let through by shared or homologous sequences. Con
 no confidence. Evidence: the results table (`proteins`, `stripped_peptide`, `protein_q`). Fix: none
 from the configuration; require two peptides for that species' proteins, or check the sample.
 
+### SP-QNT-004
+
+**One LFQ feature is credited to more than one peptide.** In `lfq.parquet`, quantified target rows
+(intensity above 0) with the same file, apex retention time and intensity are one extracted
+feature; when one carries two or more peptides, their precursors fell in the same extraction
+window and each was quantified from the same signal, so their ratios are not independent. Reported
+from 10 such features, with their count, the share of all features and examples. Skipped silently
+without an LFQ table. The cut is a convention: `info`, no confidence. Evidence: `lfq.parquet`
+(`peptide`, `filename`, `apex_rt`, `intensity`). Fix: none from the configuration; treat those
+peptides' quantities as one measurement, or narrow `quant.lfq_settings.ppm_tolerance`.
+
 ### SP-QNT-006
 
 **TMT reporter intensities are not corrected for isotope impurities.** Sage Plus reports
