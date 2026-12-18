@@ -2119,7 +2119,13 @@ impl Checker<'_> {
             .iter()
             .filter(|psm| !psm.contaminant && psm.protein_q <= 0.01)
         {
-            for protein in psm.proteins.split(';') {
+            // Contaminant entries merged into the main FASTA (no
+            // contaminant_fasta, so not flagged) are not a species.
+            for protein in psm
+                .proteins
+                .split(';')
+                .filter(|protein| !is_contaminant_entry(protein))
+            {
                 let Some(name) = protein
                     .rsplit('|')
                     .next()

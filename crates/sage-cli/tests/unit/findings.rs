@@ -1940,3 +1940,21 @@ fn gly_gly_is_judged_on_distinct_sites_not_psms() {
     }
     assert!(codes(&run(&sources), "SP-MOD-007").is_empty());
 }
+
+#[test]
+fn contaminant_entries_merged_into_the_fasta_are_not_a_species() {
+    // No contaminant_fasta: the contaminants sit in the main FASTA as
+    // Cont_ entries (serum albumin and friends, _BOVIN), most on one peptide.
+    let mut sources = sources();
+    let mut psms = species_psms("HUMAN", 400, 3, 0.001);
+    psms.extend(
+        species_psms("BOVIN", 30, 1, 0.005)
+            .into_iter()
+            .map(|mut psm| {
+                psm.proteins = psm.proteins.replace("sp|", "Cont_");
+                psm
+            }),
+    );
+    sources.psms = Some(psms);
+    assert!(codes(&run(&sources), "SP-DB-005").is_empty());
+}
