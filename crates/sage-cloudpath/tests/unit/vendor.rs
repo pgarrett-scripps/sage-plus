@@ -254,3 +254,87 @@ fn a_profile_vendor_file_is_refused_with_the_fix() {
         "{error}"
     );
 }
+
+fn decode_error(index: usize) -> rawbridge::Error {
+    rawbridge::Error::Spectrum {
+        path: "run.raw".into(),
+        index,
+        message: format!("bad block at {index}"),
+    }
+}
+
+/// A file whose every spectrum failed is an error naming the count and the
+/// first failure; one spectrum read is enough to go on.
+#[test]
+fn a_read_where_every_spectrum_failed_names_the_first_failure() {
+    let mut tally = Tally::default();
+    tally.failed(Some(2), decode_error(3));
+    tally.failed(None, decode_error(7));
+    let message = all_failed(0, &tally.skipped).unwrap();
+    assert!(message.contains("all 2 spectra failed"), "{message}");
+    assert!(message.contains("bad block at 3"), "{message}");
+    assert_eq!(all_failed(1, &tally.skipped), None);
+    assert_eq!(all_failed(0, &None), None);
+}
+
+/// Each spectrum is counted once, whatever rawbridge was asked for it.
+#[test]
+fn the_tally_counts_each_spectrum_once() {
+    let mut tally = Tally::default();
+    let mut ms1 = Spectrum {
+        ms_level: 1,
+        metadata_only: true,
+        ..Default::default()
+    };
+    tally.ok(&ms1);
+    ms1.metadata_only = false;
+    tally.ok(&ms1);
+    tally.ok(&ms2(rawbridge::Precursor::default()));
+    tally.failed(Some(1), decode_error(4));
+    tally.failed(Some(2), decode_error(5));
+    tally.failed(None, decode_error(6));
+    // rawbridge's own counts, inflated by a second call, are replaced.
+    let report = tally.report(rawbridge::ReadReport {
+        spectra: 6,
+        read: 9,
+        metadata_only: 9,
+        by_ms_level: [(1, 9), (2, 9)].into_iter().collect(),
+        failed: 9,
+        dropped_peaks: 2,
+        ..Default::default()
+    });
+    assert_eq!(
+        (report.read, report.metadata_only, report.failed),
+        (2, 1, 3)
+    );
+    assert_eq!(report.by_ms_level, [(1, 2), (2, 1)].into_iter().collect());
+    assert_eq!(report.msn_without_precursor_mz, 1);
+    assert_eq!(report.failures.values().sum::<usize>(), 3);
+    assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+    // What only rawbridge knows is kept.
+    assert_eq!((report.spectra, report.dropped_peaks), (6, 2));
+    assert_eq!(
+        tally.unreadable,
+        crate::UnreadableSpectra { ms1: 1, ms2: 2 }
+    );
+}
+
+/// On a real file, a search that reads only MS2 still counts every MS2
+/// spectrum once, though its metadata is read before its peaks.
+#[test]
+fn an_ms2_only_read_reports_each_ms2_spectrum_once() {
+    let Some(path) = fixture("Waters", "HDDDA_Short_noLM.raw") else {
+        return;
+    };
+    for requires_ms1 in [false, true] {
+        let read = read(&path, 0, requires_ms1).unwrap();
+        assert_eq!(
+            read.report.by_ms_level,
+            [(1, 200), (2, 200)].into_iter().collect(),
+            "requires_ms1 {requires_ms1}"
+        );
+        let undecoded = if requires_ms1 { 0 } else { 200 };
+        assert_eq!(read.report.metadata_only, undecoded);
+        assert_eq!(read.report.read, 400 - undecoded);
+    }
+}

@@ -70,12 +70,12 @@ impl ThermoRawReader {
         }
 
         let mut spectra = Vec::with_capacity(run.len());
-        let mut unreadable = crate::UnreadableSpectra::default();
-        let mut skipped: Option<(usize, rawbridge::Error)> = None;
+        let mut tally = crate::vendor::Tally::default();
         let mut unsearchable = 0usize;
         for index in 0..run.len() {
             match run.get(index) {
                 Ok(spectrum) => {
+                    tally.ok(&spectrum);
                     let spectrum = self.convert(spectrum);
                     if spectrum.ms_level == 2 && spectrum.precursors.is_empty() {
                         unsearchable += 1;
@@ -83,18 +83,16 @@ impl ThermoRawReader {
                     spectra.push(spectrum);
                 }
                 Err(error) => {
-                    // The scan index says which level failed; a scan without
-                    // one counts as MS2, the level a search reads.
-                    match run.get_metadata(index).map(|meta| meta.ms_level) {
-                        Ok(1) => unreadable.ms1 += 1,
-                        _ => unreadable.ms2 += 1,
-                    }
-                    note_skipped(&mut skipped, error);
+                    // The scan index says which level failed.
+                    let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
+                    tally.failed(level, error);
                 }
             }
         }
 
-        let report = run.read_report();
+        let report = tally.report(run.read_report());
+        let unreadable = tally.unreadable;
+        let skipped = tally.skipped;
         if report.metadata_only > 0 {
             log::debug!(
                 "{}: {} MS1 scans were not decoded; this search reads only MS2",

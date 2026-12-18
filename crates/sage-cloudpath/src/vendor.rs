@@ -28,8 +28,7 @@ pub fn read(
 ) -> Result<VendorRead, rawbridge::Error> {
     let run = rawbridge::open(path)?;
     let mut spectra = Vec::with_capacity(run.len());
-    let mut unreadable = crate::UnreadableSpectra::default();
-    let mut skipped: Option<(usize, rawbridge::Error)> = None;
+    let mut tally = Tally::default();
     for index in 0..run.len() {
         let read = if requires_ms1 {
             run.get(index)
@@ -43,15 +42,25 @@ pub fn read(
             })
         };
         match read {
-            Ok(spectrum) => spectra.push(convert(spectrum, file_id)),
+            Ok(spectrum) => {
+                tally.ok(&spectrum);
+                spectra.push(convert(spectrum, file_id));
+            }
             Err(error) => {
-                match run.get_metadata(index).map(|meta| meta.ms_level) {
-                    Ok(1) => unreadable.ms1 += 1,
-                    _ => unreadable.ms2 += 1,
-                }
-                crate::thermoraw::note_skipped(&mut skipped, error);
+                let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
+                tally.failed(level, error);
             }
         }
+    }
+    let report = tally.report(run.read_report());
+    let unreadable = tally.unreadable;
+    let skipped = tally.skipped;
+    if let Some(message) = all_failed(spectra.len(), &skipped) {
+        return Err(rawbridge::Error::Reader {
+            path: path.to_path_buf(),
+            format: run.format(),
+            message,
+        });
     }
     if let Some((failed, error)) = skipped {
         log::warn!(
@@ -65,8 +74,86 @@ pub fn read(
     Ok(VendorRead {
         spectra,
         unreadable,
-        report: run.read_report(),
+        report,
     })
+}
+
+/// Why a read that returned no spectrum failed, when every spectrum failed to
+/// decode: the count and the first error, so the run stops on the cause and
+/// not on "no spectra".
+pub(crate) fn all_failed(
+    read: usize,
+    skipped: &Option<(usize, rawbridge::Error)>,
+) -> Option<String> {
+    match skipped {
+        Some((failed, error)) if read == 0 => Some(format!(
+            "all {failed} spectra failed to decode; the first: {error}"
+        )),
+        _ => None,
+    }
+}
+
+/// What a read returned, counted by Sage. rawbridge's report counts every
+/// call, and the reader calls twice for some spectra (the metadata that
+/// decides whether to decode the peaks, and the MS level of a spectrum that
+/// failed), so the counts of spectra are Sage's own, one per spectrum.
+#[derive(Default)]
+pub(crate) struct Tally {
+    read: usize,
+    metadata_only: usize,
+    by_ms_level: std::collections::BTreeMap<u8, usize>,
+    msn_without_precursor_mz: usize,
+    failures: std::collections::BTreeMap<String, usize>,
+    pub(crate) unreadable: crate::UnreadableSpectra,
+    /// How many spectra failed, and the first error.
+    pub(crate) skipped: Option<(usize, rawbridge::Error)>,
+}
+
+impl Tally {
+    pub(crate) fn ok(&mut self, spectrum: &rawbridge::Spectrum) {
+        if spectrum.metadata_only {
+            self.metadata_only += 1;
+        } else {
+            self.read += 1;
+        }
+        *self.by_ms_level.entry(spectrum.ms_level).or_default() += 1;
+        if spectrum.ms_level > 1 && spectrum.precursors.iter().all(|p| p.selected_mz.is_none()) {
+            self.msn_without_precursor_mz += 1;
+        }
+    }
+
+    /// A spectrum that failed to decode, at its MS level when the scan index
+    /// gives it; one without counts as MS2, the level a search reads.
+    pub(crate) fn failed(&mut self, ms_level: Option<u8>, error: rawbridge::Error) {
+        match ms_level {
+            Some(1) => self.unreadable.ms1 += 1,
+            _ => self.unreadable.ms2 += 1,
+        }
+        *self.failures.entry(failure_kind(&error)).or_default() += 1;
+        crate::thermoraw::note_skipped(&mut self.skipped, error);
+    }
+
+    /// rawbridge's report with the counts of spectra replaced by these.
+    pub(crate) fn report(&self, mut report: rawbridge::ReadReport) -> rawbridge::ReadReport {
+        report.read = self.read;
+        report.metadata_only = self.metadata_only;
+        report.by_ms_level = self.by_ms_level.clone();
+        report.msn_without_precursor_mz = self.msn_without_precursor_mz;
+        report.failed = self.skipped.as_ref().map_or(0, |(failed, _)| *failed);
+        report.failures = self.failures.clone();
+        report
+    }
+}
+
+/// A failure message with its numbers masked, so failures of one kind count
+/// together, as rawbridge's report keys them.
+fn failure_kind(error: &rawbridge::Error) -> String {
+    error
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .take(200)
+        .collect()
 }
 
 /// The MSn spectra of a read that are profile data. Sage searches centroided
