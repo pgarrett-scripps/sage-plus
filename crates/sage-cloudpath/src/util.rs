@@ -153,7 +153,10 @@ fn read_mzmlb_spectra(
     _requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
     Err(Error::Unsupported(
-        "mzMLb support is optional. Rebuild Sage with the `mzmlb` feature enabled".into(),
+        "mzMLb input needs the `mzmlb` feature, which this build of Sage Plus omits. Use a \
+         release binary or the container, which include it, or build with `cargo build --release \
+         -p sage-cli --features mzmlb`"
+            .into(),
     ))
 }
 

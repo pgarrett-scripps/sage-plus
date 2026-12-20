@@ -43,7 +43,7 @@ $ sage --help
 
 1. Install the [Rust programming language compiler](https://rustup.rs/)
 2. Download Sage Plus source code via git: `git clone https://github.com/pgarrett-scripps/sage-plus.git` or by [zip file](https://github.com/pgarrett-scripps/sage-plus/archive/refs/heads/main.zip)
-3. Compile: `cargo build --release --workspace`
+3. Compile: `cargo build --release --workspace` (local mzML, MGF, Thermo RAW and Bruker input). For mzMLb input and cloud paths, which need C libraries, add `--features sage-cli/mzmlb,sage-cli/cloud`; release binaries and the container are built with both.
 4. Run: `./target/release/sage config.json`
 
 Once you have Rust installed, you can copy and paste the following lines into your terminal to complete the above instructions, and run Sage on the example mzML provided in the repository (a single scan from PXD016766)
@@ -68,16 +68,17 @@ Sage Plus can natively read and write files through AWS S3:
 - See [AWS docs](https://docs.aws.amazon.com/sdk-for-rust/latest/dg/credentials.html) for configuring your credentials
 - Using S3 may incur data transfer charges as well as multi-part upload request charges.
 
-S3, Google Cloud Storage, and Azure support is the `cloud` Cargo feature. It is enabled in
-release binaries, the container image, and default source builds. A local-only build omits
-it, together with `object_store` and the cloud SDK clients:
+S3, Google Cloud Storage, and Azure support is the `cloud` Cargo feature, and mzMLb input the
+`mzmlb` feature (HDF5 and blosc). Both are enabled in release binaries and the container image,
+and off in a default source build, which needs no C toolchain for them. To build with them:
 
 ```shell
-cargo build --release -p sage-cli --no-default-features --features mzmlb
+cargo build --release -p sage-cli --features mzmlb,cloud
 ```
 
-In that build, an `s3://`, `gs://`, or `az://` path fails with an error naming the
-`cloud` feature. Local paths work the same way in both builds.
+Without `cloud`, an `s3://`, `gs://`, or `az://` path fails with an error naming the `cloud`
+feature; without `mzmlb`, an `.mzMLb` input fails naming `mzmlb`. Local paths work the same way
+in both builds.
 
 ## Usage 
 

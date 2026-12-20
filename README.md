@@ -70,7 +70,9 @@ Binaries for Linux, macOS and Windows are on the
 docker run --rm -v "$PWD":/data ghcr.io/pgarrett-scripps/sage-plus:<tag> sage -o /data /data/config.json
 ```
 
-From source (Rust 1.97+): `cargo build --release --workspace`.
+From source (Rust 1.97+): `cargo build --release --workspace`. mzMLb input and `s3://`/`gs://`/`az://`
+paths need C libraries (HDF5, blosc, aws-lc) and are opt-in: add `--features sage-cli/mzmlb,sage-cli/cloud`
+(release binaries and the container include both).
 
 ## Quickstart
 

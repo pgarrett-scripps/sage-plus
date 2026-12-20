@@ -44,7 +44,7 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Build optimized binaries
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
 
   test:
     name: Test Rust ${{ matrix.rust }}
@@ -70,9 +70,9 @@ jobs:
       - name: Build
         # Build tests and examples once; the steps below reuse these binaries
         # instead of `cargo run -p ...`, which rebuilds with a different feature set.
-        run: cargo build --workspace --all-targets --locked
+        run: cargo build --workspace --all-targets --locked --features sage-cli/mzmlb,sage-cli/cloud
       - name: Run tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
       - name: Test benchmark tooling
         if: matrix.rust == '1.97.1'
         run: python3 -m unittest discover -s benchmarks/tests -v
@@ -134,7 +134,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@562f912bf8a1174eb1007c4afe216a9187a8d722 # cargo-llvm-cov
       - name: Enforce workspace line coverage
-        run: cargo llvm-cov --workspace --locked --html --output-dir coverage --fail-under-lines 80
+        run: cargo llvm-cov --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud --html --output-dir coverage --fail-under-lines 80
       - name: Export LCOV data
         run: cargo llvm-cov report --lcov --output-path coverage/lcov.info
       - name: Upload coverage report

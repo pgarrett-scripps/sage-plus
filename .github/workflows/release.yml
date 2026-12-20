@@ -60,7 +60,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
       - name: Install pinned dependency scanner
         run: cargo install cargo-audit --version 0.22.2 --locked
       - name: Require a clean vulnerability audit before packaging
@@ -115,7 +115,7 @@ jobs:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
           CFLAGS: ${{ matrix.legacy_zlib_flags }}
           CXXFLAGS: ${{ matrix.legacy_zlib_flags }}
-        run: cargo build --release --workspace --locked --target ${{ matrix.target }}
+        run: cargo build --release --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud --target ${{ matrix.target }}
       - name: Compile native musl release binaries
         if: matrix.builder == 'alpine'
         shell: bash
@@ -127,7 +127,7 @@ jobs:
             "$RUST_MUSL_IMAGE" \
             sh -euxc '
               apk add --no-cache cmake make musl-dev perl
-              cargo build --release --workspace --locked
+              cargo build --release --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
             '
       - name: Package Unix binaries
         if: runner.os != 'Windows'

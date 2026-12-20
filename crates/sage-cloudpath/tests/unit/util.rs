@@ -21,6 +21,7 @@ fn mzmlb_without_feature_returns_build_instructions() {
     assert!(matches!(
         read_spectra(&url, 0, None, BrukerProcessingConfig::default(), false),
         Err(Error::Unsupported(message)) if message.contains("`mzmlb` feature")
+            && message.contains("--features mzmlb")
     ));
 }
 

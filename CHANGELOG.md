@@ -9,6 +9,13 @@ entries are retained below for provenance.
 
 ## [Unreleased]
 
+### Changed
+- The `mzmlb` (HDF5, blosc) and `cloud` (object_store, aws-lc) Cargo features of `sage-cli` are
+  no longer on by default, so a source build needs no C toolchain for them. Release binaries and
+  the container are built with both and behave as before. Without the feature, an `.mzMLb` input
+  or an `s3://`, `gs://` or `az://` path stops with an error naming the feature and the build
+  command.
+
 ### Added
 - `findings.json` (default on, `"findings": false` turns it off): coded checks of the finished
   run, each with the number measured, the threshold, evidence paths into the output files and,

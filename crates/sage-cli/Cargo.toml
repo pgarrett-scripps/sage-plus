@@ -10,7 +10,9 @@ license = "MIT"
 publish = false
 
 [features]
-default = ["mzmlb", "cloud"]
+# C-library features, off by default; release binaries and the container enable both:
+# mzmlb (HDF5 + blosc) reads .mzMLb, cloud (object_store, aws-lc) reads and writes s3://, gs://, az://.
+default = []
 mzmlb = ["sage-cloudpath/mzmlb"]
 cloud = ["sage-cloudpath/cloud"]
 # Test harness only: read SAGE_IN_SOURCE_RESCUE_NULL_SHIFT to shift the

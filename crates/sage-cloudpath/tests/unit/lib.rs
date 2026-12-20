@@ -114,10 +114,13 @@ fn cloud_urls_fail_clearly_without_the_cloud_feature() {
     let url = Url::parse("s3://bucket/results.tsv").unwrap();
     let message = CloudWriter::new(&url).err().unwrap().to_string();
     assert!(message.contains("`s3://`") && message.contains("`cloud` feature"));
+    assert!(message.contains("--features cloud"), "{message}");
     let error = write_bytes_sync(&url, b"x".to_vec()).unwrap_err();
     assert!(matches!(error, Error::CloudDisabled(scheme) if scheme == "s3"));
     let error = read_and_execute("gs://bucket/file.mzML", |_| async move { Ok(()) }).unwrap_err();
     assert!(matches!(error, Error::CloudDisabled(scheme) if scheme == "gs"));
+    let error = read_and_execute("s3://bucket/run.mzML", |_| async move { Ok(()) }).unwrap_err();
+    assert!(matches!(error, Error::CloudDisabled(scheme) if scheme == "s3"));
 }
 
 #[test]

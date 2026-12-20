@@ -8,7 +8,7 @@ relationship in `UPSTREAM.md`. This file covers how to build, test and change th
 ## Building and testing
 
 `.cargo/config.toml` sets `CMAKE_POLICY_VERSION_MINIMUM=3.5` for the whole workspace. It is
-required: the default `mzmlb` feature pulls in `blosc-src`, whose vendored c-blosc declares a
+required: the `mzmlb` feature (on in release builds and in `--all-features`) pulls in `blosc-src`, whose vendored c-blosc declares a
 CMake policy floor that CMake 4 removed. Do not drop it, and do not export it by hand — the
 config file already applies to `build`, `test` and `clippy`.
 

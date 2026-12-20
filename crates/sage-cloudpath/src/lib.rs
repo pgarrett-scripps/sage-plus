@@ -306,7 +306,8 @@ pub enum Error {
     ObjectStore(#[from] object_store::Error),
     #[error(
         "`{0}://` paths need cloud storage support, which this build of Sage Plus omits. \
-         Use a local path, or build with the `cloud` feature (enabled by default)"
+         Use a local path, a release binary or the container, which include it, or build with \
+         the `cloud` feature: `cargo build --release -p sage-cli --features cloud`"
     )]
     CloudDisabled(String),
     #[error("cannot open `{path}`: {error}")]

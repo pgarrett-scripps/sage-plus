@@ -59,8 +59,8 @@ packaging. Archives include analytical schemas, the changelog, and third-party n
    bash scripts/check-release-version.sh
    cargo fmt --all -- --check
    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-   cargo test --workspace --locked
-   cargo build --release --workspace --locked
+   cargo test --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
+   cargo build --release --workspace --locked --features sage-cli/mzmlb,sage-cli/cloud
    ```
 
 5. Push `main`. The Rust workflow runs on the push. Optionally, run `Release Sage Plus` manually
