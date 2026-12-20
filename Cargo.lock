@@ -1033,7 +1033,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2329,125 +2329,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "msc-cv"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-
-[[package]]
-name = "msc-filters"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-model",
-]
-
-[[package]]
-name = "msc-io"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "flate2",
- "msc-model",
- "msc-numcodec",
-]
-
-[[package]]
-name = "msc-model"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
-]
-
-[[package]]
-name = "msc-numcodec"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "flate2",
- "zstd 0.13.5",
-]
-
-[[package]]
-name = "msc-reader-agilent"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-agilent",
- "rawbridge-core",
-]
-
-[[package]]
-name = "msc-reader-bruker"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-bruker-tdf",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-bruker-baf"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-bruker-baf",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-sciex"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-core",
- "rawbridge-sciex",
- "serde_json",
- "sha1",
-]
-
-[[package]]
-name = "msc-reader-shimadzu"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-shimadzu",
-]
-
-[[package]]
-name = "msc-reader-waters"
-version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
-dependencies = [
- "msc-cv",
- "msc-filters",
- "msc-io",
- "msc-model",
- "rawbridge-waters",
-]
-
-[[package]]
 name = "mzdata"
 version = "0.67.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3171,7 +3052,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3307,19 +3188,19 @@ dependencies = [
 [[package]]
 name = "rawbridge"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "cfb",
- "msc-filters",
- "msc-io",
- "msc-model",
- "msc-reader-agilent",
- "msc-reader-bruker",
- "msc-reader-bruker-baf",
- "msc-reader-sciex",
- "msc-reader-shimadzu",
- "msc-reader-waters",
  "rawbridge-bruker",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-msc-reader-agilent",
+ "rawbridge-msc-reader-bruker",
+ "rawbridge-msc-reader-bruker-baf",
+ "rawbridge-msc-reader-sciex",
+ "rawbridge-msc-reader-shimadzu",
+ "rawbridge-msc-reader-waters",
  "rawbridge-thermo",
  "serde",
  "thiserror 2.0.18",
@@ -3328,7 +3209,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-agilent"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -3341,7 +3222,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-bruker"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "rawbridge-bruker-tdf",
 ]
@@ -3349,7 +3230,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-bruker-baf"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "flate2",
  "rawbridge-core",
@@ -3361,7 +3242,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-bruker-tdf"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "lzf",
  "parquet",
@@ -3373,7 +3254,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-core"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "rayon",
  "roxmltree",
@@ -3385,9 +3266,125 @@ dependencies = [
 ]
 
 [[package]]
+name = "rawbridge-msc-cv"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+
+[[package]]
+name = "rawbridge-msc-filters"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-model",
+]
+
+[[package]]
+name = "rawbridge-msc-io"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "flate2",
+ "rawbridge-msc-model",
+ "rawbridge-msc-numcodec",
+]
+
+[[package]]
+name = "rawbridge-msc-model"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-msc-cv",
+]
+
+[[package]]
+name = "rawbridge-msc-numcodec"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "flate2",
+ "zstd 0.13.5",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-agilent"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-agilent",
+ "rawbridge-core",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-bruker"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-bruker-tdf",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-bruker-baf"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-bruker-baf",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-sciex"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-core",
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-sciex",
+ "serde_json",
+ "sha1",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-shimadzu"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-shimadzu",
+]
+
+[[package]]
+name = "rawbridge-msc-reader-waters"
+version = "0.1.0"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
+dependencies = [
+ "rawbridge-msc-cv",
+ "rawbridge-msc-filters",
+ "rawbridge-msc-io",
+ "rawbridge-msc-model",
+ "rawbridge-waters",
+]
+
+[[package]]
 name = "rawbridge-sciex"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -3399,7 +3396,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-shimadzu"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "cfb",
 ]
@@ -3407,7 +3404,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-thermo"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "roxmltree",
  "thiserror 2.0.18",
@@ -3416,7 +3413,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-waters"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e#982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=3953888129c93ae19860b7f61ff6906bd0353353#3953888129c93ae19860b7f61ff6906bd0353353"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -3712,7 +3709,7 @@ dependencies = [
  "errno 0.3.14",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3769,7 +3766,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3864,7 +3861,7 @@ dependencies = [
  "schemars 1.2.2",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -4157,6 +4154,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.0",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "sharded-slab"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4406,7 +4414,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5177,7 +5185,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

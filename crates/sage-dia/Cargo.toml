@@ -15,7 +15,7 @@ sage-core = { path = "../sage" }
 koth-core = { git = "https://github.com/pgarrett-scripps/koth", tag = "v0.11.0" }
 rayon = "1.5"
 # timsTOF diaPASEF: same reader as sage-cloudpath.
-rawbridge = { git = "https://github.com/pgarrett-scripps/rawbridge", rev = "982a9c7544dfc50615c6a8ff79e0d4cc3dd1632e", default-features = false, features = ["bruker-frames"] }
+rawbridge = { git = "https://github.com/pgarrett-scripps/rawbridge", rev = "3953888129c93ae19860b7f61ff6906bd0353353", default-features = false, features = ["bruker-frames"] }
 dnoise-core = "0.5.0"
 anyhow = "1.0"
 log = "0.4.0"
