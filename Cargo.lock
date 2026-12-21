@@ -2638,7 +2638,7 @@ dependencies = [
 [[package]]
 name = "rawbridge"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "cfb",
  "rawbridge-agilent",
@@ -2654,14 +2654,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "sha2 0.11.3",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "rawbridge-agilent"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -2674,7 +2673,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-bruker"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "flate2",
  "lzf",
@@ -2689,7 +2688,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-core"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "rayon",
  "roxmltree",
@@ -2703,12 +2702,12 @@ dependencies = [
 [[package]]
 name = "rawbridge-cv"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 
 [[package]]
 name = "rawbridge-filters"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "rawbridge-cv",
  "rawbridge-msdata",
@@ -2717,7 +2716,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-msdata"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "flate2",
  "rawbridge-cv",
@@ -2727,7 +2726,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-sciex"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -2739,15 +2738,16 @@ dependencies = [
 [[package]]
 name = "rawbridge-shimadzu"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "cfb",
+ "miniz_oxide",
 ]
 
 [[package]]
 name = "rawbridge-thermo"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "roxmltree",
  "thiserror 2.0.18",
@@ -2756,7 +2756,7 @@ dependencies = [
 [[package]]
 name = "rawbridge-waters"
 version = "0.1.0"
-source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=f5546d9e6694e64ea0100e4ebdd4beff9e762dbb#f5546d9e6694e64ea0100e4ebdd4beff9e762dbb"
+source = "git+https://github.com/pgarrett-scripps/rawbridge?rev=bd252477942593b38332aa5db8f8965ff25cfcbb#bd252477942593b38332aa5db8f8965ff25cfcbb"
 dependencies = [
  "rawbridge-core",
  "rayon",
@@ -3184,7 +3184,7 @@ dependencies = [
  "schemars 1.2.2",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -3462,17 +3462,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
-]
-
-[[package]]
-name = "sha2"
-version = "0.11.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.3.0",
- "digest 0.11.3",
 ]
 
 [[package]]

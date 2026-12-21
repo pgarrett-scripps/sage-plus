@@ -34,7 +34,7 @@ quick-xml = { version = "0.42.0", features = ["async-tokio"] }
 # directly (the readers sage-plus-raw and sage-plus-tdf became), Waters,
 # SCIEX, Agilent, Bruker BAF and Shimadzu through rawbridge's reader crates.
 # A git dependency until rawbridge is on crates.io.
-rawbridge = { git = "https://github.com/pgarrett-scripps/rawbridge", rev = "f5546d9e6694e64ea0100e4ebdd4beff9e762dbb", default-features = false, features = ["thermo", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu"] }
+rawbridge = { git = "https://github.com/pgarrett-scripps/rawbridge", rev = "bd252477942593b38332aa5db8f8965ff25cfcbb", default-features = false, features = ["thermo", "bruker", "bruker-minitdf", "waters", "sciex", "agilent", "shimadzu"] }
 # Only the MS1 denoiser (denoise.rs) still opens analysis.tdf with SQLite.
 rusqlite = { version = "0.41", features = ["bundled"] }
 # Opt-in timsTOF MS1 denoising (bruker_config.denoise).

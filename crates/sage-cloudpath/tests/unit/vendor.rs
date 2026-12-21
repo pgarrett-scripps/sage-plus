@@ -2,33 +2,38 @@ use super::*;
 use rawbridge::{Dissociation, IonMobility, IonMobilityArray, IonMobilityUnit, Spectrum};
 
 fn ms2(precursor: rawbridge::Precursor) -> Spectrum {
-    Spectrum {
-        native_id: "function=2 process=0 scan=7".into(),
-        ms_level: 2,
-        rt: 120.0,
-        centroided: true,
-        mz: vec![110.5, 220.25],
-        intensity: vec![3.0, 4.0],
-        tic: Some(7.0),
-        injection_time_ms: Some(50.0),
-        precursors: vec![precursor],
-        ..Default::default()
-    }
+    let mut spectrum = Spectrum::default();
+    spectrum.native_id = "function=2 process=0 scan=7".into();
+    spectrum.ms_level = 2;
+    spectrum.rt = 120.0;
+    spectrum.centroided = true;
+    spectrum.mz = vec![110.5, 220.25];
+    spectrum.intensity = vec![3.0, 4.0];
+    spectrum.tic = Some(7.0);
+    spectrum.injection_time_ms = Some(50.0);
+    spectrum.precursors = vec![precursor];
+    spectrum
+}
+
+/// A default rawbridge precursor (the struct is `#[non_exhaustive]`), changed by `set`.
+fn precursor(set: impl FnOnce(&mut rawbridge::Precursor)) -> rawbridge::Precursor {
+    let mut precursor = rawbridge::Precursor::default();
+    set(&mut precursor);
+    precursor
 }
 
 #[test]
 fn converts_a_vendor_spectrum_as_an_mzml_reader_would() {
     let spectrum = convert(
-        ms2(rawbridge::Precursor {
-            selected_mz: Some(500.25),
-            isolation_target_mz: Some(500.5),
-            isolation_lower_offset: Some(1.0),
-            isolation_upper_offset: Some(1.5),
-            charge: Some(2),
-            intensity: Some(1e5),
-            activation: vec![Dissociation::Cid],
-            ..Default::default()
-        }),
+        ms2(precursor(|p| {
+            p.selected_mz = Some(500.25);
+            p.isolation_target_mz = Some(500.5);
+            p.isolation_lower_offset = Some(1.0);
+            p.isolation_upper_offset = Some(1.5);
+            p.charge = Some(2);
+            p.intensity = Some(1e5);
+            p.activation = vec![Dissociation::Cid];
+        })),
         4,
     );
     assert_eq!(spectrum.file_id, 4);
@@ -90,10 +95,7 @@ fn the_analyzer_is_the_spectrum_mass_analyzer() {
 
 #[test]
 fn a_precursor_without_mz_is_dropped_unless_it_links_an_ms3_scan() {
-    let none = rawbridge::Precursor {
-        spectrum_ref: Some("scan=6".into()),
-        ..Default::default()
-    };
+    let none = precursor(|p| p.spectrum_ref = Some("scan=6".into()));
     assert!(convert(ms2(none.clone()), 0).precursors.is_empty());
     let mut ms3 = ms2(none);
     ms3.ms_level = 3;
@@ -104,39 +106,28 @@ fn a_precursor_without_mz_is_dropped_unless_it_links_an_ms3_scan() {
         Some("scan=6")
     );
     // The isolation target stands in for a missing selected m/z.
-    let target = convert(
-        ms2(rawbridge::Precursor {
-            isolation_target_mz: Some(640.0),
-            ..Default::default()
-        }),
-        0,
-    );
+    let target = convert(ms2(precursor(|p| p.isolation_target_mz = Some(640.0))), 0);
     assert_eq!(target.precursors[0].mz, 640.0);
     assert_eq!(target.precursors[0].charge, None);
 }
 
 #[test]
 fn profile_spectra_stay_profile() {
-    let mut spectrum = ms2(rawbridge::Precursor {
-        selected_mz: Some(500.0),
-        ..Default::default()
-    });
+    let mut spectrum = ms2(precursor(|p| p.selected_mz = Some(500.0)));
     spectrum.centroided = false;
     assert_eq!(convert(spectrum, 0).representation, Representation::Profile);
 }
 
 #[test]
 fn only_inverse_reduced_mobility_is_kept() {
-    let mut ms1 = Spectrum {
-        ms_level: 1,
-        mz: vec![400.0, 500.0],
-        intensity: vec![1.0, 2.0],
-        ion_mobility: Some(IonMobilityArray {
-            values: vec![0.8, 0.9],
-            unit: IonMobilityUnit::InverseK0VsPerCm2,
-        }),
-        ..Default::default()
-    };
+    let mut ms1 = Spectrum::default();
+    ms1.ms_level = 1;
+    ms1.mz = vec![400.0, 500.0];
+    ms1.intensity = vec![1.0, 2.0];
+    ms1.ion_mobility = Some(IonMobilityArray {
+        values: vec![0.8, 0.9],
+        unit: IonMobilityUnit::InverseK0VsPerCm2,
+    });
     assert_eq!(convert(ms1.clone(), 0).mobility, Some(vec![0.8, 0.9]));
     // An MSn array is not read: Sage takes per-peak mobility from MS1 only.
     let mut msn = ms1.clone();
@@ -153,10 +144,7 @@ fn only_inverse_reduced_mobility_is_kept() {
     });
     assert_eq!(convert(ms1, 0).mobility, None);
 
-    let mut drift = ms2(rawbridge::Precursor {
-        selected_mz: Some(500.0),
-        ..Default::default()
-    });
+    let mut drift = ms2(precursor(|p| p.selected_mz = Some(500.0)));
     drift.scan_ion_mobility = Some(IonMobility {
         value: 4.2,
         unit: IonMobilityUnit::DriftTimeMs,
@@ -361,11 +349,9 @@ fn a_read_where_every_spectrum_failed_names_the_first_failure() {
 #[test]
 fn the_tally_counts_each_spectrum_once() {
     let mut tally = Tally::default();
-    let mut ms1 = Spectrum {
-        ms_level: 1,
-        metadata_only: true,
-        ..Default::default()
-    };
+    let mut ms1 = Spectrum::default();
+    ms1.ms_level = 1;
+    ms1.metadata_only = true;
     tally.ok(&ms1);
     ms1.metadata_only = false;
     tally.ok(&ms1);
@@ -374,15 +360,14 @@ fn the_tally_counts_each_spectrum_once() {
     tally.failed(Some(2), decode_error(5));
     tally.failed(None, decode_error(6));
     // rawbridge's own counts, inflated by a second call, are replaced.
-    let report = tally.report(rawbridge::ReadReport {
-        spectra: 6,
-        read: 9,
-        metadata_only: 9,
-        by_ms_level: [(1, 9), (2, 9)].into_iter().collect(),
-        failed: 9,
-        dropped_peaks: 2,
-        ..Default::default()
-    });
+    let mut inflated = rawbridge::ReadReport::default();
+    inflated.spectra = 6;
+    inflated.read = 9;
+    inflated.metadata_only = 9;
+    inflated.by_ms_level = [(1, 9), (2, 9)].into_iter().collect();
+    inflated.failed = 9;
+    inflated.dropped_peaks = 2;
+    let report = tally.report(inflated);
     assert_eq!(
         (report.read, report.metadata_only, report.failed),
         (2, 1, 3)

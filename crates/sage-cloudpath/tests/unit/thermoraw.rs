@@ -6,12 +6,11 @@ const SCAN: &str = "controllerType=0 controllerNumber=1 scan=";
 /// A rawbridge Thermo spectrum as the reader returns it, at MS level
 /// `ms_level` with no precursor, filter or peaks.
 fn record(scan_number: u32, ms_level: u8) -> Spectrum {
-    Spectrum {
-        index: scan_number as usize - 1,
-        native_id: format!("{SCAN}{scan_number}"),
-        ms_level,
-        ..Default::default()
-    }
+    let mut spectrum = Spectrum::default();
+    spectrum.index = scan_number as usize - 1;
+    spectrum.native_id = format!("{SCAN}{scan_number}");
+    spectrum.ms_level = ms_level;
+    spectrum
 }
 
 /// A precursor as rawbridge's Thermo reader states it: `selected_mz` is the
@@ -24,15 +23,14 @@ fn thermo_precursor(
     charge: Option<i32>,
     master: Option<u32>,
 ) -> RbPrecursor {
-    RbPrecursor {
-        selected_mz: selected.or(target),
-        isolation_target_mz: target,
-        isolation_lower_offset: width.map(|w| w / 2.0),
-        isolation_upper_offset: width.map(|w| w / 2.0),
-        charge: charge.filter(|&c| c != 0),
-        spectrum_ref: master.map(|n| format!("{SCAN}{n}")),
-        ..Default::default()
-    }
+    let mut precursor = RbPrecursor::default();
+    precursor.selected_mz = selected.or(target);
+    precursor.isolation_target_mz = target;
+    precursor.isolation_lower_offset = width.map(|w| w / 2.0);
+    precursor.isolation_upper_offset = width.map(|w| w / 2.0);
+    precursor.charge = charge.filter(|&c| c != 0);
+    precursor.spectrum_ref = master.map(|n| format!("{SCAN}{n}"));
+    precursor
 }
 
 fn converted(reader: &ThermoRawReader, spectrum: &Spectrum) -> RawSpectrum {
@@ -373,10 +371,9 @@ fn a_thermo_charge_of_zero_is_an_unknown_charge() {
     let mut spectrum = record(42, 2);
     // rawbridge already reports a charge of 0 as unknown; a 0 that reached
     // the conversion would be unknown too.
-    spectrum.precursors = vec![RbPrecursor {
-        charge: Some(0),
-        ..thermo_precursor(Some(500.25), Some(500.2), Some(1.6), None, Some(40))
-    }];
+    let mut precursor = thermo_precursor(Some(500.25), Some(500.2), Some(1.6), None, Some(40));
+    precursor.charge = Some(0);
+    spectrum.precursors = vec![precursor];
     let spectrum = ThermoRawReader::with_file_id(7).convert(spectrum);
     assert_eq!(spectrum.precursors[0].charge, None);
 }
