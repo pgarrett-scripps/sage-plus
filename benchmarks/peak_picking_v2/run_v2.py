@@ -87,7 +87,7 @@ def database(fastas: dict[str, Path], name: str, out: Path) -> Path:
     path = out / f"{name}+entrapment.fasta"
     if path.is_file():
         return path
-    part = path.with_suffix(".partial")
+    part = path.with_suffix(f".partial{os.getpid()}")  # jobs sharing an output root build it at once
     with part.open("w") as handle:
         handle.write(fastas[name].read_text())
         for line in fastas["arabidopsis"].read_text().splitlines():
@@ -102,7 +102,7 @@ def database(fastas: dict[str, Path], name: str, out: Path) -> Path:
                     header = ENTRAPMENT_PREFIX + header
                 line = ">" + header
             handle.write(line + "\n")
-    part.rename(path)
+    part.replace(path)  # the same bytes whichever job finishes last
     return path
 
 

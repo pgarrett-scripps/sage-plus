@@ -16,7 +16,16 @@ def main() -> None:
     params = picker.getParameters()
     params.setValue("ms_levels", [1, 2])
     picker.setParameters(params)
-    picked = picker.pickExperiment(exp, True)
+    # pick profile spectra only; spectra the file already stores as centroids pass unchanged
+    picked = oms.MSExperiment()
+    for spectrum in exp.getSpectra():
+        if spectrum.getType() == oms.SpectrumSettings.SpectrumType.PROFILE:
+            out = oms.MSSpectrum()
+            picker.pick(spectrum, out)
+            out.setType(oms.SpectrumSettings.SpectrumType.CENTROID)
+            picked.addSpectrum(out)
+        else:
+            picked.addSpectrum(spectrum)
     oms.MzMLFile().store(target, picked)
 
 
