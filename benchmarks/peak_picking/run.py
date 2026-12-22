@@ -106,6 +106,29 @@ def run(command: list[str], log: Path) -> None:
         subprocess.run(command, check=True, stdout=handle, stderr=subprocess.STDOUT)
 
 
+def spectra(path: Path) -> dict[str, tuple[float, int, bool]]:
+    """MS2 spectra of an mzML file: id -> (selected ion m/z, peaks, centroided)."""
+    result, spectrum, peaks, mz, centroid = {}, None, 0, 0.0, False
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if "<spectrum " in line:
+                spectrum = re.search(r'\bid="([^"]*)"', line)[1]
+                peaks = int(re.search(r'defaultArrayLength="(\d+)"', line)[1])
+                mz, centroid = 0.0, False
+            elif spectrum is None:
+                continue
+            elif "MS:1000127" in line:
+                centroid = True
+            elif "MS:1000744" in line and not mz:
+                mz = float(re.search(r'value="([^"]*)"', line)[1])
+            elif "</spectrum>" in line:
+                if spectrum in result:
+                    raise ValueError(f"{path}: duplicate spectrum id {spectrum}")
+                result[spectrum] = (mz, peaks, centroid)
+                spectrum = None
+    return result
+
+
 def find_source(roots: list[Path], relative: str) -> Path:
     for root in roots:
         if (root / relative).exists():
@@ -122,6 +145,7 @@ def main() -> None:
     parser.add_argument("--msconvert", type=Path, required=True)
     parser.add_argument("--sage", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--keep-mzml", action="store_true", help="keep the converted files after the search")
     parser.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     args = parser.parse_args()
 
@@ -159,6 +183,11 @@ def main() -> None:
         command[1:1] = ["--threads", os.environ["AJS_CPU"]]
     run(command, work / "sage.log")
     commands.append(command)
+
+    # The summary needs each spectrum's id, precursor and peak count, not the peaks.
+    (work / "spectra.json").write_text(json.dumps({path.name: spectra(path) for path in mzml}))
+    if not args.keep_mzml:
+        shutil.rmtree(work / "mzml")
 
     receipt = {
         "dataset": args.dataset, "arm": args.arm, "arm_definition": arm, "dataset_definition": data,

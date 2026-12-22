@@ -9,36 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 
 import numpy as np
-from run import load_protocol
+from run import load_protocol, spectra
 
 HERE = Path(__file__).resolve().parent
-
-
-def spectra(path: Path) -> dict[str, tuple[float, int, bool]]:
-    """MS2 spectra of an mzML file: id -> (selected ion m/z, peaks, centroided)."""
-    result, spectrum, peaks, mz, centroid = {}, None, 0, 0.0, False
-    with path.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            if "<spectrum " in line:
-                spectrum = re.search(r'\bid="([^"]*)"', line)[1]
-                peaks = int(re.search(r'defaultArrayLength="(\d+)"', line)[1])
-                mz, centroid = 0.0, False
-            elif spectrum is None:
-                continue
-            elif "MS:1000127" in line:
-                centroid = True
-            elif "MS:1000744" in line and not mz:
-                mz = float(re.search(r'value="([^"]*)"', line)[1])
-            elif "</spectrum>" in line:
-                if spectrum in result:
-                    raise ValueError(f"{path}: duplicate spectrum id {spectrum}")
-                result[spectrum] = (mz, peaks, centroid)
-                spectrum = None
-    return result
 
 
 def check_same_spectra(baseline: dict, other: dict, tolerance: float = 1e-4) -> None:
@@ -139,8 +115,11 @@ def summarize_dataset(root: Path, name: str, protocol: dict) -> dict:
     for arm in names:
         directory = root / name / arm
         receipts[arm] = json.loads((directory / "receipt.json").read_text())
-        found[arm] = {(path.name, key): value for path in sorted((directory / "mzml").glob("*.mzML"))
-                      for key, value in spectra(path).items()}
+        saved = directory / "spectra.json"
+        files = json.loads(saved.read_text()) if saved.is_file() else {
+            path.name: spectra(path) for path in sorted((directory / "mzml").glob("*.mzML"))}
+        found[arm] = {(file, key): value for file, found_spectra in files.items()
+                      for key, value in found_spectra.items()}
         profile = sum(not value[2] for value in found[arm].values())
         if profile:
             raise ValueError(f"{name}/{arm}: {profile} spectra are still profile")
