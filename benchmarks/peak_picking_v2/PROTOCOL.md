@@ -135,3 +135,8 @@ Negative results are reported in the same form as positive ones.
 
 - 2026-12-22, before any arm ran: `protocol.json` lacked the `search` block that "Search" above
   describes; it is round 1's block, as this page says. No other change.
+- 2026-12-22: grid of the first new picker, `segment` (rawbridge 773b7c4e): `merge` 0, 0.5, 1;
+  `snr` 0, 2; `minSamples` 1, 3; intensity apex (12 settings; untuned defaults merge 1, snr 0,
+  minSamples 1). Disclosed: before this grid was committed, `segment` was run on 300 spectra of two
+  tuning files (TripleTOF 6600 A Alpha 01, QE 01A; index 30000 to 30299 and 33000 to 33299) to check
+  peak counts and m/z against stored centroids. No search was run and no held-out file was touched.
