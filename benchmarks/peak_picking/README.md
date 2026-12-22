@@ -91,7 +91,7 @@ Elapsed times are not a result here. A speed claim needs its own exclusive run.
 
 ## Baseline results (2026-12-21)
 
-1% FDR, Sage Plus 16ddd78. No new picker has been run yet.
+1% FDR, Sage Plus 16ddd78. These ran before any new picker.
 
 | Dataset | Arm | MS2 spectra | PSMs | Peptides | Peaks per spectrum | Fragment error MAD (ppm) |
 |---|---|---|---|---|---|---|
@@ -106,3 +106,36 @@ peptides (-3 to +53).
 Peaks per spectrum are medians. The Q Exactive and Waters files were converted by rawbridge bd25247
 and the TripleTOF file by 70d4c9b8, because bd25247 writes wrong m/z for it. The 70d4c9b8 reader
 change is confined to SCIEX files.
+
+## Tuning of `gaussian` (2026-12-21)
+
+All 18 settings on `tripletof_three_species`, rawbridge 5555c46e, 1% FDR. Differences are from
+`local_maximum` (38,373 PSMs, 19,920 peptides, 7,236 peaks per spectrum).
+
+| snr | valley | intensity | PSMs | Difference | 95% interval | Peptides | Peaks per spectrum |
+|---|---|---|---|---|---|---|---|
+| 0 | 1 | apex | 38,360 | -13 | -85 to +63 | 19,925 | 2,959 |
+| 0 | 0.9 | apex | 38,346 | -27 | -123 to +67 | 19,918 | 2,936 |
+| 1 | 1 | apex | 38,312 | -61 | -143 to +12 | 19,910 | 2,553 |
+| 1 | 0.9 | apex | 38,282 | -91 | -187 to +2 | 19,884 | 2,529 |
+| 0 | 0.5 | apex | 38,261 | -112 | -245 to +16 | 19,922 | 2,760 |
+| 0 | 1 | area | 38,216 | -157 | -272 to -27 | 19,876 | 2,959 |
+| 1 | 1 | area | 38,170 | -203 | -321 to -84 | 19,839 | 2,553 |
+| 0 | 0.9 | area | 38,158 | -215 | -340 to -93 | 19,837 | 2,936 |
+| 1 | 0.9 | area | 38,120 | -253 | -369 to -126 | 19,803 | 2,529 |
+| 1 | 0.5 | apex | 38,084 | -289 | -422 to -164 | 19,850 | 2,368 |
+| 0 | 0.5 | area | 37,726 | -647 | -777 to -503 | 19,601 | 2,760 |
+| 1 | 0.5 | area | 37,634 | -739 | -865 to -595 | 19,568 | 2,368 |
+| 3 | 1 | apex | 37,278 | -1,095 | -1,202 to -981 | 19,385 | 232 |
+| 3 | 1 | area | 37,213 | -1,160 | -1,288 to -1,044 | 19,271 | 232 |
+| 3 | 0.9 | apex | 37,196 | -1,177 | -1,298 to -1,054 | 19,359 | 218 |
+| 3 | 0.9 | area | 37,079 | -1,294 | -1,410 to -1,164 | 19,167 | 218 |
+| 3 | 0.5 | apex | 36,629 | -1,744 | -1,892 to -1,608 | 19,045 | 159 |
+| 3 | 0.5 | area | 36,303 | -2,070 | -2,208 to -1,927 | 18,823 | 159 |
+
+Selected by the rule above: `snr=0 valley=1 intensity=apex`. No setting has more PSMs than
+`local_maximum`; the selected one is 13 PSMs lower and its interval includes zero. It was fixed here
+before `gaussian` was run on held-out data.
+
+`local_maximum` was converted by rawbridge 70d4c9b8. On 200 consecutive MS2 spectra of one file from
+each dataset, 5555c46e writes the same local maximum peaks.
