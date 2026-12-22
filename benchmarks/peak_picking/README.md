@@ -88,3 +88,21 @@ uv run --with numpy --with pyarrow python -m unittest benchmarks/tests/test_peak
 ```
 
 Elapsed times are not a result here. A speed claim needs its own exclusive run.
+
+## Baseline results (2026-12-21)
+
+1% FDR, Sage Plus 16ddd78. No new picker has been run yet.
+
+| Dataset | Arm | MS2 spectra | PSMs | Peptides | Peaks per spectrum | Fragment error MAD (ppm) |
+|---|---|---|---|---|---|---|
+| `tripletof_three_species` | `local_maximum` | 57,895 | 38,373 | 19,920 | 7,236 | 8.8 |
+| `qe_hek293` | `local_maximum` | 41,820 | 20,837 | 11,289 | 1,229 | 4.8 |
+| `qe_hek293` | `stored_centroids` | 41,820 | 20,933 | 11,332 | 186 | 1.3 |
+| `xevo_serum` | `local_maximum` | 4,124 | 1,731 | 444 | 31,808 | 4.4 |
+
+On `qe_hek293`, stored centroids minus local maximum is +96 PSMs (95% interval +44 to +178) and +43
+peptides (-3 to +53).
+
+Peaks per spectrum are medians. The Q Exactive and Waters files were converted by rawbridge bd25247
+and the TripleTOF file by 70d4c9b8, because bd25247 writes wrong m/z for it. The 70d4c9b8 reader
+change is confined to SCIEX files.
