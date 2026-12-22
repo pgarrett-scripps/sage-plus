@@ -135,12 +135,20 @@ def main() -> None:
     parser.add_argument("--keep-mzml", action="store_true")
     parser.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     parser.add_argument("--datasets", type=Path, default=HERE / "datasets.json")
+    parser.add_argument("--precursor-pass", action="store_true",
+                        help="local_maximum only: one search at 200 ppm precursor tolerance, to set a "
+                             "dataset's precursor tolerance by the protocol's rule")
     args = parser.parse_args()
 
     protocol = load(args.protocol, args.datasets)
     if args.arm not in arms_for(protocol, args.dataset):
         parser.error(f"arm {args.arm} may not run on {args.dataset} (see arms_for)")
     arm, data = protocol["arms"][args.arm], protocol["datasets"][args.dataset]
+    if args.precursor_pass:
+        if args.arm != "local_maximum":
+            parser.error("--precursor-pass runs local_maximum only")
+        data = dict(data, precursor_ppm=200)
+        protocol["datasets"][args.dataset] = data
     fastas = {k: Path(v).resolve(strict=True) for k, v in (item.split("=", 1) for item in args.fasta)}
     msconvert, sage = args.msconvert.resolve(strict=True), args.sage.resolve(strict=True)
 
@@ -178,7 +186,9 @@ def main() -> None:
         mzml.append(converted)
 
     tolerances = {"first": {"fragment_ppm": data["fragment_ppm"]}}
-    for search, ppm in (("search_first", data["fragment_ppm"]), ("search", None)):
+    passes = (("search_first", data["fragment_ppm"]),) if args.precursor_pass else (
+        ("search_first", data["fragment_ppm"]), ("search", None))
+    for search, ppm in passes:
         if ppm is None:
             tolerances["second"] = second_tolerance(work / "search_first", data["fragment_ppm"], protocol["fdr"])
             ppm = tolerances["second"]["fragment_ppm"]
@@ -187,6 +197,8 @@ def main() -> None:
         command = [str(sage), "--overwrite", "-o", str(work / search), str(config)]
         if "AJS_CPU" in os.environ:
             command[1:1] = ["--threads", os.environ["AJS_CPU"]]
+        if "SAGE_BATCH_SIZE" in os.environ:
+            command[1:1] = ["--batch-size", os.environ["SAGE_BATCH_SIZE"]]
         run(command, work / f"{search}.log")
         commands.append(command)
 
@@ -198,7 +210,7 @@ def main() -> None:
         "commands": commands, "tolerances": tolerances,
         "protocol_sha256": sha256(args.protocol), "datasets_sha256": sha256(args.datasets),
         "msconvert_sha256": sha256(msconvert), "sage_sha256": sha256(sage), "fasta_sha256": sha256(fasta),
-        "entrapment_prefix": ENTRAPMENT_PREFIX,
+        "entrapment_prefix": ENTRAPMENT_PREFIX, "precursor_pass": args.precursor_pass,
     }
     (work / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     work.rename(out)
