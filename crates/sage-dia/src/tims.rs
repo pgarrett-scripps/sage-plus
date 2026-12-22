@@ -398,3 +398,7 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
         precursors,
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/tims.rs"]
+mod tests;

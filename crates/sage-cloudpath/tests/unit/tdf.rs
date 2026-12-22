@@ -498,3 +498,68 @@ fn the_linear_mobility_scale_ignores_a_calibration_state_but_mz_uses_it() {
         Some(scale.one_over_k0(307) as f32)
     );
 }
+
+#[test]
+fn a_recalibrated_diapasef_run_uses_the_model_of_each_frame() {
+    // example_dia.d with the calibration state of recalibrated_dda.d, its m/z row shifted by
+    // about 4 ppm for every second frame.
+    let directory = tempfile::tempdir().unwrap();
+    for (source, file) in [
+        ("example_dia.d", "analysis.tdf"),
+        ("example_dia.d", "analysis.tdf_bin"),
+        ("recalibrated_dda.d", "calibration.sqlite"),
+    ] {
+        std::fs::copy(fixture(source).join(file), directory.path().join(file)).unwrap();
+    }
+    let acquired = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+    assert!(acquired.calibration_state().is_none());
+    let database = rusqlite::Connection::open(directory.path().join("calibration.sqlite")).unwrap();
+    database
+        .execute_batch(
+            "PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;
+             DELETE FROM FrameMzCalibrationMapping; DELETE FROM TimsCalibrationMapping;
+             INSERT INTO FrameMzCalibration SELECT CalibrationState, 0, ModelType, C0,
+             C1 * 1.000004, C2, C3, C4 FROM FrameMzCalibration
+             WHERE CalibrationState = 3 AND Id = 163;",
+        )
+        .unwrap();
+    for frame in acquired.frames() {
+        let row = if frame.id % 2 == 0 { 0 } else { 163 };
+        database
+            .execute(
+                "INSERT INTO FrameMzCalibrationMapping VALUES (3, ?1, ?2)",
+                [frame.id as i64, row],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO TimsCalibrationMapping VALUES (3, ?1, 2)",
+                [frame.id as i64],
+            )
+            .unwrap();
+    }
+    drop(database);
+
+    let reader = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+    assert_eq!(reader.calibration_state().unwrap().id(), 3);
+    let spectra = recalibrated(
+        directory.path().to_str().unwrap(),
+        BrukerMobilityScale::Calibrated,
+    );
+    let mut parities = [0usize; 2];
+    for spectrum in spectra.iter().filter(|spectrum| spectrum.ms_level == 2) {
+        let precursor = &spectrum.precursors[0];
+        let frame: u64 = precursor.spectrum_ref.as_ref().unwrap().parse().unwrap();
+        parities[(frame % 2) as usize] += spectrum.mz.len();
+        let model = reader.mz_model(frame).unwrap();
+        for &mz in &spectrum.mz {
+            let tof = model.tof_index(f64::from(mz)).unwrap().round();
+            assert_eq!(model.mz(tof).unwrap() as f32, mz, "frame {frame}");
+        }
+        let model = reader.mobility_model(frame).unwrap();
+        let mobility = precursor.inverse_ion_mobility.unwrap();
+        let scan = model.scan_number(f64::from(mobility)).unwrap().round();
+        assert_eq!(model.one_over_k0(scan).unwrap() as f32, mobility);
+    }
+    assert!(parities.iter().all(|&peaks| peaks > 0), "{parities:?}");
+}
