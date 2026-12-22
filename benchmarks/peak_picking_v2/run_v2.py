@@ -154,6 +154,11 @@ def main() -> None:
     parser.add_argument("--keep-mzml", action="store_true")
     parser.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     parser.add_argument("--datasets", type=Path, default=HERE / "datasets.json")
+    parser.add_argument("--tolerance-grid", metavar="PPM,PPM,...",
+                        help="convert once, then one search per fragment tolerance (search_tol<ppm>); "
+                             "for tuning each finalist's tolerance on tuning data")
+    parser.add_argument("--fragment-ppm", type=float,
+                        help="the arm's fixed fragment tolerance (from the tuning grid) for one search")
     parser.add_argument("--precursor-pass", action="store_true",
                         help="local_maximum only: one search at 200 ppm precursor tolerance, to set a "
                              "dataset's precursor tolerance by the protocol's rule")
@@ -205,8 +210,19 @@ def main() -> None:
         mzml.append(converted)
 
     tolerances = {"first": {"fragment_ppm": data["fragment_ppm"]}}
-    passes = (("search_first", data["fragment_ppm"]),) if args.precursor_pass else (
-        ("search_first", data["fragment_ppm"]), ("search", None))
+    if args.tolerance_grid:
+        if data["role"] != "tuning":
+            parser.error("--tolerance-grid runs on tuning data only")
+        grid = [float(v) for v in args.tolerance_grid.split(",")]
+        passes = tuple((f"search_tol{v:g}", v) for v in grid)
+        tolerances["grid"] = grid
+    elif args.fragment_ppm is not None:
+        passes = (("search_first", data["fragment_ppm"]), ("search", args.fragment_ppm))
+        tolerances["fixed"] = args.fragment_ppm
+    elif args.precursor_pass:
+        passes = (("search_first", data["fragment_ppm"]),)
+    else:
+        passes = (("search_first", data["fragment_ppm"]), ("search", None))
     for search, ppm in passes:
         if ppm is None:
             tolerances["second"] = second_tolerance(work / "search_first", data["fragment_ppm"], protocol["fdr"])
