@@ -133,4 +133,5 @@ Negative results are reported in the same form as positive ones.
 
 ## Changes to the protocol
 
-None yet.
+- 2026-12-22, before any arm ran: `protocol.json` lacked the `search` block that "Search" above
+  describes; it is round 1's block, as this page says. No other change.

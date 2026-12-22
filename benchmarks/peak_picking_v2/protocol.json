@@ -110,5 +110,40 @@
       "note": "CantWaiT as French et al. 2015 ran it (QE: peakSpace 0.01); reference, decides nothing"
     }
   },
-  "new_pickers": "Each new picker's grid is committed here, status tuning, before it runs on tuning data; its one selected setting is committed with status fixed before it runs on held-out data."
+  "new_pickers": "Each new picker's grid is committed here, status tuning, before it runs on tuning data; its one selected setting is committed with status fixed before it runs on held-out data.",
+  "search": {
+    "database": {
+      "enzyme": {
+        "cleave_at": "KR",
+        "restrict": "P",
+        "missed_cleavages": 2,
+        "min_len": 7,
+        "max_len": 50,
+        "semi_enzymatic": false
+      },
+      "static_mods": {
+        "C": 57.021464
+      },
+      "variable_mods": {
+        "M": [
+          15.994915
+        ]
+      },
+      "max_variable_mods": 2,
+      "ion_kinds": [
+        "b",
+        "y"
+      ],
+      "generate_decoys": true
+    },
+    "isotope_errors": [
+      -1,
+      3
+    ],
+    "deisotope": true,
+    "annotate_matches": true,
+    "quant": {
+      "lfq": false
+    }
+  }
 }
