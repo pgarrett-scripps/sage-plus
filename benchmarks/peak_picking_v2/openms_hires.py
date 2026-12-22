@@ -16,8 +16,7 @@ def main() -> None:
     params = picker.getParameters()
     params.setValue("ms_levels", [1, 2])
     picker.setParameters(params)
-    picked = oms.MSExperiment()
-    picker.pickExperiment(exp, picked, True)
+    picked = picker.pickExperiment(exp, True)
     oms.MzMLFile().store(target, picked)
 
 
