@@ -154,3 +154,7 @@ Negative results are reported in the same form as positive ones.
   merge 0.5 is nearer the default merge 1. The selected setting of each family runs on that family's
   held-out data only (`selected_by_family`); the harness keeps every other setting off held-out data.
   `sage --batch-size 2` is used for held-out searches so that six files fit in memory.
+- 2026-12-22: `synaptxs_heldout` cannot be read: rawbridge refuses both files (Waters reader, drift bins
+  of function 1 scan 1 off the m/z grid; a reader gap, fix planned for rawbridge 0.1.1). The Waters
+  family stays undecided until that fix; no other Waters set replaces it, and the other families go on
+  without waiting. No new picker had run on it.
