@@ -1,0 +1,72 @@
+{
+  "spectrum_filters": ["msLevel 2-"],
+  "fdr": 0.01,
+  "bootstrap": {"replicates": 1000, "seed": 20261221},
+  "baseline": "local_maximum",
+  "arms": {
+    "local_maximum": {
+      "converter": "msconvert",
+      "picker": "peakPicking false 2-",
+      "status": "fixed",
+      "note": "pwiz local maximum picker, rawbridge's default"
+    },
+    "stored_centroids": {
+      "converter": "pwiz",
+      "picker": "peakPicking vendor msLevel=2-",
+      "status": "fixed",
+      "datasets": ["qe_hek293"],
+      "note": "Centroids Thermo stored beside each FTMS profile spectrum, read by ProteoWizard through the vendor library. SCIEX .wiff and Waters .raw store none."
+    }
+  },
+  "datasets": {
+    "tripletof_wound_fluid": {
+      "role": "tuning",
+      "accession": "PXD069939",
+      "instrument": "SCIEX TripleTOF 5600+",
+      "sample": "human wound fluid pool, trypsin, DDA",
+      "files": ["sciex/PXD069939/20221129_DDA_PBQC_HF75_9_uL.wiff"],
+      "fasta": "human",
+      "precursor_ppm": 25,
+      "fragment_ppm": 50
+    },
+    "qe_hek293": {
+      "role": "held_out",
+      "accession": "PXD001468",
+      "instrument": "Thermo Q Exactive",
+      "sample": "HEK293 lysate, Lys-C and trypsin, DDA, FTMS profile MS2",
+      "files": ["PXD001468/b1906_293T_proteinID_01A_QE3_122212.raw"],
+      "fasta": "human",
+      "precursor_ppm": 10,
+      "fragment_ppm": 20
+    },
+    "xevo_serum": {
+      "role": "held_out",
+      "accession": "PXD084819",
+      "instrument": "Waters Xevo G2-XS QTof",
+      "sample": "fetal bovine serum and one protein corona, trypsin, DDA, no lock-mass correction",
+      "files": [
+        "waters/PXD084819/raw/20250711_PMA_RF436_1h_2_7 uL.raw",
+        "waters/PXD084819/raw/20250711_PMA_FBS_1_1ul.raw",
+        "waters/PXD084819/raw/20250711_PMA_FBS_2_1uL.raw",
+        "waters/PXD084819/raw/20250711_PMA_FBS_3_1uL.raw"
+      ],
+      "fasta": "bovine",
+      "precursor_ppm": 50,
+      "fragment_ppm": 50
+    }
+  },
+  "search": {
+    "database": {
+      "enzyme": {"cleave_at": "KR", "restrict": "P", "missed_cleavages": 2, "min_len": 7, "max_len": 50, "semi_enzymatic": false},
+      "static_mods": {"C": 57.021464},
+      "variable_mods": {"M": [15.994915]},
+      "max_variable_mods": 2,
+      "ion_kinds": ["b", "y"],
+      "generate_decoys": true
+    },
+    "isotope_errors": [-1, 3],
+    "deisotope": true,
+    "annotate_matches": true,
+    "quant": {"lfq": false}
+  }
+}

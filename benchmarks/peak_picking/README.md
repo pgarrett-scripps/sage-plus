@@ -1,0 +1,70 @@
+# Peak picker benchmark
+
+Does a different peak picker for profile MS2 spectra identify more peptides than the local maximum
+picker? Each arm centroids the same vendor files with one picker, and Sage Plus searches the
+resulting mzML. Nothing here is part of the shipped program.
+
+This page and `protocol.json` were written before any arm was searched. Results go in a separate
+section below, and a change to the protocol after that is listed there with its reason.
+
+## Datasets
+
+All three are public, data-dependent, tryptic, and have profile MS2 spectra.
+
+| Dataset | Role | Accession | Instrument | Files | Precursor / fragment tolerance |
+|---|---|---|---|---|---|
+| `tripletof_wound_fluid` | tuning | PXD069939 | SCIEX TripleTOF 5600+ | 1 | 25 / 50 ppm |
+| `qe_hek293` | held out | PXD001468 | Thermo Q Exactive | 1 | 10 / 20 ppm |
+| `xevo_serum` | held out | PXD084819 | Waters Xevo G2-XS | 4 | 50 / 50 ppm |
+
+They were chosen from instrument, sample and acquisition metadata, not from search results. Tuning
+is on a time-of-flight instrument because that is where stored centroids are missing and the picker
+matters. The held-out pair is one time-of-flight instrument from another vendor and one Orbitrap.
+The Waters tolerance is wide because no lock-mass correction is applied.
+
+## Arms
+
+- `local_maximum`: `peakPicking false`, ProteoWizard's local maximum picker as rawbridge runs it.
+  The baseline.
+- `stored_centroids`: the centroids the instrument software stored in the file. Only the Thermo
+  file has them; SCIEX `.wiff` and Waters `.raw` do not. ProteoWizard reads them here.
+- A new picker is added to `protocol.json` with `"status": "tuning"`. `run.py` then refuses to run
+  it on held-out data. When its parameters are final, set `"status": "fixed"`, commit, and run the
+  held-out datasets once.
+
+## Measures
+
+- Primary: target PSMs (rank 1, `spectrum_q` <= 0.01) and distinct target peptide sequences with
+  modifications (`peptide_q` <= 0.01).
+- The difference from `local_maximum` has a 95% interval from 1000 bootstrap samples of MS2 spectra,
+  paired between arms, with the 1% threshold re-estimated in each sample. It covers sampling of
+  spectra, not differences between LC-MS runs. The peptide interval ranks each peptide by its best
+  PSM and does not repeat Sage Plus's picked target-decoy competition.
+- Explanatory: peaks per spectrum, matched fragments per PSM, and the median and median absolute
+  deviation of the fragment mass error.
+
+`summarize.py` stops if two arms hold different spectra or precursor m/z values, if any spectrum is
+still profile, or if a search wrote no PSMs.
+
+## Adoption rule
+
+Adopt a new picker only if both hold on the held-out datasets, against `local_maximum`:
+
+1. neither PSMs nor peptides are lower on either dataset;
+2. on at least one dataset the 95% interval for PSMs is entirely above zero.
+
+The tuning result is reported and does not count. A held-out dataset with fewer than 500 PSMs for
+`local_maximum` cannot decide anything and is replaced before a new picker is run on it.
+
+## Running
+
+```shell
+python3 benchmarks/peak_picking/run.py qe_hek293 local_maximum \
+    --data ~/Data/public/rawbridge --data ~/Data \
+    --fasta human=human_and_contaminants.fasta --fasta bovine=bos_taurus_reviewed.fasta \
+    --msconvert /path/to/msconvert --sage /path/to/sage --out /path/to/results
+benchmarks/peak_picking/summarize.py /path/to/results
+uv run --with numpy --with pyarrow python -m unittest benchmarks/tests/test_peak_picking.py
+```
+
+Elapsed times are not a result here. A speed claim needs its own exclusive run.
