@@ -1,0 +1,136 @@
+# Peak picker benchmark, round 2: protocol
+
+Written and committed on 2026-12-22, before any new picker has seen any of these data. It carries out
+the plan Ty approved on 2026-12-21 (agent-teams `projects/sageplus/audits/picker-plan-2026-12-21.md`,
+with the lead's five additions). It extends `benchmarks/peak_picking` (round 1, 1aee267), whose
+results stand. `protocol.json` and `datasets.json` are the machine-readable form; where this page and
+the JSON disagree, the JSON is wrong and the run stops.
+
+Changes after this commit are listed at the end, each with its date and reason, and say whether any
+result had been seen.
+
+## Question
+
+For each instrument family, does a new peak picker give at least as many identifications as the
+present result, and better identifications, m/z accuracy or quantification, at an acceptable cost?
+"Present result" is local maximum for every family, and also Thermo's stored centroids for Orbitrap
+files, because that is what an Orbitrap user gets today.
+
+## Data
+
+All public, data-dependent, tryptic, with profile spectra. Paths are relative to the data roots.
+
+| Dataset | Family | Role | Files | Search database |
+|---|---|---|---|---|
+| `sciex6600_tuning` | SCIEX TOF | tuning | PXD028735 TripleTOF 6600, Condition A and B, Alpha 01 | human, yeast, E. coli |
+| `sciex6600_heldout` | SCIEX TOF | held out | same project, A and B, Beta 01, Gamma 01, Beta 02 (6) | same |
+| `sciex5600_heldout` | SCIEX TOF | held out | same project on TripleTOF 5600, same 6 samples | same |
+| `xevo_tuning` | Waters TOF | tuning | PXD084819 Xevo G2-XS (4) | bovine |
+| `synaptxs_heldout` | Waters TOF | held out | PXD028735 Synapt XS, A and B, Beta 01 (2) | human, yeast, E. coli |
+| `qe_tuning` | Orbitrap | tuning | PXD001468 Q Exactive 01A, 02A, 03A | human |
+| `qe_heldout` | Orbitrap | held out | PXD001468 07A, 08A, 09A, 07B, 08B, 09B | human |
+| `maxis_report` | Bruker QTOF | report only | PXD013039 maXis 4G (1) | mouse |
+
+Files seen in round 1 (TripleTOF 6600 A Alpha 01, the four Xevo files, QE 01A) are tuning data only.
+`sciex5600_heldout` runs only on a rawbridge binary that reads TripleTOF 5600 files (rb/sciex-5600);
+until then the SCIEX family is decided on `sciex6600_heldout` alone. `maxis_report` has no tuning set
+and decides nothing. The Waters held-out set is thin: two Synapt XS runs from one laboratory. A
+Waters result holds for the Synapt XS only and is not extended to other Waters instruments (the Xevo
+data are tuning data). Thermo ion trap profile MS2 is not covered: none of the 13 local Thermo files
+store ion trap MS2 as profile.
+
+PXD028735 mixes human, yeast and E. coli digests at known amounts (Navarro et al. 2016 design, Van
+Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6): Condition A over B is 1 for human, 2 for yeast
+and 1/4 for E. coli, so expected log2 ratios are 0, 1 and -2. The PRIDE record's QC mix (65 / 22.5 /
+12.5% w/w) is the mean of A and B and agrees.
+
+A held-out dataset that gives fewer than 500 PSMs with `local_maximum` is replaced before any new
+picker runs on it, and the replacement is listed below.
+
+## Arms
+
+- `local_maximum`: `peakPicking false 1-`, run by `localmax-fast` (rawbridge 6e7939e8 or later), which
+  is bit-identical to the ProteoWizard port. Comparator for every family.
+- `stored_centroids`: `peakPicking vendor msLevel=1-` through ProteoWizard 3.0.26121 (ed8dc8a).
+  Comparator for Orbitrap.
+- Reference arms, reported with plain 95% intervals, deciding nothing: `gaussian_1aee267` (round 1's
+  selected setting), `openms_hires` (pyOpenMS PeakPickerHiRes at its defaults), and `cwt_paper`
+  (CantWaiT as French et al. 2015 ran it; its grid is tuned like any other).
+- New pickers (from rawbridge `rb/picker-*`): each picker's grid is committed here, status `tuning`,
+  before it touches tuning data. On tuning data the setting with the most PSMs wins; a tie goes to more
+  peptides, then to the picker's untuned defaults. That one setting is committed with status `fixed`
+  before the held-out run. At most two new pickers per family go to held-out data.
+
+MS1 and MS2 are both picked (`msLevel=1-`).
+
+## Search
+
+Sage Plus, one fixed binary per round, recorded by sha256 in each receipt. Tryptic, 2 missed
+cleavages, length 7 to 50, carbamidomethyl C fixed, oxidised M variable (at most 2), b and y ions,
+isotope errors -1 to 3, deisotoping on, decoys generated. Precursor and first-pass fragment tolerances
+per dataset in `datasets.json`. LFQ on for the PXD028735 datasets.
+
+Entrapment: the Arabidopsis thaliana reviewed proteome is added to every search database as targets
+(with their decoys). None of the samples contains Arabidopsis.
+
+Fragment tolerance per arm, fixed now: a first pass at the dataset's fragment tolerance; then
+`max(5 ppm, ceil(4 x 1.4826 x MAD))` of the matched fragment errors of the first pass's 1% FDR PSMs,
+capped at the first-pass tolerance; then the second pass. Both passes are reported; the adoption rule
+uses the second, because a fixed wide tolerance hides a better m/z.
+
+The Synapt XS precursor tolerance is set the same way from the `local_maximum` first pass (a 200 ppm
+search, then `max(10, ceil(4 x 1.4826 x MAD))` of the precursor errors), and committed before any
+other arm runs on it.
+
+## Measures
+
+1. Target PSMs (rank 1, spectrum q <= 0.01) and target peptides (peptide q <= 0.01), summed over the
+   dataset's files.
+2. Entrapment false discovery proportion at 1% FDR, combined estimate
+   `FDP = N_e (1 + 1/r) / (N_t + N_e)`, with `r` the ratio of entrapment to sample target peptides in
+   the database.
+3. Fragment m/z error of matched fragments in 1% FDR PSMs: median and MAD (ppm).
+4. LFQ ratio error (PXD028735): per protein, log2(A/B) of the summed intensities; per species, the
+   median absolute deviation from the expected log2 ratio; the error is the mean over the three species.
+5. Intensity CV of shared peptides between replicate runs of the same condition.
+6. Peaks per spectrum, mzML size, Sage search time.
+7. Conversion CPU per spectrum and peak memory, in an `ajs` job with `exclusive=true` and its `clocks`
+   receipt, one file per family.
+8. Synthetic spectra (simulator committed before it runs; seeds 1 to 100 tune, 1001 to 1100 report):
+   recall, false peaks per spectrum, m/z bias and spread, intensity error. Reported, decides nothing.
+
+## Statistics
+
+Differences from each comparator are paired: both arms hold the same spectra (`summarize.py` stops
+otherwise). Their standard error comes from 2,000 bootstrap samples of MS2 spectra, stratified by file,
+with the 1% threshold re-estimated in each sample; for fragment error, over PSMs; for LFQ, over
+proteins. Per-file differences are also reported.
+
+Multiple comparisons: the adoption tests are counted now. Two new pickers per family, against one
+comparator (SCIEX, Waters, Bruker) or two (Orbitrap), with two non-inferiority tests (PSMs, peptides)
+and two or three superiority tests (PSMs, fragment MAD, and LFQ where ratios are known): 10 + 8 + 8 +
+16 = 42 one-sided tests. Each uses Bonferroni at 0.05 / 42: the interval is the difference plus or
+minus 3.04 bootstrap standard errors. The 42 stay the divisor even if fewer tests run.
+
+Power: from round 1, one file's PSM difference has a bootstrap SE of about 30 to 60 PSMs (0.1 to 0.15%
+of the count), so after correction the smallest detectable PSM gain is about 0.45 to 0.7% per file and
+0.25 to 0.3% over six files. Smaller gains are not claimed.
+
+## Adoption rule (approved by Ty, 2026-12-21)
+
+A new picker is adopted for a family only if all four hold on that family's held-out data, against
+each comparator:
+
+1. Non-inferior: the lower bound of the corrected interval of the PSM difference and of the peptide
+   difference is above -0.5% of the comparator's count, on every held-out dataset of the family;
+2. Better on at least one of: PSMs (corrected interval above zero); fragment m/z MAD (at least 20%
+   lower and the corrected interval below zero); LFQ ratio error (corrected interval below zero);
+3. Entrapment FDP no more than 0.5 percentage points above the comparator's;
+4. Conversion CPU per spectrum at most twice `local_maximum`'s (`localmax-fast`).
+
+A picker adopted for one family is not adopted for another without that family's held-out data.
+Negative results are reported in the same form as positive ones.
+
+## Changes to the protocol
+
+None yet.

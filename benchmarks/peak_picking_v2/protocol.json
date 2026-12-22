@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "date": "2026-12-22",
+  "extends": "benchmarks/peak_picking at 1aee267",
+  "spectrum_filters": [],
+  "picked_ms_levels": "1-",
+  "fdr": 0.01,
+  "bootstrap": {
+    "replicates": 2000,
+    "seed": 20261222,
+    "unit": "MS2 spectrum, stratified by file, paired between arms"
+  },
+  "multiplicity": {
+    "method": "Bonferroni",
+    "tests": 42,
+    "alpha": 0.05,
+    "z": 3.04,
+    "interval": "one-sided, difference +/- z * bootstrap SE"
+  },
+  "entrapment": {
+    "fasta": "arabidopsis",
+    "method": "combined estimate, FDP = N_e (1 + 1/r) / (N_t + N_e)",
+    "added_to": "every search"
+  },
+  "fragment_tolerance_rule": {
+    "first_pass": "dataset fragment_ppm",
+    "second_pass": "max(5, ceil(4 * 1.4826 * MAD of matched fragment errors of 1% FDR PSMs in the first pass)), capped at fragment_ppm",
+    "report": "both passes; the adoption rule uses the second"
+  },
+  "comparators": {
+    "sciex_tof": [
+      "local_maximum"
+    ],
+    "waters_tof": [
+      "local_maximum"
+    ],
+    "bruker_qtof": [
+      "local_maximum"
+    ],
+    "orbitrap": [
+      "local_maximum",
+      "stored_centroids"
+    ]
+  },
+  "adoption": {
+    "non_inferiority_margin_fraction": -0.005,
+    "superiority_any_of": [
+      "psms",
+      "fragment_mad_reduction_20pct",
+      "lfq_ratio_error"
+    ],
+    "entrapment_max_increase_percentage_points": 0.5,
+    "max_conversion_cpu_ratio_to": {
+      "arm": "local_maximum",
+      "ratio": 2.0
+    },
+    "max_new_pickers_to_held_out_per_family": 2,
+    "settings_per_picker_to_held_out": 1
+  },
+  "arms": {
+    "local_maximum": {
+      "converter": "msconvert",
+      "picker": "peakPicking false 1-",
+      "status": "fixed",
+      "note": "localmax-fast, bit-identical to the pwiz port"
+    },
+    "stored_centroids": {
+      "converter": "pwiz",
+      "picker": "peakPicking vendor msLevel=1-",
+      "status": "fixed",
+      "families": [
+        "orbitrap"
+      ]
+    },
+    "gaussian_1aee267": {
+      "converter": "msconvert",
+      "picker": "peakPicking gaussian snr=0 valley=1 intensity=apex msLevel=1-",
+      "status": "fixed",
+      "role": "reference"
+    },
+    "openms_hires": {
+      "converter": "pyopenms",
+      "picker": "PeakPickerHiRes defaults, MS levels 1 and 2",
+      "status": "fixed",
+      "role": "reference"
+    }
+  },
+  "grids": {
+    "cwt_paper": {
+      "converter": "msconvert",
+      "picker": "peakPicking cwt snr={snr} peakSpace={peakSpace} centroid={centroid} msLevel=1-",
+      "values": {
+        "snr": [
+          0,
+          1,
+          2
+        ],
+        "peakSpace": [
+          0.01,
+          0.1
+        ],
+        "centroid": [
+          "false",
+          "true"
+        ]
+      },
+      "selected": null,
+      "status": "tuning",
+      "role": "reference",
+      "note": "CantWaiT as French et al. 2015 ran it (QE: peakSpace 0.01); reference, decides nothing"
+    }
+  },
+  "new_pickers": "Each new picker's grid is committed here, status tuning, before it runs on tuning data; its one selected setting is committed with status fixed before it runs on held-out data."
+}

@@ -1,0 +1,162 @@
+{
+  "sciex6600_tuning": {
+    "family": "sciex_tof",
+    "role": "tuning",
+    "accession": "PXD028735",
+    "instrument": "SCIEX TripleTOF 6600",
+    "files": [
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_B_Sample_Alpha_01.wiff"
+    ],
+    "fasta": "three_species",
+    "lfq": {
+      "design": "Condition A against Condition B",
+      "expected_log2_A_over_B": {
+        "human": 0.0,
+        "yeast": 1.0,
+        "ecoli": -2.0
+      },
+      "source": "Navarro et al. 2016 mixtures as used by Van Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6; PRIDE PXD028735 QC mix 65/22.5/12.5 w/w is their mean"
+    },
+    "precursor_ppm": 25,
+    "fragment_ppm": 50,
+    "note": "Condition_A_Sample_Alpha_01 was the 1aee267 tuning file"
+  },
+  "sciex6600_heldout": {
+    "family": "sciex_tof",
+    "role": "held_out",
+    "accession": "PXD028735",
+    "instrument": "SCIEX TripleTOF 6600",
+    "files": [
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Beta_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Gamma_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_B_Sample_Beta_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_B_Sample_Gamma_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Beta_02.wiff",
+      "sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_B_Sample_Beta_02.wiff"
+    ],
+    "fasta": "three_species",
+    "lfq": {
+      "design": "Condition A against Condition B",
+      "expected_log2_A_over_B": {
+        "human": 0.0,
+        "yeast": 1.0,
+        "ecoli": -2.0
+      },
+      "source": "Navarro et al. 2016 mixtures as used by Van Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6; PRIDE PXD028735 QC mix 65/22.5/12.5 w/w is their mean"
+    },
+    "precursor_ppm": 25,
+    "fragment_ppm": 50
+  },
+  "sciex5600_heldout": {
+    "family": "sciex_tof",
+    "role": "held_out",
+    "accession": "PXD028735",
+    "instrument": "SCIEX TripleTOF 5600",
+    "files": [
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_A_Sample_Beta_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_A_Sample_Gamma_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_B_Sample_Beta_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_B_Sample_Gamma_01.wiff",
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_A_Sample_Beta_02.wiff",
+      "sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_B_Sample_Beta_02.wiff"
+    ],
+    "fasta": "three_species",
+    "lfq": {
+      "design": "Condition A against Condition B",
+      "expected_log2_A_over_B": {
+        "human": 0.0,
+        "yeast": 1.0,
+        "ecoli": -2.0
+      },
+      "source": "Navarro et al. 2016 mixtures as used by Van Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6; PRIDE PXD028735 QC mix 65/22.5/12.5 w/w is their mean"
+    },
+    "precursor_ppm": 25,
+    "fragment_ppm": 50,
+    "requires": "rawbridge with rb/sciex-5600; run only once it is on the tested binary"
+  },
+  "xevo_tuning": {
+    "family": "waters_tof",
+    "role": "tuning",
+    "accession": "PXD084819",
+    "instrument": "Waters Xevo G2-XS QTof",
+    "files": [
+      "waters/PXD084819/raw/20250711_PMA_RF436_1h_2_7 uL.raw",
+      "waters/PXD084819/raw/20250711_PMA_FBS_1_1 ul.raw",
+      "waters/PXD084819/raw/20250711_PMA_FBS_2_1 uL.raw",
+      "waters/PXD084819/raw/20250711_PMA_FBS_3_1 uL.raw"
+    ],
+    "fasta": "bovine",
+    "precursor_ppm": 200,
+    "fragment_ppm": 50,
+    "note": "1aee267 held-out set; seen, so tuning only"
+  },
+  "synaptxs_heldout": {
+    "family": "waters_tof",
+    "role": "held_out",
+    "accession": "PXD028735",
+    "instrument": "Waters Synapt XS",
+    "files": [
+      "waters/PXD028735/LFQ_Waters_SynaptXS_DDA_Condition_A_Sample_Beta_01.raw",
+      "waters/PXD028735/LFQ_Waters_SynaptXS_DDA_Condition_B_Sample_Beta_01.raw"
+    ],
+    "fasta": "three_species",
+    "lfq": {
+      "design": "Condition A against Condition B",
+      "expected_log2_A_over_B": {
+        "human": 0.0,
+        "yeast": 1.0,
+        "ecoli": -2.0
+      },
+      "source": "Navarro et al. 2016 mixtures as used by Van Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6; PRIDE PXD028735 QC mix 65/22.5/12.5 w/w is their mean"
+    },
+    "precursor_ppm": 25,
+    "fragment_ppm": 50,
+    "note": "precursor tolerance to be set from a local maximum first pass by the rule in PROTOCOL.md, before any new picker"
+  },
+  "qe_tuning": {
+    "family": "orbitrap",
+    "role": "tuning",
+    "accession": "PXD001468",
+    "instrument": "Thermo Q Exactive",
+    "files": [
+      "PXD001468/b1906_293T_proteinID_01A_QE3_122212.raw",
+      "PXD001468/b1922_293T_proteinID_02A_QE3_122212.raw",
+      "PXD001468/b1923_293T_proteinID_03A_QE3_122212.raw"
+    ],
+    "fasta": "human",
+    "precursor_ppm": 10,
+    "fragment_ppm": 20,
+    "note": "01A was the 1aee267 held-out file; seen, so tuning only"
+  },
+  "qe_heldout": {
+    "family": "orbitrap",
+    "role": "held_out",
+    "accession": "PXD001468",
+    "instrument": "Thermo Q Exactive",
+    "files": [
+      "PXD001468/b1927_293T_proteinID_07A_QE3_122212.raw",
+      "PXD001468/b1928_293T_proteinID_08A_QE3_122212.raw",
+      "PXD001468/b1929_293T_proteinID_09A_QE3_122212.raw",
+      "PXD001468/b1943_293T_proteinID_07B_QE3_122212.raw",
+      "PXD001468/b1944_293T_proteinID_08B_QE3_122212.raw",
+      "PXD001468/b1945_293T_proteinID_09B_QE3_122212.raw"
+    ],
+    "fasta": "human",
+    "precursor_ppm": 10,
+    "fragment_ppm": 20
+  },
+  "maxis_report": {
+    "family": "bruker_qtof",
+    "role": "report_only",
+    "accession": "PXD013039",
+    "instrument": "Bruker maXis 4G",
+    "files": [
+      "baf/PXD013039/X19643QF.d"
+    ],
+    "fasta": "mouse",
+    "precursor_ppm": 20,
+    "fragment_ppm": 40,
+    "note": "one local run, no tuning set: reported, decides nothing"
+  }
+}
