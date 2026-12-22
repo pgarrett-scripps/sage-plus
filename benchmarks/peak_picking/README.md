@@ -13,7 +13,7 @@ All three are public, data-dependent, tryptic, and have profile MS2 spectra.
 
 | Dataset | Role | Accession | Instrument | Files | Precursor / fragment tolerance |
 |---|---|---|---|---|---|
-| `tripletof_wound_fluid` | tuning | PXD069939 | SCIEX TripleTOF 5600+ | 1 | 25 / 50 ppm |
+| `tripletof_three_species` | tuning | PXD028735 | SCIEX TripleTOF 5600 | 1 | 25 / 50 ppm |
 | `qe_hek293` | held out | PXD001468 | Thermo Q Exactive | 1 | 10 / 20 ppm |
 | `xevo_serum` | held out | PXD084819 | Waters Xevo G2-XS | 4 | 50 / 50 ppm |
 
@@ -62,12 +62,21 @@ Adopt a new picker only if both hold on the held-out datasets, against `local_ma
 The tuning result is reported and does not count. A held-out dataset with fewer than 500 PSMs for
 `local_maximum` cannot decide anything and is replaced before a new picker is run on it.
 
+## Changes to the protocol
+
+- 2026-12-21, before any new picker was run: the tuning dataset was PXD069939 (human wound fluid,
+  TripleTOF 5600+). With `local_maximum` it gave 957 PSMs and 570 peptides from 37,639 MS2 spectra,
+  because most of its spectra are too weak to match (median base peak 42 counts). That is too few to
+  rank 18 settings. It was replaced by PXD028735, a complex lysate on the same instrument model,
+  with the same tolerances.
+
 ## Running
 
 ```shell
 python3 benchmarks/peak_picking/run.py qe_hek293 local_maximum \
     --data ~/Data/public/rawbridge --data ~/Data \
     --fasta human=human_and_contaminants.fasta --fasta bovine=bos_taurus_reviewed.fasta \
+    --fasta three_species=three_species.fasta \
     --msconvert /path/to/msconvert --sage /path/to/sage --out /path/to/results
 benchmarks/peak_picking/summarize.py /path/to/results
 uv run --with numpy --with pyarrow python -m unittest benchmarks/tests/test_peak_picking.py

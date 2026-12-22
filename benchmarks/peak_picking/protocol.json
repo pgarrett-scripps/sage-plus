@@ -29,13 +29,13 @@
     }
   },
   "datasets": {
-    "tripletof_wound_fluid": {
+    "tripletof_three_species": {
       "role": "tuning",
-      "accession": "PXD069939",
-      "instrument": "SCIEX TripleTOF 5600+",
-      "sample": "human wound fluid pool, trypsin, DDA",
-      "files": ["sciex/PXD069939/20221129_DDA_PBQC_HF75_9_uL.wiff"],
-      "fasta": "human",
+      "accession": "PXD028735",
+      "instrument": "SCIEX TripleTOF 5600",
+      "sample": "human, yeast and E. coli lysate digests mixed, trypsin, DDA",
+      "files": ["sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff"],
+      "fasta": "three_species",
       "precursor_ppm": 25,
       "fragment_ppm": 50
     },
