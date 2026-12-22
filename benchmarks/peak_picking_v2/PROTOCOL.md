@@ -140,3 +140,17 @@ Negative results are reported in the same form as positive ones.
   minSamples 1). Disclosed: before this grid was committed, `segment` was run on 300 spectra of two
   tuning files (TripleTOF 6600 A Alpha 01, QE 01A; index 30000 to 30299 and 33000 to 33299) to check
   peak counts and m/z against stored centroids. No search was run and no held-out file was touched.
+- 2026-12-22: `segment` settings fixed per family from tuning data, before any held-out run of a new
+  picker (most PSMs at 1% FDR on the family's tuning set):
+
+  | Family | merge | snr | minSamples | Tuning PSMs | Next best |
+  |---|---|---|---|---|---|
+  | SCIEX TOF (`sciex6600_tuning`) | 0.5 | 0 | 1 | 76,146 | 76,110 (merge 0) |
+  | Waters TOF (`xevo_tuning`) | 1 | 2 | 1 | 1,780 | 1,779 (two settings) |
+  | Orbitrap (`qe_tuning`) | 0.5 | 0 | 3 | 65,684 | 65,684 (merge 0; tie, see below) |
+
+  Orbitrap tie: merge 0 and merge 0.5 (snr 0, minSamples 3) both gave 65,684 PSMs and 31,360
+  peptides; the rule's last tie-break, nearness to the untuned defaults, is read per parameter, and
+  merge 0.5 is nearer the default merge 1. The selected setting of each family runs on that family's
+  held-out data only (`selected_by_family`); the harness keeps every other setting off held-out data.
+  `sage --batch-size 2` is used for held-out searches so that six files fit in memory.

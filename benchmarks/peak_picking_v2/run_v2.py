@@ -33,6 +33,23 @@ def load(protocol_path: Path, datasets_path: Path) -> dict:
     for name, grid in protocol.get("grids", {}).items():
         keys = list(grid["values"])
         settings = [dict(zip(keys, values)) for values in itertools.product(*grid["values"].values())]
+        if "selected_by_family" in grid:
+            # one fixed setting per family: each arm runs on held-out data of its own family only;
+            # every other setting stays a tuning arm
+            by_family = grid["selected_by_family"]
+            for setting in settings:
+                arm = "_".join([name, *(f"{key}{value}" for key, value in setting.items())])
+                families = [f for f, chosen in by_family.items() if chosen == setting]
+                protocol["arms"][arm] = {key: value for key, value in grid.items()
+                                         if key not in ("values", "selected", "selected_by_family", "picker")}
+                protocol["arms"][arm]["picker"] = grid["picker"].format(**setting)
+                if families:
+                    protocol["arms"][arm]["status"] = "fixed"
+                    protocol["arms"][arm]["held_out_families"] = families
+            for family, chosen in by_family.items():
+                if chosen not in settings:
+                    raise ValueError(f"grid {name}: the setting selected for {family} is not in the grid")
+            continue
         if grid["selected"] is None:
             if grid["status"] != "tuning":
                 raise ValueError(f"grid {name}: select a setting before its status is fixed")
@@ -58,6 +75,8 @@ def arms_for(protocol: dict, dataset: str) -> list[str]:
         if "families" in arm and data["family"] not in arm["families"]:
             continue
         if arm["status"] == "tuning" and data["role"] != "tuning":
+            continue
+        if data["role"] != "tuning" and data["family"] not in arm.get("held_out_families", [data["family"]]):
             continue
         selected.append(name)
     return selected

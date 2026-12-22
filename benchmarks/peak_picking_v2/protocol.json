@@ -136,7 +136,25 @@
         "snr": 0,
         "minSamples": 1
       },
-      "note": "New picker 1 (plan step 2). Intensity fixed at apex: round 1 found apex better than area at every setting."
+      "note": "New picker 1 (plan step 2). Intensity fixed at apex: round 1 found apex better than area at every setting.",
+      "selected_by_family": {
+        "sciex_tof": {
+          "merge": 0.5,
+          "snr": 0,
+          "minSamples": 1
+        },
+        "waters_tof": {
+          "merge": 1,
+          "snr": 2,
+          "minSamples": 1
+        },
+        "orbitrap": {
+          "merge": 0.5,
+          "snr": 0,
+          "minSamples": 3
+        }
+      },
+      "selection_note": "Most PSMs on the family's tuning data; orbitrap tie (merge 0 and 0.5, snr 0, minSamples 3: 65,684 PSMs, 31,360 peptides) broken by nearness to the untuned defaults, merge 0.5 being nearer merge 1. bruker_qtof is report-only: no selection."
     }
   },
   "new_pickers": "Each new picker's grid is committed here, status tuning, before it runs on tuning data; its one selected setting is committed with status fixed before it runs on held-out data.",

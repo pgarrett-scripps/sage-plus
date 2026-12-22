@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -50,6 +51,26 @@ class ProtocolV2Tests(unittest.TestCase):
             self.assertIn(">sp|P1|A_HUMAN x", text)
             self.assertIn(">sp|ENTRAP_Q9|B_ARATH y", text)
             self.assertIn(">ENTRAP_plain", text)
+
+
+    def test_selected_by_family_reaches_its_own_family_only(self):
+        protocol = json.loads((DIRECTORY / "protocol.json").read_text())
+        grid = protocol["grids"]["segment"]
+        grid["selected_by_family"] = {"orbitrap": {"merge": 0.5, "snr": 0, "minSamples": 3},
+                                      "sciex_tof": {"merge": 0.5, "snr": 0, "minSamples": 1}}
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "protocol.json"
+            p.write_text(json.dumps(protocol))
+            loaded = run_v2.load(p, DIRECTORY / "datasets.json")
+        qe = run_v2.arms_for(loaded, "qe_heldout")
+        sciex = run_v2.arms_for(loaded, "sciex6600_heldout")
+        waters = run_v2.arms_for(loaded, "synaptxs_heldout")
+        self.assertIn("segment_merge0.5_snr0_minSamples3", qe)
+        self.assertNotIn("segment_merge0.5_snr0_minSamples1", qe)
+        self.assertIn("segment_merge0.5_snr0_minSamples1", sciex)
+        self.assertFalse([a for a in waters if a.startswith("segment")])
+        tuning = run_v2.arms_for(loaded, "qe_tuning")
+        self.assertEqual(len([a for a in tuning if a.startswith("segment")]), 12)
 
 
 if __name__ == "__main__":
