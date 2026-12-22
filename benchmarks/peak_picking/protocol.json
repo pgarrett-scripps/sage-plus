@@ -56,9 +56,9 @@
       "sample": "fetal bovine serum and one protein corona, trypsin, DDA, no lock-mass correction",
       "files": [
         "waters/PXD084819/raw/20250711_PMA_RF436_1h_2_7 uL.raw",
-        "waters/PXD084819/raw/20250711_PMA_FBS_1_1ul.raw",
-        "waters/PXD084819/raw/20250711_PMA_FBS_2_1uL.raw",
-        "waters/PXD084819/raw/20250711_PMA_FBS_3_1uL.raw"
+        "waters/PXD084819/raw/20250711_PMA_FBS_1_1 ul.raw",
+        "waters/PXD084819/raw/20250711_PMA_FBS_2_1 uL.raw",
+        "waters/PXD084819/raw/20250711_PMA_FBS_3_1 uL.raw"
       ],
       "fasta": "bovine",
       "precursor_ppm": 50,
