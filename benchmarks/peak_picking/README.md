@@ -28,9 +28,15 @@ The Waters tolerance is wide because no lock-mass correction is applied.
   The baseline.
 - `stored_centroids`: the centroids the instrument software stored in the file. Only the Thermo
   file has them; SCIEX `.wiff` and Waters `.raw` do not. ProteoWizard reads them here.
-- A new picker is added to `protocol.json` with `"status": "tuning"`. `run.py` then refuses to run
-  it on held-out data. When its parameters are final, set `"status": "fixed"`, commit, and run the
-  held-out datasets once.
+- `gaussian`: the new picker, `peakPicking gaussian`, with a three-point Gaussian fit for m/z. Its
+  grid is every combination of `snr` 0, 1, 3 (peaks below this multiple of the local median
+  intensity are dropped), `valley` 0.5, 0.9, 1 (adjacent maxima merge when the minimum between them
+  is above this fraction of the lower one) and `intensity` area or apex: 18 settings.
+
+The whole grid runs on the tuning dataset, and `run.py` refuses to run it on held-out data. The
+setting with the most PSMs there is selected; a tie goes to the one with more peptides, then to the
+one nearest the untuned defaults (`snr=1 valley=0.9 intensity=area`). It is written to `selected`
+with `"status": "fixed"` and committed, and then the held-out datasets run once.
 
 ## Measures
 

@@ -14,7 +14,7 @@ try:
 except ModuleNotFoundError:
     np = None
 
-PROTOCOL = json.loads((DIRECTORY / "protocol.json").read_text())
+PROTOCOL = run.load_protocol(DIRECTORY / "protocol.json")
 
 
 class ProtocolTests(unittest.TestCase):
@@ -30,6 +30,28 @@ class ProtocolTests(unittest.TestCase):
         protocol["arms"]["candidate"]["status"] = "fixed"
         for name in protocol["datasets"]:
             self.assertIn("candidate", run.arms_for(protocol, name))
+
+    def load(self, **grid):
+        protocol = json.loads((DIRECTORY / "protocol.json").read_text())
+        protocol["grids"]["gaussian"].update(grid)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "protocol.json"
+            path.write_text(json.dumps(protocol))
+            return run.load_protocol(path)
+
+    def test_a_grid_is_tuned_whole_and_then_fixed_at_one_setting(self):
+        setting = {"snr": 1, "valley": 0.9, "intensity": "area"}
+        arms = self.load(status="tuning", selected=None)["arms"]
+        self.assertEqual(sum(name.startswith("gaussian") for name in arms), 18)
+        self.assertEqual(arms["gaussian_snr1_valley0.9_intensityarea"]["picker"],
+                         "peakPicking gaussian snr=1 valley=0.9 intensity=area msLevel=2-")
+        fixed = self.load(status="fixed", selected=setting)
+        self.assertIn("gaussian_snr1_valley0.9_intensityarea", run.arms_for(fixed, "qe_hek293"))
+        self.assertEqual(sum(name.startswith("gaussian") for name in fixed["arms"]), 1)
+        with self.assertRaises(ValueError):
+            self.load(status="fixed", selected=None)
+        with self.assertRaises(ValueError):
+            self.load(status="fixed", selected={**setting, "snr": 2})
 
     def test_stored_centroids_run_only_where_the_file_has_them(self):
         having = [d for d in PROTOCOL["datasets"] if "stored_centroids" in run.arms_for(PROTOCOL, d)]

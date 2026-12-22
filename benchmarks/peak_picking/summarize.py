@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from run import load_protocol
 
 HERE = Path(__file__).resolve().parent
 
@@ -168,7 +169,7 @@ def main() -> None:
     parser.add_argument("datasets", nargs="*")
     parser.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     args = parser.parse_args()
-    protocol = json.loads(args.protocol.read_text())
+    protocol = load_protocol(args.protocol)
     names = args.datasets or [d for d in protocol["datasets"] if (args.root / d).is_dir()]
     print(json.dumps({name: summarize_dataset(args.root, name, protocol) for name in names}, indent=2))
 

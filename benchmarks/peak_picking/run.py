@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -26,6 +27,30 @@ def sha256(path: Path) -> str:
         while block := handle.read(1 << 20):
             digest.update(block)
     return digest.hexdigest()
+
+
+def load_protocol(path: Path) -> dict:
+    """Read the protocol and expand each parameter grid into arms.
+
+    A grid with a `selected` setting yields that one arm, whose status is then
+    the grid's; before that every setting is an arm that can only be tuned.
+    """
+    protocol = json.loads(path.read_text())
+    for name, grid in protocol.get("grids", {}).items():
+        keys = list(grid["values"])
+        settings = [dict(zip(keys, values)) for values in itertools.product(*grid["values"].values())]
+        if grid["selected"] is None:
+            if grid["status"] != "tuning":
+                raise ValueError(f"grid {name}: select a setting before its status is fixed")
+        elif grid["selected"] in settings:
+            settings = [grid["selected"]]
+        else:
+            raise ValueError(f"grid {name}: the selected setting is not in the grid")
+        for setting in settings:
+            arm = "_".join([name, *(f"{key}{value}" for key, value in setting.items())])
+            protocol["arms"][arm] = {"converter": grid["converter"], "picker": grid["picker"].format(**setting),
+                                     "status": grid["status"], "note": grid["note"]}
+    return protocol
 
 
 def arms_for(protocol: dict, dataset: str) -> list[str]:
@@ -100,7 +125,7 @@ def main() -> None:
     parser.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     args = parser.parse_args()
 
-    protocol = json.loads(args.protocol.read_text())
+    protocol = load_protocol(args.protocol)
     if args.arm not in arms_for(protocol, args.dataset):
         parser.error(f"arm {args.arm} may not run on {args.dataset} (see arms_for)")
     arm, data = protocol["arms"][args.arm], protocol["datasets"][args.dataset]
