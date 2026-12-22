@@ -32,9 +32,9 @@
     "tripletof_three_species": {
       "role": "tuning",
       "accession": "PXD028735",
-      "instrument": "SCIEX TripleTOF 5600",
+      "instrument": "SCIEX TripleTOF 6600",
       "sample": "human, yeast and E. coli lysate digests mixed, trypsin, DDA",
-      "files": ["sciex/PXD028735/LFQ_TTOF5600_DDA_Condition_A_Sample_Alpha_01.wiff"],
+      "files": ["sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff"],
       "fasta": "three_species",
       "precursor_ppm": 25,
       "fragment_ppm": 50

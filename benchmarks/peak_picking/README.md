@@ -13,7 +13,7 @@ All three are public, data-dependent, tryptic, and have profile MS2 spectra.
 
 | Dataset | Role | Accession | Instrument | Files | Precursor / fragment tolerance |
 |---|---|---|---|---|---|
-| `tripletof_three_species` | tuning | PXD028735 | SCIEX TripleTOF 5600 | 1 | 25 / 50 ppm |
+| `tripletof_three_species` | tuning | PXD028735 | SCIEX TripleTOF 6600 | 1 | 25 / 50 ppm |
 | `qe_hek293` | held out | PXD001468 | Thermo Q Exactive | 1 | 10 / 20 ppm |
 | `xevo_serum` | held out | PXD084819 | Waters Xevo G2-XS | 4 | 50 / 50 ppm |
 
@@ -67,8 +67,9 @@ The tuning result is reported and does not count. A held-out dataset with fewer 
 - 2026-12-21, before any new picker was run: the tuning dataset was PXD069939 (human wound fluid,
   TripleTOF 5600+). With `local_maximum` it gave 957 PSMs and 570 peptides from 37,639 MS2 spectra,
   because most of its spectra are too weak to match (median base peak 42 counts). That is too few to
-  rank 18 settings. It was replaced by PXD028735, a complex lysate on the same instrument model,
-  with the same tolerances.
+  rank 18 settings. It was replaced by PXD028735, a complex lysate, with the same tolerances. The
+  TripleTOF 6600 run is used because rawbridge bd25247 refuses that project's TripleTOF 5600 files
+  (instrument name not mapped).
 
 ## Running
 
