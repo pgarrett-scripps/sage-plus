@@ -16,6 +16,6 @@ e = np.array([p for r, dec, q, p in zip(t["rank"], t["is_decoy"], t["spectrum_q"
               if r == 1 and not dec and q <= 0.01])
 med = float(np.median(e))
 mad = float(np.median(np.abs(e - med)))
-print(json.dumps({"psms": int(len(e)), "median_ppm": med, "mad_ppm": mad,
+print(json.dumps({"psms": len(e), "median_ppm": med, "mad_ppm": mad,
                   "precursor_ppm": max(10, math.ceil(4 * 1.4826 * mad)),
                   "p2_p98": [float(x) for x in np.percentile(e, [2, 98])]}, indent=2))
