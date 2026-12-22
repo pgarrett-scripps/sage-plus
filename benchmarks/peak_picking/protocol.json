@@ -61,7 +61,7 @@
         "waters/PXD084819/raw/20250711_PMA_FBS_3_1 uL.raw"
       ],
       "fasta": "bovine",
-      "precursor_ppm": 50,
+      "precursor_ppm": 200,
       "fragment_ppm": 50
     }
   },

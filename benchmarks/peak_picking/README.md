@@ -15,12 +15,12 @@ All three are public, data-dependent, tryptic, and have profile MS2 spectra.
 |---|---|---|---|---|---|
 | `tripletof_three_species` | tuning | PXD028735 | SCIEX TripleTOF 6600 | 1 | 25 / 50 ppm |
 | `qe_hek293` | held out | PXD001468 | Thermo Q Exactive | 1 | 10 / 20 ppm |
-| `xevo_serum` | held out | PXD084819 | Waters Xevo G2-XS | 4 | 50 / 50 ppm |
+| `xevo_serum` | held out | PXD084819 | Waters Xevo G2-XS | 4 | 200 / 50 ppm |
 
 They were chosen from instrument, sample and acquisition metadata, not from search results. Tuning
 is on a time-of-flight instrument because that is where stored centroids are missing and the picker
 matters. The held-out pair is one time-of-flight instrument from another vendor and one Orbitrap.
-The Waters tolerance is wide because no lock-mass correction is applied.
+The Waters precursor tolerance is wide because the recorded precursor m/z is about 115 ppm high.
 
 ## Arms
 
@@ -70,6 +70,10 @@ The tuning result is reported and does not count. A held-out dataset with fewer 
   rank 18 settings. It was replaced by PXD028735, a complex lysate, with the same tolerances. The
   TripleTOF 6600 run is used because rawbridge bd25247 refuses that project's TripleTOF 5600 files
   (instrument name not mapped).
+- 2026-12-21, before any new picker was run: the Waters precursor tolerance went from 50 to 200 ppm.
+  At 50 ppm the baseline gave 0 PSMs. A search with 0.6 Da gave 1,590, with a median precursor error
+  of +115 ppm (2nd to 98th percentile -55 to +175) and fragment errors of a few ppm. The recorded
+  precursor m/z is the cause; ProteoWizard writes the same values. The fragment tolerance is unchanged.
 
 ## Running
 
