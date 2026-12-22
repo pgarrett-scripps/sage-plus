@@ -63,6 +63,13 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- Recalibrated timsTOF runs: a calibration state in the `.d` folder's `calibration.sqlite`, written
+  by Bruker software after (or, for a lock mass, during) the acquisition, is applied to MS1 and MS2
+  m/z and to 1/K0, frame by frame, as Bruker software and ProteoWizard do. It was ignored without a
+  message; on one public run that left m/z a median of 17 ppm off. ddaPASEF, diaPASEF and the DIA
+  pseudo-spectrum mode are covered. Runs without such a state read exactly as before. Precursor m/z
+  and isolation windows stay as recorded. `ion_mobility_scale: "linear"` still gives the
+  uncalibrated 1/K0 scale and now warns on such a run.
 - Thermo `.raw` and timsTOF `.d` are read through rawbridge (the readers sage-plus-raw and
   sage-plus-tdf became), with identical search output. Thermo scans that fail to decode, which
   were skipped uncounted, are now counted in `unreadable_spectra` and reported by `SP-IO-007`; a

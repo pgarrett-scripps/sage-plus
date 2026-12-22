@@ -10,6 +10,8 @@ publish = false
 
 [dependencies]
 sage-core = { path = "../sage" }
+# The recalibrated 1/K0 rule, shared with the diaPASEF window reader.
+sage-cloudpath = { path = "../sage-cloudpath", default-features = false }
 # koth-core 0.11 is not on crates.io yet. When it is, replace this line with
 #   koth-core = "0.11"
 koth-core = { git = "https://github.com/pgarrett-scripps/koth", tag = "v0.11.0" }

@@ -272,7 +272,12 @@ fn linear_scale_keeps_the_beta6_conversion() {
         assert_eq!(linear.one_over_k0(scan), expected * expected);
     }
     assert!(matches!(
-        MobilityScale::new(&path, BrukerMobilityScale::Linear).unwrap(),
+        MobilityScale::new(
+            &path,
+            &rawbridge::bruker::tdf::TdfReader::open(&path).unwrap(),
+            BrukerMobilityScale::Linear
+        )
+        .unwrap(),
         MobilityScale::Linear(scale) if scale == linear
     ));
 }
@@ -374,4 +379,122 @@ fn a_null_monoisotopic_mz_is_searched_at_the_isolation_centre() {
     ] {
         assert_eq!(dda_precursor_mz(missing, 924.0), 924.0, "{missing:?}");
     }
+}
+
+fn recalibrated(directory: &str, scale: BrukerMobilityScale) -> Vec<RawSpectrum> {
+    let config = BrukerProcessingConfig {
+        ion_mobility_scale: scale,
+        ..BrukerProcessingConfig::default()
+    };
+    TdfReader.parse(directory, 0, config, true).unwrap()
+}
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/bruker")
+        .join(name)
+}
+
+fn spectrum<'a>(spectra: &'a [RawSpectrum], level: u8, id: &str) -> &'a RawSpectrum {
+    spectra
+        .iter()
+        .find(|spectrum| spectrum.ms_level == level && spectrum.id == id)
+        .unwrap()
+}
+
+/// m/z and, for MS1, 1/K0 of the most intense peak.
+fn base_peak(spectrum: &RawSpectrum) -> (f32, Option<f32>) {
+    let (index, _) = spectrum
+        .intensity
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap();
+    let mobility = spectrum.mobility.as_ref().map(|values| values[index]);
+    (spectrum.mz[index], mobility)
+}
+
+fn ppm(a: f32, b: f64) -> f64 {
+    (f64::from(a) / b - 1.0).abs() * 1e6
+}
+
+#[test]
+fn a_recalibrated_run_reads_the_mz_and_mobility_of_bruker_software() {
+    // Expected values: ProteoWizard 3.0.26121 on the same slice, which applies the newest
+    // calibration state. Its three states have two mobility rows each (frames 1-2, 3-10).
+    let path = fixture("recalibrated_dda.d");
+    let spectra = recalibrated(path.to_str().unwrap(), BrukerMobilityScale::Calibrated);
+
+    // Precursors 4 (frames 4 and 6) and 20 (frames 7 and 9). f32 resolves about 0.1 ppm.
+    for (id, mz) in [("4", 330.2533993894377), ("20", 391.16909180410397)] {
+        let (found, _) = base_peak(spectrum(&spectra, 2, id));
+        assert!(ppm(found, mz) < 0.1, "precursor {id}: {found} against {mz}");
+    }
+    let precursor = &spectrum(&spectra, 2, "4").precursors[0];
+    let mobility = precursor.inverse_ion_mobility.unwrap();
+    assert!(
+        (f64::from(mobility) - 1.051065125727).abs() < 1e-6,
+        "{mobility}"
+    );
+    // The precursor m/z and isolation width stay as recorded.
+    assert_eq!(precursor.mz, 801.0751893022648f64 as f32);
+    assert_eq!(
+        precursor.isolation_window,
+        Some(Tolerance::Da(-5.661_29 / 2.0, 5.661_29 / 2.0))
+    );
+
+    for (id, mz, one_over_k0) in [
+        ("1", 279.09688704723237, 0.7808814345535183),
+        ("3", 279.0968870157316, 0.7957526314147614),
+    ] {
+        let peaks = spectrum(&spectra, 1, id);
+        let mobility = peaks.mobility.as_ref().unwrap();
+        assert!(
+            peaks
+                .mz
+                .iter()
+                .zip(mobility)
+                .any(|(&found, &im)| ppm(found, mz) < 0.1
+                    && (f64::from(im) - one_over_k0).abs() < 1e-6),
+            "frame {id} has no peak at {mz}, 1/K0 {one_over_k0}"
+        );
+    }
+}
+
+#[test]
+fn without_a_calibration_state_the_linear_mz_scale_is_unchanged() {
+    // The same run without calibration.sqlite: spectra as before, on the uncalibrated scale.
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let path = directory.path().to_str().unwrap();
+    let spectra = recalibrated(path, BrukerMobilityScale::Calibrated);
+    let reader = rawbridge::bruker::tdf::TdfReader::open(path).unwrap();
+    let linear = reader.linear_mz_scale().unwrap();
+    for id in ["4", "20"] {
+        for &mz in &spectrum(&spectra, 2, id).mz {
+            let tof = linear.tof_index(f64::from(mz)).round();
+            assert_eq!(linear.mz(tof) as f32, mz);
+        }
+    }
+}
+
+#[test]
+fn the_linear_mobility_scale_ignores_a_calibration_state_but_mz_uses_it() {
+    let path = fixture("recalibrated_dda.d");
+    let path = path.to_str().unwrap();
+    let calibrated = recalibrated(path, BrukerMobilityScale::Calibrated);
+    let linear = recalibrated(path, BrukerMobilityScale::Linear);
+    let scale = LinearMobilityScale::from_path(path).unwrap();
+    let (a, b) = (spectrum(&calibrated, 2, "4"), spectrum(&linear, 2, "4"));
+    assert_eq!(a.mz, b.mz);
+    assert_eq!(
+        b.precursors[0].inverse_ion_mobility,
+        Some(scale.one_over_k0(307) as f32)
+    );
 }

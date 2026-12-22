@@ -3221,6 +3221,7 @@ dependencies = [
  "log",
  "rawbridge",
  "rayon",
+ "sage-cloudpath",
  "sage-core",
  "schemars 1.2.2",
  "serde",

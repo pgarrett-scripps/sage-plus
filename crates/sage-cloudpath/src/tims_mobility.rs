@@ -18,7 +18,7 @@
 //! Bruker SDK to within floating-point rounding, including fractional scans
 //! and scans beyond both limits.
 
-use rawbridge::bruker::tdf::{MetadataDatabase, MetadataRow, SqlValue};
+use rawbridge::bruker::tdf::{MetadataDatabase, MetadataRow, SqlValue, TdfReader};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -357,6 +357,48 @@ impl MobilityCalibration {
             scans.insert(id as usize, (parent as usize, scan));
         }
         Ok(scans)
+    }
+}
+
+/// The 1/K0 calibration of a recalibrated run, from the calibration state of its
+/// `calibration.sqlite` that rawbridge selects as Bruker software does.
+///
+/// Like ProteoWizard, frames with the same `Frames.TimsCalibration` value all use the state's
+/// model for the first of them that has peaks.
+#[derive(Debug, Clone)]
+pub struct RecalibratedMobility {
+    models: HashMap<u64, rawbridge::bruker::tdf::MobilityModel>,
+}
+
+impl RecalibratedMobility {
+    pub fn new(reader: &TdfReader) -> Result<Self, rawbridge::bruker::tdf::Error> {
+        let mut first = HashMap::new();
+        for frame in reader.frames().filter(|frame| frame.peak_count > 0) {
+            if let Some(id) = frame.mobility_calibration_id {
+                first.entry(id).or_insert(frame.id);
+            }
+        }
+        let models = reader
+            .frames()
+            .map(|frame| {
+                let source = frame
+                    .mobility_calibration_id
+                    .and_then(|id| first.get(&id))
+                    .copied()
+                    .unwrap_or(frame.id);
+                Ok((frame.id, reader.mobility_model(source)?))
+            })
+            .collect::<Result<_, rawbridge::bruker::tdf::Error>>()?;
+        Ok(Self { models })
+    }
+
+    /// 1/K0 of a possibly fractional scan number of `frame`.
+    pub fn one_over_k0(&self, frame: u64, scan: f64) -> Result<f64, String> {
+        self.models
+            .get(&frame)
+            .ok_or_else(|| format!("unknown frame {frame}"))?
+            .one_over_k0(scan)
+            .map_err(|error| error.to_string())
     }
 }
 

@@ -28,6 +28,7 @@ use std::time::Instant;
 use rawbridge::bruker::tdf::{
     AcquisitionType, Frame, LinearMobilityScale, LinearMzScale, TdfReader,
 };
+use sage_cloudpath::tims_mobility::RecalibratedMobility;
 
 /// Guard against pathological frames (same cap as dnoise).
 const MAX_CENTROIDS: usize = 100_000;
@@ -39,20 +40,69 @@ pub fn is_tdf(path: &Path) -> bool {
     path.join("analysis.tdf").is_file()
 }
 
-struct Centroider {
-    mz: LinearMzScale,
-    im: LinearMobilityScale,
+/// Conversion of TOF indices to m/z and scans to 1/K0.
+enum Scales<'a> {
+    /// timsrust's uncalibrated scales, one pair for the whole run.
+    Linear {
+        mz: LinearMzScale,
+        im: LinearMobilityScale,
+    },
+    /// The calibration state of a recalibrated run (`calibration.sqlite`), per frame.
+    Recalibrated {
+        reader: &'a TdfReader,
+        im: RecalibratedMobility,
+    },
+}
+
+impl<'a> Scales<'a> {
+    fn new(reader: &'a TdfReader) -> anyhow::Result<Self> {
+        Ok(match reader.calibration_state() {
+            Some(_) => Self::Recalibrated {
+                reader,
+                im: RecalibratedMobility::new(reader).context("no ion mobility recalibration")?,
+            },
+            None => Self::Linear {
+                mz: reader.linear_mz_scale().context("no m/z scale")?,
+                im: reader
+                    .linear_mobility_scale()
+                    .context("no ion mobility scale")?,
+            },
+        })
+    }
+
+    fn one_over_k0(&self, frame: u64, scan: u32) -> Result<f32, String> {
+        Ok(match self {
+            Self::Linear { im, .. } => im.one_over_k0(f64::from(scan)) as f32,
+            Self::Recalibrated { im, .. } => im.one_over_k0(frame, f64::from(scan))? as f32,
+        })
+    }
+
+    /// m/z of `tof_indices` of `frame`.
+    fn mz(&self, frame: u64, tof_indices: impl Iterator<Item = u32>) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Linear { mz, .. } => Ok(tof_indices
+                .map(|tof| mz.mz(f64::from(tof)) as f32)
+                .collect()),
+            Self::Recalibrated { reader, .. } => {
+                let model = reader.mz_model(frame).map_err(|e| e.to_string())?;
+                tof_indices
+                    .map(|tof| model.mz(f64::from(tof)).map(|mz| mz as f32))
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+struct Centroider<'a> {
+    scales: Scales<'a>,
     ms1_filter: FilterParams,
     ms2_filter: FilterParams,
     halo: HaloParams,
     params: WatershedParams,
 }
 
-impl Centroider {
-    fn im_of(&self, scan: u32) -> f32 {
-        self.im.one_over_k0(f64::from(scan)) as f32
-    }
-
+impl Centroider<'_> {
     /// Watershed-centroid the scans `lo..hi` of `frame` into koth peaks
     /// (sorted by m/z, intensity corrected for the frame's accumulation time).
     fn centroid(
@@ -62,15 +112,15 @@ impl Centroider {
         lo: usize,
         hi: usize,
         ms2: bool,
-    ) -> Vec<koth_core::Peak> {
+    ) -> Result<Vec<koth_core::Peak>, String> {
         let offsets = &frame.scan_offsets;
         if offsets.len() < 2 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let n = offsets.len() - 1;
         let (lo, hi) = (lo.min(n), hi.min(n));
         if hi <= lo {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let (tofs, ints) = (&frame.tof_indices, &frame.intensities);
         // The slice in a local scan origin, so the filters cannot link across
@@ -110,18 +160,22 @@ impl Centroider {
             .map(|i| (flat.scan[i] + lo as u32, flat.tof[i], flat.intensity[i]))
             .collect();
         drop(flat);
-        let mut peaks: Vec<koth_core::Peak> =
-            watershed_centroid(&points, &self.params, MAX_CENTROIDS)
-                .into_iter()
-                .filter(|p| p.2 > 0)
-                .map(|(scan, tof, intensity)| koth_core::Peak {
-                    mz: self.mz.mz(f64::from(tof)) as f32,
+        let mut centroids = watershed_centroid(&points, &self.params, MAX_CENTROIDS);
+        centroids.retain(|p| p.2 > 0);
+        let mz = self.scales.mz(frame.id, centroids.iter().map(|p| p.1))?;
+        let mut peaks = centroids
+            .into_iter()
+            .zip(mz)
+            .map(|((scan, _, intensity), mz)| {
+                Ok(koth_core::Peak {
+                    mz,
                     intensity: intensity as f32 * factor,
-                    ion_mobility: self.im_of(scan),
+                    ion_mobility: self.scales.one_over_k0(frame.id, scan)?,
                 })
-                .collect();
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         peaks.sort_by(|a, b| a.mz.total_cmp(&b.mz));
-        peaks
+        Ok(peaks)
     }
 }
 
@@ -157,10 +211,7 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
     let reader =
         TdfReader::open(path).map_err(|e| anyhow!("{}: not a timsTOF .d: {e}", path.display()))?;
     let ctx = Centroider {
-        mz: reader.linear_mz_scale().context("no m/z scale")?,
-        im: reader
-            .linear_mobility_scale()
-            .context("no ion mobility scale")?,
+        scales: Scales::new(&reader)?,
         ms1_filter: FilterParams::default(),
         ms2_filter: MsmsFilterParams::default().as_filter_params(),
         halo: HaloParams::default(),
@@ -227,8 +278,12 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
         chunk
             .par_iter()
             .map(|&(index, rt, factor)| {
-                let peaks = match reader.read_frame(index) {
-                    Ok(frame) => ctx.centroid(&frame, factor, 0, usize::MAX, false),
+                let peaks = match reader
+                    .read_frame(index)
+                    .map_err(|e| e.to_string())
+                    .and_then(|frame| ctx.centroid(&frame, factor, 0, usize::MAX, false))
+                {
+                    Ok(peaks) => peaks,
                     Err(e) => {
                         fail(format!("MS1 frame {index}: {e}"));
                         Vec::new()
@@ -275,15 +330,20 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
         // [frame][box] centroids.
         let per_frame: Vec<Vec<Vec<koth_core::Peak>>> = frames
             .par_iter()
-            .map(|&(index, _, factor)| match reader.read_frame(index) {
-                Ok(frame) => boxes
-                    .iter()
-                    .map(|b| ctx.centroid(&frame, factor, b.scan_lo, b.scan_hi, true))
-                    .collect(),
-                Err(e) => {
+            .map(|&(index, _, factor)| {
+                let per_box = reader
+                    .read_frame(index)
+                    .map_err(|e| e.to_string())
+                    .and_then(|frame| {
+                        boxes
+                            .iter()
+                            .map(|b| ctx.centroid(&frame, factor, b.scan_lo, b.scan_hi, true))
+                            .collect::<Result<Vec<_>, _>>()
+                    });
+                per_box.unwrap_or_else(|e| {
                     fail(format!("MS2 frame {index}: {e}"));
                     boxes.iter().map(|_| Vec::new()).collect()
-                }
+                })
             })
             .collect();
         if let Some(e) = error.lock().unwrap().take() {
@@ -316,11 +376,14 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
                     &ms2_cfg,
                     &kcfg.file,
                 );
-                let (a, z) = (ctx.im_of(b.scan_lo as u32), ctx.im_of(b.scan_hi as u32));
-                Channel::from_hills(b.lower, b.upper, rts.clone(), hills)
-                    .with_im(a.min(z) as f64, a.max(z) as f64)
+                // A box is bounded in scans; its 1/K0 bounds are those of the group's first frame.
+                let im = |scan: usize| ctx.scales.one_over_k0(frames[0].0, scan as u32);
+                let (a, z) = (im(b.scan_lo)?, im(b.scan_hi)?);
+                Ok(Channel::from_hills(b.lower, b.upper, rts.clone(), hills)
+                    .with_im(a.min(z) as f64, a.max(z) as f64))
             })
-            .collect();
+            .collect::<Result<_, String>>()
+            .map_err(|e| anyhow!(e))?;
         windows.extend(channels);
     }
     log::info!(

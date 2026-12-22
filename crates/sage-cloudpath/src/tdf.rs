@@ -2,8 +2,9 @@ use crate::denoise::{BrukerDenoiseConfig, DenoiseError, Ms1Denoiser};
 use crate::tdf_spectra::{self, DiaSlice, Expansion, IsolationWindow};
 use crate::tims_mobility::{
     analysis_tdf, BrukerMobilityScale, LinearMobilityScale, MobilityCalibration,
+    RecalibratedMobility,
 };
-use rawbridge::bruker::tdf::{AcquisitionType, Frame, LinearMzScale};
+use rawbridge::bruker::tdf::{AcquisitionType, Frame, LinearMzScale, MzModel};
 use rayon::prelude::*;
 use sage_core::{
     mass::Tolerance,
@@ -136,6 +137,11 @@ enum MobilityScale {
         calibration: MobilityCalibration,
         precursors: HashMap<usize, (usize, f64)>,
     },
+    /// The calibration state of a recalibrated run (`calibration.sqlite`).
+    Recalibrated {
+        calibration: RecalibratedMobility,
+        precursors: HashMap<usize, (usize, f64)>,
+    },
     /// The scale of Beta 6 and earlier.
     Linear(LinearMobilityScale),
 }
@@ -143,9 +149,16 @@ enum MobilityScale {
 impl MobilityScale {
     fn new(
         path: &Path,
+        reader: &rawbridge::bruker::tdf::TdfReader,
         scale: BrukerMobilityScale,
-    ) -> Result<Self, crate::tims_mobility::MobilityCalibrationError> {
+    ) -> Result<Self, crate::Error> {
         Ok(match scale {
+            BrukerMobilityScale::Calibrated if reader.calibration_state().is_some() => {
+                Self::Recalibrated {
+                    calibration: RecalibratedMobility::new(reader)?,
+                    precursors: MobilityCalibration::dda_precursor_scans(path)?,
+                }
+            }
             BrukerMobilityScale::Calibrated => Self::Calibrated {
                 calibration: MobilityCalibration::from_path(path)?,
                 precursors: MobilityCalibration::dda_precursor_scans(path)?,
@@ -156,9 +169,10 @@ impl MobilityScale {
 
     /// Precursor 1/K0. DDA precursors convert the fractional average scan with
     /// their parent frame's model; DIA window centers use the run's dominant model.
+    /// A calibration state converts DIA window centers with their own frame's model.
     /// `scan` is the truncated scan timsrust reported.
-    fn precursor(&self, index: usize, frame: usize, scan: u32) -> f32 {
-        match self {
+    fn precursor(&self, index: usize, frame: usize, scan: u32) -> Result<f32, String> {
+        Ok(match self {
             Self::Linear(linear) => linear.one_over_k0(scan) as f32,
             Self::Calibrated {
                 calibration,
@@ -169,6 +183,84 @@ impl MobilityScale {
                 }
                 _ => calibration.dominant().one_over_k0(f64::from(scan)) as f32,
             },
+            Self::Recalibrated {
+                calibration,
+                precursors,
+            } => {
+                let scan = match precursors.get(&index) {
+                    Some(&(parent, scan)) if parent == frame => scan,
+                    _ => f64::from(scan),
+                };
+                calibration.one_over_k0(frame as u64, scan)? as f32
+            }
+        })
+    }
+}
+
+/// TOF index to m/z conversion for one acquisition.
+enum MzScale<'a> {
+    /// timsrust's uncalibrated scale, one for the whole run.
+    Linear(LinearMzScale),
+    /// The calibration state of a recalibrated run (`calibration.sqlite`), one model per frame.
+    Recalibrated(&'a rawbridge::bruker::tdf::TdfReader),
+}
+
+/// [`MzScale`] for the peaks of one frame.
+enum FrameMzScale {
+    Linear(LinearMzScale),
+    Recalibrated(MzModel),
+}
+
+impl<'a> MzScale<'a> {
+    fn new(reader: &'a rawbridge::bruker::tdf::TdfReader) -> Result<Self, crate::Error> {
+        Ok(match reader.calibration_state() {
+            Some(_) => Self::Recalibrated(reader),
+            None => Self::Linear(reader.linear_mz_scale()?),
+        })
+    }
+
+    fn frame(&self, id: u64) -> Result<FrameMzScale, String> {
+        Ok(match self {
+            Self::Linear(scale) => FrameMzScale::Linear(*scale),
+            Self::Recalibrated(reader) => {
+                FrameMzScale::Recalibrated(reader.mz_model(id).map_err(|e| e.to_string())?)
+            }
+        })
+    }
+
+    /// m/z of the peaks of one spectrum, whose TOF indices were summed over `frames`. With a
+    /// calibration state each peak gets the mean of the m/z values its frames give that index.
+    /// Consecutive frames differ by far less than one TOF bin.
+    fn spectrum(&self, frames: &[u64], tof_indices: &[u32]) -> Result<Vec<f32>, String> {
+        if let Self::Linear(scale) = self {
+            return Ok(tof_indices
+                .iter()
+                .map(|&tof| scale.mz(f64::from(tof)) as f32)
+                .collect());
+        }
+        let models = frames
+            .iter()
+            .map(|&id| self.frame(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        tof_indices
+            .iter()
+            .map(|&tof| {
+                let sum: f64 = models.iter().map(|model| model.mz(tof)).sum();
+                let mz = (sum / models.len() as f64) as f32;
+                mz.is_finite()
+                    .then_some(mz)
+                    .ok_or_else(|| format!("TOF index {tof} is outside the m/z recalibration"))
+            })
+            .collect()
+    }
+}
+
+impl FrameMzScale {
+    /// NaN for a TOF index outside the calibration's domain.
+    fn mz(&self, tof: u32) -> f64 {
+        match self {
+            Self::Linear(scale) => scale.mz(f64::from(tof)),
+            Self::Recalibrated(model) => model.mz(f64::from(tof)).unwrap_or(f64::NAN),
         }
     }
 }
@@ -271,8 +363,23 @@ impl TdfReader {
         };
         let directory = tdf.parent().expect("analysis.tdf lives in a .d directory");
         let reader = rawbridge::bruker::tdf::TdfReader::open(directory)?;
-        let scale = MobilityScale::new(path, config.ion_mobility_scale)?;
-        let mz_scale = reader.linear_mz_scale()?;
+        if let Some(state) = reader.calibration_state() {
+            log::info!(
+                "{}: applying calibration state {} of calibration.sqlite, written by {}",
+                path.display(),
+                state.id(),
+                state.source()
+            );
+            if config.ion_mobility_scale == BrukerMobilityScale::Linear {
+                log::warn!(
+                    "{}: `bruker_config.ion_mobility_scale` is \"linear\", so ion mobilities \
+                     ignore the recalibration of this run; only m/z values use it",
+                    path.display()
+                );
+            }
+        }
+        let scale = MobilityScale::new(path, &reader, config.ion_mobility_scale)?;
+        let mz_scale = MzScale::new(&reader)?;
         let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
             AcquisitionType::DdaPasef => {
                 self.read_dda_spectra(path, file_id, &reader, &mz_scale, &scale, config.ms2)?
@@ -311,7 +418,7 @@ impl TdfReader {
         path: &Path,
         file_id: usize,
         reader: &rawbridge::bruker::tdf::TdfReader,
-        mz_scale: &LinearMzScale,
+        mz_scale: &MzScale,
         config: BrukerMS1CentoidingConfig,
         denoise: BrukerDenoiseConfig,
         scale: &MobilityScale,
@@ -338,8 +445,13 @@ impl TdfReader {
             .par_iter()
             .map_init(
                 || PeakBuffer::with_capacity(2 * MAX_PEAKS),
-                |buffer, &(id, rt, num_scans)| match reader.read_frame(id) {
-                    Ok(frame) => {
+                |buffer, &(id, rt, num_scans)| match reader
+                    .read_frame(id)
+                    .map_err(|e| e.to_string())
+                    .and_then(|frame| Ok((frame, mz_scale.frame(id)?)))
+                {
+                    Ok((frame, frame_mz)) => {
+                        let tof_to_mz = |tof| frame_mz.mz(tof) as f32;
                         buffer.clear();
                         let survivors = match &denoiser {
                             Some(denoiser) => {
@@ -364,7 +476,25 @@ impl TdfReader {
                                     &frame,
                                     survivors,
                                     |scan| model.one_over_k0(scan as f64) as f32,
-                                    mz_scale,
+                                    tof_to_mz,
+                                )
+                            }
+                            MobilityScale::Recalibrated { calibration, .. } => {
+                                let mobility = (0..frame.scan_count())
+                                    .map(|scan| calibration.one_over_k0(id, scan as f64))
+                                    .collect::<Result<Vec<f64>, _>>();
+                                let mobility = match mobility {
+                                    Ok(mobility) => mobility,
+                                    Err(why) => {
+                                        dropped.drop_spectrum(format!("frame {id}: {why}"));
+                                        return Ok(None);
+                                    }
+                                };
+                                buffer.load(
+                                    &frame,
+                                    survivors,
+                                    |scan| mobility[scan] as f32,
+                                    tof_to_mz,
                                 )
                             }
                             MobilityScale::Linear(linear) => buffer.load(
@@ -375,7 +505,7 @@ impl TdfReader {
                                         u32::try_from(scan).expect("scan index exceeds u32 range");
                                     linear.one_over_k0(scan) as f32
                                 },
-                                mz_scale,
+                                tof_to_mz,
                             ),
                         }
 
@@ -441,7 +571,7 @@ impl TdfReader {
         path: &Path,
         file_id: usize,
         reader: &rawbridge::bruker::tdf::TdfReader,
-        mz_scale: &LinearMzScale,
+        mz_scale: &MzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,
     ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
@@ -475,6 +605,7 @@ impl TdfReader {
                         .retention_time_seconds;
                     let mut tofs = Vec::new();
                     let mut intensities = Vec::new();
+                    let mut frames = Vec::new();
                     let mut last = &rows[indices[0]];
                     for &index in indices {
                         let row = &rows[index];
@@ -488,6 +619,7 @@ impl TdfReader {
                             row.scan_num_begin as usize,
                             row.scan_num_end as usize,
                         )?;
+                        frames.push(row.frame);
                         tofs.extend_from_slice(t);
                         intensities.extend(i.iter().map(|&x| u64::from(x)));
                     }
@@ -498,7 +630,8 @@ impl TdfReader {
                         processing.centroiding_window,
                     );
                     let scan = scan as u32;
-                    let inverse_ion_mobility = scale.precursor(*id as usize, parent as usize, scan);
+                    let inverse_ion_mobility =
+                        scale.precursor(*id as usize, parent as usize, scan)?;
                     let precursor = Precursor {
                         mz: dda_precursor_mz(precursor.monoisotopic_mz, last.isolation_mz) as f32,
                         charge: crate::known_charge(precursor.charge),
@@ -518,9 +651,8 @@ impl TdfReader {
                         precursor,
                         rt,
                         window,
-                        &tofs,
+                        mz_scale.spectrum(&frames, &tofs)?,
                         &intensities,
-                        mz_scale,
                     ))
                 })();
                 spectrum.map_err(|why| dropped.drop_spectrum(why)).ok()
@@ -547,7 +679,7 @@ impl TdfReader {
         path: &Path,
         file_id: usize,
         reader: &rawbridge::bruker::tdf::TdfReader,
-        mz_scale: &LinearMzScale,
+        mz_scale: &MzScale,
         scale: &MobilityScale,
         ms2: BrukerSpectrumConfig,
     ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
@@ -607,7 +739,7 @@ impl TdfReader {
                                 index,
                                 slice.frame as usize,
                                 scan,
-                            )),
+                            )?),
                             ..Precursor::default()
                         };
                         let window = IsolationWindow::from_center(
@@ -621,9 +753,8 @@ impl TdfReader {
                             precursor,
                             rt,
                             window,
-                            &tofs,
+                            mz_scale.spectrum(&[slice.frame], &tofs)?,
                             &intensities,
-                            mz_scale,
                         ))
                     })();
                     spectrum.map_err(|why| dropped.drop_spectrum(why)).ok()
@@ -646,9 +777,8 @@ impl TdfReader {
         mut precursor: Precursor,
         rt_seconds: f64,
         window: IsolationWindow,
-        tof_indices: &[u32],
+        mz: Vec<f32>,
         intensities: &[u64],
-        mz_scale: &LinearMzScale,
     ) -> RawSpectrum {
         let isolation_width = window.width();
         precursor.isolation_window = Some(Tolerance::Da(
@@ -662,10 +792,7 @@ impl TdfReader {
             scan_start_time: rt_seconds as f32 / 60.0,
             ion_injection_time: rt_seconds as f32,
             total_ion_current: 0.0,
-            mz: tof_indices
-                .iter()
-                .map(|&tof| mz_scale.mz(f64::from(tof)) as f32)
-                .collect(),
+            mz,
             ms_level: 2,
             id,
             // timsrust reported f64 intensities; keep its double rounding.
@@ -738,15 +865,12 @@ impl PeakBuffer {
         &mut self,
         frame: &Frame,
         scan_to_im: impl Fn(usize) -> f32,
-        mz_scale: &LinearMzScale,
+        tof_to_mz: impl Fn(u32) -> f32,
     ) {
         let expect_len = frame.tof_indices.len();
         self.expand_to_capacity(expect_len);
 
-        let mz_iter = frame
-            .tof_indices
-            .iter()
-            .map(|&index| mz_scale.mz(f64::from(index)) as f32);
+        let mz_iter = frame.tof_indices.iter().map(|&index| tof_to_mz(index));
         let intensities_iter = frame.intensities.iter().map(|&value| value as f32);
         let imss_iter = Self::expand_mobility_iter(&frame.scan_offsets, &scan_to_im);
 
@@ -765,11 +889,11 @@ impl PeakBuffer {
         frame: &Frame,
         survivors: Option<&[(u32, u32, u32)]>,
         scan_to_im: impl Fn(usize) -> f32,
-        mz_scale: &LinearMzScale,
+        tof_to_mz: impl Fn(u32) -> f32,
     ) {
         match survivors {
-            Some(survivors) => self.with_survivors(survivors, scan_to_im, mz_scale),
-            None => self.with_frame(frame, scan_to_im, mz_scale),
+            Some(survivors) => self.with_survivors(survivors, scan_to_im, tof_to_mz),
+            None => self.with_frame(frame, scan_to_im, tof_to_mz),
         }
     }
 
@@ -778,7 +902,7 @@ impl PeakBuffer {
         &mut self,
         survivors: &[(u32, u32, u32)],
         scan_to_im: impl Fn(usize) -> f32,
-        mz_scale: &LinearMzScale,
+        tof_to_mz: impl Fn(u32) -> f32,
     ) {
         self.expand_to_capacity(survivors.len());
         let mut current = None;
@@ -789,7 +913,7 @@ impl PeakBuffer {
                 im = scan_to_im(scan as usize);
             }
             self.peaks.push(ImsPeak {
-                mz: mz_scale.mz(f64::from(tof)) as f32,
+                mz: tof_to_mz(tof),
                 intensity: intensity as f32,
                 im,
             });
