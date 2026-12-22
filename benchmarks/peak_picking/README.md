@@ -139,3 +139,21 @@ before `gaussian` was run on held-out data.
 
 `local_maximum` was converted by rawbridge 70d4c9b8. On 200 consecutive MS2 spectra of one file from
 each dataset, 5555c46e writes the same local maximum peaks.
+
+## Held-out results and decision (2026-12-21)
+
+`gaussian snr=0 valley=1 intensity=apex`, run once per dataset at the protocol in bf5f70a, against
+`local_maximum`. Intervals are 95%.
+
+| Dataset | PSMs | Difference | Peptides | Difference | Peaks per spectrum | Fragment error MAD (ppm) |
+|---|---|---|---|---|---|---|
+| `qe_hek293` | 20,939 | +102 (+43 to +164) | 11,331 | +42 (+1 to +56) | 186 | 1.3 |
+| `xevo_serum` | 1,720 | -11 (-26 to +27) | 437 | -7 (-11 to +6) | 16,349 | 3.5 |
+
+**Not adopted.** Condition 2 holds on `qe_hek293`. Condition 1 fails on `xevo_serum`, where both
+counts are lower. Both Waters intervals include zero, so this is not evidence that the picker is
+worse there; the rule asks for no lower count, and it was written before the result.
+
+On `qe_hek293` the picker matches the stored centroids (20,933 PSMs, 11,332 peptides, 186 peaks per
+spectrum), so it offers no gain where those can be read. These two datasets have now been seen: a
+retuned picker, or a rule limited to one instrument type, needs new held-out data.
