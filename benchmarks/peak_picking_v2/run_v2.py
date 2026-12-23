@@ -221,6 +221,13 @@ def main() -> None:
         tolerances["fixed"] = args.fragment_ppm
     elif args.precursor_pass:
         passes = (("search_first", data["fragment_ppm"]),)
+    elif data["role"] != "tuning":
+        # held-out and report-only data: the arm's tolerance tuned on its family's tuning data
+        tuned = protocol.get("fragment_tolerance_tuned", {}).get(data["family"], {})
+        if args.arm not in tuned:
+            parser.error(f"arm {args.arm} has no tuned fragment tolerance for {data['family']}")
+        passes = (("search_first", data["fragment_ppm"]), ("search", float(tuned[args.arm])))
+        tolerances["tuned"] = tuned[args.arm]
     else:
         passes = (("search_first", data["fragment_ppm"]), ("search", None))
     for search, ppm in passes:

@@ -158,3 +158,31 @@ Negative results are reported in the same form as positive ones.
   of function 1 scan 1 off the m/z grid; a reader gap, fix planned for rawbridge 0.1.1). The Waters
   family stays undecided until that fix; no other Waters set replaces it, and the other families go on
   without waiting. No new picker had run on it.
+- 2026-12-22: the second-pass fragment tolerance rule is replaced, after tuning results had been seen
+  and before any held-out result. The MAD rule penalised accurate arms: on `qe_tuning` stored centroids
+  got 8 ppm and lost 568 PSMs against 20 ppm (lead's check, agent-teams
+  `audits/picker-v2-tolerance-rule-2026-12-22.md`). New rule: per arm and family, the tolerance with
+  the most PSMs on the family's tuning data from one grid for all arms (Orbitrap 5, 8, 10, 15, 20,
+  30 ppm; TOF 10, 15, 20, 30, 40, 50 ppm), fixed in `fragment_tolerance_tuned` and used unchanged on
+  held-out data. The dataset's common first-pass tolerance is searched as well and reported, and an
+  adoption must hold in both. Tuned values and the tuning PSMs (tuned tolerance / common first pass):
+
+  | Family | Arm | Tolerance | PSMs tuned | PSMs at first pass |
+  |---|---|---|---|---|
+  | Orbitrap | local_maximum | 20 | 65,548 | 65,548 (20) |
+  | Orbitrap | stored_centroids | 15 | 66,110 | 66,054 |
+  | Orbitrap | gaussian_1aee267 | 15 | 66,118 | 66,070 |
+  | Orbitrap | segment 0.5/0/3 | 15 | 66,139 | 66,066 |
+  | SCIEX TOF | local_maximum | 20 | 79,346 | 76,107 (50) |
+  | SCIEX TOF | gaussian_1aee267 | 20 | 79,494 | 76,118 |
+  | SCIEX TOF | segment 0.5/0/1 | 20 | 79,476 | 76,146 |
+  | Waters TOF | local_maximum | 15 | 1,762 | 1,665 (50) |
+  | Waters TOF | gaussian_1aee267 | 20 | 1,759 | 1,675 |
+  | Waters TOF | segment 1/2/1 | 20 | 1,779 | 1,682 |
+
+  `segment` and round 1's `gaussian` are level within noise on Orbitrap (the same three-point Gaussian
+  at under 6 samples per FWHM) and on SCIEX TOF. On Waters TOF `segment` has a lower fragment MAD
+  (3.02 against 3.54 ppm at the first pass) and fewer peaks (9,455 against 23,302 per MS2 spectrum).
+  The `segment` settings were selected under the old rule's second pass; at the common first pass the
+  Waters choice would have been merge 1, snr 0, minSamples 3 (1,691 against 1,682 PSMs, within one
+  bootstrap SE). The selection stands as committed in c3b818a.

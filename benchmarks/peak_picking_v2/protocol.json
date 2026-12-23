@@ -23,9 +23,34 @@
     "added_to": "every search"
   },
   "fragment_tolerance_rule": {
-    "first_pass": "dataset fragment_ppm",
-    "second_pass": "max(5, ceil(4 * 1.4826 * MAD of matched fragment errors of 1% FDR PSMs in the first pass)), capped at fragment_ppm",
-    "report": "both passes; the adoption rule uses the second"
+    "rule": "per arm and family: the fragment tolerance with the most target PSMs at 1% FDR on the family's tuning data, from one grid the same for every arm; then fixed and used unchanged on held-out data. The dataset's common first-pass tolerance is also searched and reported; an adoption must hold in both.",
+    "grids": {
+      "orbitrap": [
+        5,
+        8,
+        10,
+        15,
+        20,
+        30
+      ],
+      "sciex_tof": [
+        10,
+        15,
+        20,
+        30,
+        40,
+        50
+      ],
+      "waters_tof": [
+        10,
+        15,
+        20,
+        30,
+        40,
+        50
+      ]
+    },
+    "replaces": "max(5, ceil(4 x 1.4826 x MAD)) from the first pass (biased against accurate arms; lead, 2026-12-22)"
   },
   "comparators": {
     "sciex_tof": [
@@ -191,6 +216,24 @@
     "annotate_matches": true,
     "quant": {
       "lfq": false
+    }
+  },
+  "fragment_tolerance_tuned": {
+    "orbitrap": {
+      "local_maximum": 20,
+      "stored_centroids": 15,
+      "gaussian_1aee267": 15,
+      "segment_merge0.5_snr0_minSamples3": 15
+    },
+    "sciex_tof": {
+      "local_maximum": 20,
+      "gaussian_1aee267": 20,
+      "segment_merge0.5_snr0_minSamples1": 20
+    },
+    "waters_tof": {
+      "local_maximum": 15,
+      "gaussian_1aee267": 20,
+      "segment_merge1_snr2_minSamples1": 20
     }
   }
 }
