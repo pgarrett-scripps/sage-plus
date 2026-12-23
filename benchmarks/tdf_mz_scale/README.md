@@ -18,8 +18,8 @@ Two runs prompted this test and do not count: Ultra 2 `LFQ_Ultra2_PASEF_5min_50n
 Chosen by instrument, sample and acquisition software, not by results. None has a recalibration
 (`calibration.sqlite`).
 
-- Identification, ddaPASEF: ten runs, two each of timsTOF Pro, Pro 2, SCP and HT, and one each of
-  Ultra and Ultra 2 (`runs.json`).
+- Identification, ddaPASEF: eleven runs, three of timsTOF Pro 2, two each of Pro, SCP and HT, and one
+  each of Ultra and Ultra 2 (`runs.json`).
 - Identification, diaPASEF: one Ultra 2 and one Pro 2 run, one spectrum per isolation window
   (`wide_window`). Pseudo-spectrum mode reads m/z by itself, does not have this setting and is not tested.
 - Quantification, match-between-runs on:
@@ -28,18 +28,27 @@ Chosen by instrument, sample and acquisition software, not by results. None has 
   - `lfq_pro2`: PXD036134, 50 ng HeLa with 15.625 ng (A) or 18.75 ng (B) yeast, two replicates each.
     log2(B/A) is 0 and +0.263.
 
-Public files to download: PXD036134 588, 595 and 590 (4.5 GB). The rest are local.
+`pro2_hela_yeast`, `pro2_dia_hela_yeast` and `lfq_pro2` come from the same laboratory and series
+(PXD036134) as the Pro 2 run that prompted the test. For Pro 2 only `pro2_hela_coli` and
+`pro2_neurons` are independent of it, and the Pro 2 results are reported with that note.
+
+Public files to download: PXD036134 588, 595 and 590 (4.5 GB) and PXD084081 (0.7 GB). The rest are
+local.
 
 ## Searches
 
 Trypsin, two missed cleavages, length 7 to 30, C +57.0215 fixed, M +15.9949 variable, precursor
 ±20 ppm. The FASTA is human, yeast and E. coli for the mixtures and human with contaminants for the
-other runs. Fragment windows of 20, 15 and 10 ppm for both scales on the twelve identification runs.
+other runs. Fragment windows of 20, 15 and 10 ppm for both scales on the thirteen identification runs.
 Quantification at 20 ppm.
 
 ## Measures
 
 - PSMs: rank 1 targets, `spectrum_q` <= 0.01. Peptides are reported and do not decide.
+- The 95% interval of the PSM difference comes from 1000 bootstrap samples of MS2 spectra (seed
+  20261222), paired between scales, with the 1% threshold re-estimated in each sample. It covers
+  sampling of spectra, not differences between LC-MS runs. Spectra without a PSM on either scale are
+  left out of the sampling; they change no count.
 - Quantification uses `lfq.parquet` target precursors with `q_value` <= 0.01 whose proteins are all
   of one species. For the ratio and CV measures only precursors quantified in every file on both
   scales count, so both are judged on the same precursors. Intensities are normalized per file to the
@@ -55,7 +64,8 @@ Quantification at 20 ppm.
 
 `calibrated` is proposed as the default only if all of these hold:
 
-1. PSMs fall by more than 0.5% on no identification run at any of the three windows.
+1. No identification run has a loss at any of the three windows. A loss is a fall of more than 2%, or
+   a fall of more than 0.5% whose 95% interval lies entirely below zero.
 2. The geometric mean over the identification runs of PSMs(calibrated) / PSMs(linear) is above 1 at
    each of the three windows.
 3. On both quantification sets, ratio error and CV are each at most 1.02 times the linear value. The
@@ -68,7 +78,14 @@ because 0.5% of it is within a few dozen PSMs. If that removes every run of a mo
 by the next run of that model in `runs.json` (`spare`). A search that fails on the calibrated scale
 counts against the rule.
 
-Limits known in advance: one LC-MS run per row, so a change near 0.5% is not separated from chance;
+Limits known in advance: one LC-MS run per row;
 the quantification and dia inputs come from two models; timsTOF fleX is not
 covered. A file whose calibration model the reader does not support is refused with `calibrated`, so a
 new default would also need a decision on what to do with such files.
+
+## Changes to the plan
+
+- 2026-12-22, before any run: a loss under 2% counts only if its 95% interval is below zero, because
+  39 comparisons at a fixed 0.5% would fail by chance; the note on the PXD036134 runs; `pro2_neurons`
+  added as a second independent Pro 2 run (chosen from the PRIDE listing by instrument, sample and
+  size).
