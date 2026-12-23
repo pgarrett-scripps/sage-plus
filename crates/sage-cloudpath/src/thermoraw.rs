@@ -199,6 +199,7 @@ impl ThermoRawReader {
             spectrum_ref: value.spectrum_ref.clone(),
             isolation_window,
             isolation_target: target.map(|mz| mz as f32),
+            no_selected_ion: value.selected_mz.is_none(),
             ..Default::default()
         })
     }
@@ -219,7 +220,8 @@ pub(crate) fn plausible_precursor_mz(mz: f64) -> bool {
 
 /// The selected m/z, or else the isolation target, when it is plausible.
 /// rawbridge's `selected_mz` is the reader's selected m/z, or the isolation
-/// target when the reader has none.
+/// target when the reader has none. It is `None` for all-ion fragmentation:
+/// the target then only places the isolation window (`no_selected_ion`).
 fn plausible_mz(precursor: &rawbridge::Precursor) -> Option<f64> {
     [precursor.selected_mz, precursor.isolation_target_mz]
         .into_iter()

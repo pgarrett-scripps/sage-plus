@@ -127,7 +127,9 @@ impl SpectrumIndexBuilder {
     pub fn add(&mut self, spectra: &[ProcessedSpectrum]) {
         let local = spectra
             .par_iter()
-            .filter(|spectrum| spectrum.is_searchable(self.settings.min_peaks))
+            .filter(|spectrum| {
+                spectrum.is_searchable_in(self.settings.min_peaks, self.settings.wide_window)
+            })
             .map(|spectrum| self.local_spectrum(spectrum))
             .collect::<Vec<_>>();
 

@@ -190,6 +190,7 @@ pub fn read_minitdf(
             inverse_ion_mobility: row.one_over_k0.map(|value| value as f32),
             isolation_window: Some(Tolerance::Da(-half, half)),
             isolation_target: None,
+            no_selected_ion: false,
         };
         spectra.push(ms2_spectrum(
             file_id,

@@ -1396,7 +1396,7 @@ Retention-time alignment and prediction are separate features. Alignment runs wh
   `precursor_charge` instead (default: false). Without it, an annotated charge is used and `precursor_charge` applies only to scans that have none.
 - **write_report**: Boolean. Write the interactive HTML report `results.sage.report.html` next to the other outputs (default: false). The report
   summarizes identifications, score distributions and the fitted models at 1% q-value.
-- **wide_window**: Boolean. Ignore `precursor_tol` and search spectra in wide-window/dynamic precursor tolerance mode (default: false).
+- **wide_window**: Boolean. Ignore `precursor_tol` and search spectra in wide-window/dynamic precursor tolerance mode (default: false). All-ion MS2 spectra of vendor files (Waters MSe, Agilent All Ions, Thermo AIF), which have an isolation window and no selected ion, are searched only with this on; otherwise they are left out with a warning.
 - **dia**: Object. Opt-in DIA pseudo-spectrum search (default: off). See [DIA pseudo-spectrum search](#dia-pseudo-spectrum-search).
 - **predict_rt**: Boolean. Use retention time prediction model as a feature for LDA (default: true).
 - **diagnostic_ions**: Boolean or list. Search raw MS2 spectra for diagnostic ions and write `diagnostic_ions.tsv` (default: false). `true` uses the built-in ions below; a list of `{name, mz, tolerance}` objects replaces them. `tolerance` takes the same form as `fragment_tol` and defaults to `{"ppm": [-20, 20]}`. See [Diagnostic ions](#diagnostic-ions-diagnostic_ionstsv).

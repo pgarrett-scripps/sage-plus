@@ -105,10 +105,31 @@ fn a_precursor_without_mz_is_dropped_unless_it_links_an_ms3_scan() {
         spectrum.precursors[0].spectrum_ref.as_deref(),
         Some("scan=6")
     );
-    // The isolation target stands in for a missing selected m/z.
-    let target = convert(ms2(precursor(|p| p.isolation_target_mz = Some(640.0))), 0);
-    assert_eq!(target.precursors[0].mz, 640.0);
-    assert_eq!(target.precursors[0].charge, None);
+}
+
+/// All-ion fragmentation (Waters MSe, Agilent All Ions): rawbridge gives the window and no selected
+/// m/z. Sage keeps the window and marks its middle as no selected ion.
+#[test]
+fn a_missing_selected_mz_marks_the_precursor_and_keeps_the_window() {
+    let window = |selected| {
+        convert(
+            ms2(precursor(|p| {
+                p.selected_mz = selected;
+                p.isolation_target_mz = Some(640.0);
+                p.isolation_lower_offset = Some(590.0);
+                p.isolation_upper_offset = Some(590.0);
+            })),
+            0,
+        )
+        .precursors[0]
+            .clone()
+    };
+    let all_ion = window(None);
+    assert!(all_ion.no_selected_ion);
+    assert_eq!(all_ion.mz, 640.0);
+    assert_eq!(all_ion.isolation_window, Some(Tolerance::Da(-590.0, 590.0)));
+    assert_eq!(all_ion.charge, None);
+    assert!(!window(Some(640.0)).no_selected_ion);
 }
 
 #[test]

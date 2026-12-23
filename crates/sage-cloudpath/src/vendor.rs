@@ -253,6 +253,8 @@ pub(crate) fn convert(spectrum: rawbridge::Spectrum, file_id: usize) -> RawSpect
 
 /// A precursor as Sage's mzML reader takes it: the selected m/z, else the
 /// isolation target; the isolation window relative to the selected m/z.
+/// Without a selected m/z (all-ion fragmentation) the target only places the
+/// window, and the precursor says so (`no_selected_ion`).
 /// A precursor without an m/z is dropped, except the link an MS3 scan keeps
 /// to its MS2 scan.
 fn precursor(
@@ -288,6 +290,7 @@ fn precursor(
         isolation_window,
         inverse_ion_mobility: mobility,
         isolation_target: target,
+        no_selected_ion: p.selected_mz.is_none(),
     })
 }
 

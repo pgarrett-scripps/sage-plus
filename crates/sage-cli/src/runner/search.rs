@@ -57,30 +57,49 @@ pub(super) fn widen_for_recalibration(tolerance: Tolerance) -> Tolerance {
 /// precursor information is searched, finds nothing, and until now said
 /// nothing about why. A file with a precursor on every MS2 scan produces no
 /// message. File order keeps two runs of the same input logging the same lines.
+///
+/// All-ion MS2 scans, which record a window and no selected ion, get their own
+/// message, unless the search is a `wide_window` one, which searches them.
 pub(super) fn ms2_without_precursor_warnings(
     spectra: &[ProcessedSpectrum],
     min_peaks: usize,
+    wide_window: bool,
     file_name: impl Fn(usize) -> String,
 ) -> Vec<String> {
-    let mut counts: HashMap<usize, usize> = HashMap::new();
+    let mut counts: HashMap<(usize, bool), usize> = HashMap::new();
     for spectrum in spectra.iter().filter(|spectrum| {
-        spectrum.level == 2 && spectrum.precursors.is_empty() && spectrum.masses.len() >= min_peaks
+        spectrum.level == 2
+            && spectrum.masses.len() >= min_peaks
+            && !spectrum.is_searchable_in(min_peaks, wide_window)
     }) {
-        *counts.entry(spectrum.file_id).or_default() += 1;
+        // What is left has either no precursor or one without a selected ion.
+        *counts
+            .entry((spectrum.file_id, !spectrum.precursors.is_empty()))
+            .or_default() += 1;
     }
     let mut counts = counts.into_iter().collect::<Vec<_>>();
     counts.sort_unstable();
     counts
         .into_iter()
-        .map(|(file_id, count)| match count {
-            1 => format!(
-                "{}: 1 MS2 scan was not searched because no precursor was recorded for it",
+        .map(|((file_id, all_ion), count)| {
+            let (scans, them) = match count {
+                1 => ("scan was", "it"),
+                _ => ("scans were", "them"),
+            };
+            let reason = if all_ion && wide_window {
+                format!("neither a precursor ion nor an isolation window was recorded for {them}")
+            } else if all_ion {
+                format!(
+                    "no precursor ion was selected for {them} (all-ion fragmentation); \
+                     `wide_window` searches such scans by their isolation window"
+                )
+            } else {
+                format!("no precursor was recorded for {them}")
+            };
+            format!(
+                "{}: {count} MS2 {scans} not searched because {reason}",
                 file_name(file_id)
-            ),
-            count => format!(
-                "{}: {count} MS2 scans were not searched because no precursor was recorded for them",
-                file_name(file_id)
-            ),
+            )
         })
         .collect()
 }
@@ -156,7 +175,8 @@ impl Runner {
             let candidates = spectra
                 .iter()
                 .filter(|spectrum| {
-                    spectrum.file_id == file_id && spectrum.is_searchable(self.parameters.min_peaks)
+                    spectrum.file_id == file_id
+                        && spectrum.is_searchable_in(self.parameters.min_peaks, false)
                 })
                 .collect::<Vec<_>>();
             let searchable = candidates.len();
@@ -525,8 +545,11 @@ impl Runner {
         msn_spectra: &[ProcessedSpectrum],
     ) -> (Vec<Feature>, HashMap<usize, usize>) {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        for warning in
-            ms2_without_precursor_warnings(msn_spectra, self.parameters.min_peaks, |file_id| {
+        for warning in ms2_without_precursor_warnings(
+            msn_spectra,
+            self.parameters.min_peaks,
+            self.parameters.wide_window,
+            |file_id| {
                 self.parameters
                     .mzml_paths
                     .get(file_id)
@@ -536,8 +559,8 @@ impl Runner {
                             .to_string()
                     })
                     .unwrap_or_else(|| format!("file {file_id}"))
-            })
-        {
+            },
+        ) {
             log::warn!("{warning}");
         }
         let counter = AtomicUsize::new(0);
@@ -549,7 +572,8 @@ impl Runner {
             .par_iter()
             .zip(occurrences.par_iter())
             .filter(|(spec, _)| {
-                !self.cancellation.is_cancelled() && spec.is_searchable(self.parameters.min_peaks)
+                !self.cancellation.is_cancelled()
+                    && spec.is_searchable_in(self.parameters.min_peaks, self.parameters.wide_window)
             })
             .map(|x| {
                 let prev = counter.fetch_add(1, Ordering::Relaxed);

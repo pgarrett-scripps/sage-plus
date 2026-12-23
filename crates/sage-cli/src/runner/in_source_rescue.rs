@@ -332,7 +332,7 @@ impl Runner {
                 spectrum.ms_level == 2 && !identified.contains(&(spectrum.id.as_str(), *occurrence))
             })
             .map(|(spectrum, occurrence)| (processor.process(spectrum), occurrence))
-            .filter(|(spectrum, _)| spectrum.is_searchable(self.parameters.min_peaks))
+            .filter(|(spectrum, _)| spectrum.is_searchable_in(self.parameters.min_peaks, false))
             .collect::<Vec<_>>();
         // A scan without a precursor charge would be searched at every
         // charge, which reads a parent's own spectrum at a fraction of its

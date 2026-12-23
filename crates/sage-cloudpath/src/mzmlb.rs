@@ -173,6 +173,7 @@ impl MzMLbReader {
                             isolation_window: isolation_window(ion.mz as f32),
                             inverse_ion_mobility: inverse_reduced_mobility(ion).or(scan_mobility),
                             isolation_target: (window.target > 0.0).then_some(window.target),
+                            no_selected_ion: false,
                         })
                         .collect::<Vec<_>>();
                     // An SPS-MS3 scan may name its MS2 scan without an m/z;

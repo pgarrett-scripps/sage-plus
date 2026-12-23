@@ -121,6 +121,11 @@ pub struct Precursor {
     /// `isolation_window` is relative to `mz`, placed where the target put
     /// it.
     pub isolation_target: Option<f32>,
+    /// The file records an isolation window and no selected ion, as in all-ion
+    /// fragmentation (Waters MSe, Agilent All Ions, Thermo AIF). `mz` is then
+    /// the middle of the window: a place for `isolation_window`, not a
+    /// precursor to search.
+    pub no_selected_ion: bool,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -914,6 +919,16 @@ impl ProcessedSpectrum {
     /// trailer precursor), and every search path skips them.
     pub fn is_searchable(&self, min_peaks: usize) -> bool {
         self.level == 2 && !self.precursors.is_empty() && self.masses.len() >= min_peaks
+    }
+
+    /// [`Self::is_searchable`] for a search with or without `wide_window`. A
+    /// spectrum without a selected ion ([`Precursor::no_selected_ion`]) has
+    /// only its isolation window to be searched by.
+    pub fn is_searchable_in(&self, min_peaks: usize, wide_window: bool) -> bool {
+        self.is_searchable(min_peaks)
+            && self.precursors.first().is_some_and(|precursor| {
+                !precursor.no_selected_ion || (wide_window && precursor.isolation_window.is_some())
+            })
     }
 
     pub fn len(&self) -> usize {
