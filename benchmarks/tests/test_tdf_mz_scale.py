@@ -36,7 +36,7 @@ class RuleTests(unittest.TestCase):
 
     def test_one_loss_at_one_window_fails(self):
         good = {w: (10000, 10100, [1, 200]) for w in (20, 15, 10)}
-        rule = summarize.psm_rule({"a": good, "b": {**good, 15: (10000, 9900, [-150, -50])}}, [20, 15, 10])
+        rule = summarize.psm_rule({"a": good, "b": {**good, 15: (10000, 9920, [-150, -50])}}, [20, 15, 10])
         self.assertFalse(rule["condition_1"])
         self.assertTrue(rule["condition_2"])
         self.assertEqual(rule["losses"], [("b", 15)])
