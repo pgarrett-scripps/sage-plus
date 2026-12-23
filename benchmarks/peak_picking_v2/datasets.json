@@ -110,12 +110,22 @@
       },
       "source": "Navarro et al. 2016 mixtures as used by Van Puyvelde et al. 2022, doi:10.1038/s41597-022-01216-6; PRIDE PXD028735 QC mix 65/22.5/12.5 w/w is their mean"
     },
-    "precursor_ppm": 25,
+    "precursor_ppm": 26,
     "fragment_ppm": 50,
     "note": "precursor tolerance to be set from a local maximum first pass by the rule in PROTOCOL.md, before any new picker; converted with --combineIonMobilitySpectra (one spectrum per scan, as for every other dataset; the default writes each drift bin, about 12.4 million spectra per run)",
     "msconvert_options": [
       "--combineIonMobilitySpectra"
-    ]
+    ],
+    "precursor_rule_result": {
+      "psms": 80596,
+      "median_ppm": 0.426,
+      "mad_ppm": 4.22,
+      "p2_p98": [
+        -16.3,
+        17.5
+      ],
+      "run": "ajs 7689, local_maximum at 200 ppm, rawbridge a0fbbcfe"
+    }
   },
   "qe_tuning": {
     "family": "orbitrap",

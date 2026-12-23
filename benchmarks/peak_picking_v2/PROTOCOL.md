@@ -209,3 +209,7 @@ Negative results are reported in the same form as positive ones.
   for spectrum and score for score, in both passes (1,665 and 1,752). The QE tuned tolerances were
   unchanged by the Thermo fix: every grid point gave the same PSM count as before. No QE held-out
   result had been seen (the first attempt, ajs 7380, was killed for memory before its search).
+- 2026-12-24: Synapt XS precursor tolerance set by the rule from the `local_maximum` search at 200 ppm
+  (ajs 7689, LFQ off): 80,596 PSMs at 1% FDR, median error +0.43 ppm, MAD 4.22 ppm, so
+  max(10, ceil(4 x 1.4826 x 4.22)) = 26 ppm. Committed before any other arm ran on the set. The
+  dataset passes the 500-PSM floor.
