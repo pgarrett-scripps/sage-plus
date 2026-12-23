@@ -194,6 +194,7 @@ def main() -> None:
             plain = {"converter": "msconvert", "picker": "msLevel 1-"}
             command = convert_command(plain, protocol["spectrum_filters"], source, work / "mzml",
                                       profile.name, msconvert)
+            command += data.get("msconvert_options", [])
             run(command, work / f"{name}.convert.log")
             commands.append(command)
             command = ["uv", "run", "-q", "--with", "pyopenms", "python", "-I", str(OPENMS),
@@ -202,6 +203,7 @@ def main() -> None:
             profile.unlink()
         else:
             command = convert_command(arm, protocol["spectrum_filters"], source, work / "mzml", name, msconvert)
+            command += data.get("msconvert_options", [])
             run(command, work / f"{name}.log")
         converted = work / "mzml" / name
         if not converted.is_file():

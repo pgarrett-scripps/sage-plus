@@ -186,3 +186,12 @@ Negative results are reported in the same form as positive ones.
   The `segment` settings were selected under the old rule's second pass; at the common first pass the
   Waters choice would have been merge 1, snr 0, minSamples 3 (1,691 against 1,682 PSMs, within one
   bootstrap SE). The selection stands as committed in c3b818a.
+- 2026-12-22, before any arm ran on it: `synaptxs_heldout` reads with rawbridge rb/waters-drift-grid
+  3dc753b2 (merged into rb/picker-segment a0fbbcfe). It is converted with
+  `--combineIonMobilitySpectra`, one spectrum per scan as for the other datasets; without it every drift
+  bin is a spectrum (about 12.4 million per run). Order: precursor tolerance from the `local_maximum`
+  first pass (rule above), committed, then the arms at their tuned tolerances.
+- 2026-12-22: Thermo padding points (rb/thermo-round4 54fab960) change the picked peak lists of the
+  PXD001468 files, so `qe_tuning` is searched again for every arm on rawbridge 33cab54e (the picker
+  branch with that fix), and the Orbitrap selection and tolerances are fixed again from those results
+  before `qe_heldout` runs. No Orbitrap held-out run had started.

@@ -112,7 +112,10 @@
     },
     "precursor_ppm": 25,
     "fragment_ppm": 50,
-    "note": "precursor tolerance to be set from a local maximum first pass by the rule in PROTOCOL.md, before any new picker"
+    "note": "precursor tolerance to be set from a local maximum first pass by the rule in PROTOCOL.md, before any new picker; converted with --combineIonMobilitySpectra (one spectrum per scan, as for every other dataset; the default writes each drift bin, about 12.4 million spectra per run)",
+    "msconvert_options": [
+      "--combineIonMobilitySpectra"
+    ]
   },
   "qe_tuning": {
     "family": "orbitrap",
