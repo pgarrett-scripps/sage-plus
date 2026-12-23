@@ -58,8 +58,8 @@ def mad(values: np.ndarray) -> float:
     return float(np.median(np.abs(values - np.median(values))))
 
 
-def mad_and_se(groups: list[np.ndarray], reps: int, rng) -> tuple[float, float]:
-    """MAD of all fragment errors and its SE over PSMs (a PSM's fragments resampled together)."""
+def mad_and_se_slow(groups: list[np.ndarray], reps: int, rng) -> tuple[float, float]:
+    """Reference form of `mad_and_se` (expands every replicate); kept for the equality test."""
     whole = np.concatenate(groups)
     n = len(groups)
     lengths = np.array([len(g) for g in groups])
@@ -69,6 +69,73 @@ def mad_and_se(groups: list[np.ndarray], reps: int, rng) -> tuple[float, float]:
         pick = rng.integers(0, n, n)
         idx = np.concatenate([np.arange(starts[k], starts[k] + lengths[k]) for k in pick])
         boots[r] = mad(whole[idx])
+    return mad(whole), float(boots.std(ddof=1))
+
+
+def _kth(values: np.ndarray, cum: np.ndarray, k: int) -> float:
+    """k-th smallest (1-based) of `values` (ascending) repeated by weights with cumulative sum `cum`."""
+    return float(values[np.searchsorted(cum, k, side="left")])
+
+
+def _weighted_median(values: np.ndarray, cum: np.ndarray, total: int) -> float:
+    """np.median of the expanded sample: the middle one, or the mean of the two middle ones."""
+    if total % 2:
+        return _kth(values, cum, (total + 1) // 2)
+    return (_kth(values, cum, total // 2) + _kth(values, cum, total // 2 + 1)) / 2
+
+
+def _weighted_mad(e: np.ndarray, w: np.ndarray) -> float:
+    """MAD of `e` (ascending) repeated by integer weights `w`, equal to mad() of the expanded sample."""
+    cum = np.cumsum(w)
+    total = int(cum[-1])
+    med = _weighted_median(e, cum, total)
+    p = np.searchsorted(e, med, side="left")
+    right, wr = e[p:] - med, w[p:]  # ascending deviations of samples at or above the median
+    left, wl = (med - e[:p])[::-1], w[:p][::-1]  # ascending deviations of samples below it
+    cr, cl = np.cumsum(wr), np.cumsum(wl)
+
+    def count_le(d: float) -> int:
+        a = cr[np.searchsorted(right, d, side="right") - 1] if len(right) and right[0] <= d else 0
+        b = cl[np.searchsorted(left, d, side="right") - 1] if len(left) and left[0] <= d else 0
+        return int(a + b)
+
+    def kth_dev(k: int) -> float:
+        best = np.inf
+        for arr in (right, left):
+            lo, hi = 0, len(arr) - 1
+            if hi < 0 or count_le(arr[hi]) < k:
+                continue
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if count_le(arr[mid]) >= k:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            best = min(best, float(arr[lo]))
+        return best
+
+    if total % 2:
+        return kth_dev((total + 1) // 2)
+    return (kth_dev(total // 2) + kth_dev(total // 2 + 1)) / 2
+
+
+def mad_and_se(groups: list[np.ndarray], reps: int, rng) -> tuple[float, float]:
+    """MAD of all fragment errors and its SE over PSMs (a PSM's fragments resampled together).
+
+    Same draws and the same numbers as `mad_and_se_slow`: the errors are sorted once; each replicate
+    only counts how often each PSM was drawn and weights that PSM's fragments by it.
+    """
+    whole = np.concatenate(groups)
+    owner = np.repeat(np.arange(len(groups)), [len(g) for g in groups])
+    order = np.argsort(whole, kind="stable")
+    e, owner = whole[order], owner[order]
+    n = len(groups)
+    boots = np.empty(reps)
+    for r in range(reps):
+        counts = np.bincount(rng.integers(0, n, n), minlength=n)
+        w = counts[owner]
+        keep = w > 0
+        boots[r] = _weighted_mad(e[keep], w[keep])
     return mad(whole), float(boots.std(ddof=1))
 
 
@@ -114,7 +181,7 @@ def lfq_and_se(table: dict, expected: dict, reps: int, rng) -> tuple[float, floa
     return lfq_error(table, expected), float(np.std(boots, ddof=1))
 
 
-def dataset(root: Path, name: str, protocol: dict, reps: int, cpu: dict) -> dict:
+def dataset(root: Path, name: str, protocol: dict, reps: int, cpu: dict, passes=tuple(PASSES)) -> dict:
     data = protocol["datasets"][name]
     family = data["family"]
     comparators = protocol["comparators"][family]
@@ -139,6 +206,8 @@ def dataset(root: Path, name: str, protocol: dict, reps: int, cpu: dict) -> dict
     r = entrapment_ratio(fasta)
     out = {"family": family, "role": data["role"], "spectra": len(keys), "passes": {}}
     for label, search in PASSES.items():
+        if label not in passes:
+            continue
         rng = np.random.default_rng(protocol["bootstrap"]["seed"])
         weights = []
         for _ in range(reps):
@@ -220,27 +289,53 @@ def dataset(root: Path, name: str, protocol: dict, reps: int, cpu: dict) -> dict
     return out
 
 
+def verdicts(result: dict) -> None:
+    """adopt only if every condition holds against every comparator in both passes."""
+    for d in result.values():
+        out = {}
+        arms = {arm for p in d["passes"].values() for arm in p["decisions"]}
+        for arm in sorted(arms):
+            checks = [c.get("all") for p in d["passes"].values() for c in p["decisions"].get(arm, {}).values()]
+            complete = len(d["passes"]) == len(PASSES)
+            out[arm] = "adopt" if complete and checks and all(checks) else "keep"
+        d["verdicts"] = out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("root", type=Path)
-    ap.add_argument("datasets", nargs="+")
+    ap.add_argument("root", type=Path, nargs="?")
+    ap.add_argument("datasets", nargs="*")
     ap.add_argument("--cpu", type=Path, help='JSON {"family": true|false} from the exclusive timing job')
     ap.add_argument("--replicates", type=int)
+    ap.add_argument("--passes", default=",".join(PASSES), help="tuned,first_pass (one each to run in parallel)")
+    ap.add_argument("--merge", type=Path, nargs="+", help="combine per-pass outputs and decide")
     ap.add_argument("--protocol", type=Path, default=HERE / "protocol.json")
     ap.add_argument("--datasets-file", type=Path, default=HERE / "datasets.json")
     a = ap.parse_args()
+    if a.merge:
+        result: dict = {}
+        cpu = json.loads(a.cpu.read_text()) if a.cpu else None
+        for f in a.merge:
+            for n, d in json.loads(f.read_text()).items():
+                r = result.setdefault(n, {k: v for k, v in d.items() if k != "passes"} | {"passes": {}})
+                r["passes"].update(d["passes"])
+        if cpu is not None:  # condition 4 from the exclusive timing job
+            for d in result.values():
+                for p in d["passes"].values():
+                    for per in p["decisions"].values():
+                        for c in per.values():
+                            c["4_cpu_ok"] = cpu.get(d["family"])
+                            c["all"] = bool(c["1_non_inferior"] and c["2_better"] and c["3_entrapment_ok"]
+                                            and c["4_cpu_ok"] is True)
+        verdicts(result)
+        print(json.dumps(result, indent=2))
+        return
     protocol = load(a.protocol, a.datasets_file)
     cpu = json.loads(a.cpu.read_text()) if a.cpu else {}
     reps = a.replicates or protocol["bootstrap"]["replicates"]
-    result = {n: dataset(a.root, n, protocol, reps, cpu) for n in a.datasets}
-    for d in result.values():
-        verdicts = {}
-        arms = {arm for p in d["passes"].values() for arm in p["decisions"]}
-        for arm in sorted(arms):
-            checks = [c.get("all") for p in d["passes"].values()
-                      for c in p["decisions"].get(arm, {}).values()]
-            verdicts[arm] = "adopt" if checks and all(checks) else "keep"
-        d["verdicts"] = verdicts
+    passes = tuple(a.passes.split(","))
+    result = {n: dataset(a.root, n, protocol, reps, cpu, passes) for n in a.datasets}
+    verdicts(result)
     print(json.dumps(result, indent=2))
 
 

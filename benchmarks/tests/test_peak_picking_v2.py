@@ -73,5 +73,18 @@ class ProtocolV2Tests(unittest.TestCase):
         self.assertEqual(len([a for a in tuning if a.startswith("segment")]), 12)
 
 
+    def test_fast_mad_bootstrap_equals_the_expanded_form(self):
+        import numpy as np
+        import adoption
+        rng = np.random.default_rng(7)
+        for trial in range(30):
+            n = int(rng.integers(1, 60))
+            groups = [np.round(rng.normal(0, 3, int(rng.integers(1, 12))), int(rng.integers(0, 3)))
+                      for _ in range(n)]
+            slow = adoption.mad_and_se_slow(groups, 50, np.random.default_rng(trial))
+            fast = adoption.mad_and_se(groups, 50, np.random.default_rng(trial))
+            self.assertTrue(slow == fast or (np.isnan(slow[1]) and np.isnan(fast[1])), (trial, slow, fast))
+
+
 if __name__ == "__main__":
     unittest.main()
