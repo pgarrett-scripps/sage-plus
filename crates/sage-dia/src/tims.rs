@@ -77,6 +77,17 @@ impl<'a> Scales<'a> {
         })
     }
 
+    /// A recorded isolation window edge, which is on the acquisition's calibration, on the scale
+    /// of the spectra.
+    fn recorded(&self, frame: u64, mz: f64) -> Result<f64, String> {
+        match self {
+            Self::Linear { .. } => Ok(mz),
+            Self::Recalibrated { reader, .. } => reader
+                .recalibrated_mz(frame, mz)
+                .map_err(|e| format!("m/z {mz} of frame {frame}: {e}")),
+        }
+    }
+
     /// m/z of `tof_indices` of `frame`.
     fn mz(&self, frame: u64, tof_indices: impl Iterator<Item = u32>) -> Result<Vec<f32>, String> {
         match self {
@@ -326,7 +337,19 @@ pub fn detect_hills(path: &Path, ms2_min_scans: u32) -> anyhow::Result<RunHills>
     let mut windows = Vec::new();
     for (g, mut frames) in groups {
         frames.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let boxes: &[DiaBox] = quads.get(&g).map_or(&[], Vec::as_slice);
+        let boxes: Vec<DiaBox> = quads
+            .get(&g)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|b| {
+                Ok(DiaBox {
+                    lower: ctx.scales.recorded(frames[0].0, b.lower)?,
+                    upper: ctx.scales.recorded(frames[0].0, b.upper)?,
+                    ..*b
+                })
+            })
+            .collect::<Result<_, String>>()
+            .map_err(|e| anyhow!(e))?;
         // [frame][box] centroids.
         let per_frame: Vec<Vec<Vec<koth_core::Peak>>> = frames
             .par_iter()

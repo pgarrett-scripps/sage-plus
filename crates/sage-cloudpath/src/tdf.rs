@@ -219,6 +219,34 @@ impl<'a> MzScale<'a> {
         })
     }
 
+    /// A recorded m/z of `frame` (a precursor or an isolation window edge), which is on the
+    /// acquisition's calibration, on the scale of the spectra: through the TOF index to the
+    /// calibration state. Unchanged without a state.
+    fn recorded(&self, frame: u64, mz: f64) -> Result<f64, String> {
+        match self {
+            Self::Linear(_) => Ok(mz),
+            Self::Recalibrated(reader) => reader
+                .recalibrated_mz(frame, mz)
+                .map_err(|e| format!("m/z {mz} of frame {frame}: {e}")),
+        }
+    }
+
+    /// [`Self::recorded`] for both edges of an isolation window.
+    fn recorded_window(
+        &self,
+        frame: u64,
+        window: IsolationWindow,
+    ) -> Result<IsolationWindow, String> {
+        Ok(match self {
+            Self::Linear(_) => window,
+            Self::Recalibrated(_) => IsolationWindow::from_bounds(
+                self.recorded(frame, window.lower)?,
+                self.recorded(frame, window.upper)?,
+                window.collision_energy,
+            ),
+        })
+    }
+
     fn frame(&self, id: u64) -> Result<FrameMzScale, String> {
         Ok(match self {
             Self::Linear(scale) => FrameMzScale::Linear(*scale),
@@ -632,19 +660,23 @@ impl TdfReader {
                     let scan = scan as u32;
                     let inverse_ion_mobility =
                         scale.precursor(*id as usize, parent as usize, scan)?;
+                    let mz = dda_precursor_mz(precursor.monoisotopic_mz, last.isolation_mz);
                     let precursor = Precursor {
-                        mz: dda_precursor_mz(precursor.monoisotopic_mz, last.isolation_mz) as f32,
+                        mz: mz_scale.recorded(parent, mz)? as f32,
                         charge: crate::known_charge(precursor.charge),
                         intensity: Some(precursor.intensity as f32),
                         spectrum_ref: Some(parent.to_string()),
                         inverse_ion_mobility: Some(inverse_ion_mobility),
                         ..Precursor::default()
                     };
-                    let window = IsolationWindow::from_center(
-                        last.isolation_mz,
-                        last.isolation_width,
-                        last.collision_energy,
-                    );
+                    let window = mz_scale.recorded_window(
+                        last.frame,
+                        IsolationWindow::from_center(
+                            last.isolation_mz,
+                            last.isolation_width,
+                            last.collision_energy,
+                        ),
+                    )?;
                     Ok::<_, String>(Self::ms2_spectrum(
                         file_id,
                         id.to_string(),
@@ -689,8 +721,16 @@ impl TdfReader {
         let groups = tdf_spectra::quad_groups(&reader.dia_frame_msms_windows()?)
             .map_err(|why| failed(format!("windows could not be read: {why}")))?;
         let (per_window, expansion) = ms2.splitting();
-        // UniformMobility splits on timsrust's uncalibrated linear scale.
-        let mobility = reader.linear_mobility_scale()?;
+        // UniformMobility splits on timsrust's uncalibrated linear scale, also in a recalibrated
+        // run, for which the reader itself no longer offers it.
+        let mobility = match reader.calibration_state() {
+            None => reader.linear_mobility_scale()?,
+            Some(_) => {
+                let (lower, upper) = reader.global_metadata().one_over_k0_acq_range()?;
+                let last = reader.max_scan_count().saturating_sub(1) as u32;
+                rawbridge::bruker::tdf::LinearMobilityScale::new(lower, upper, last)?
+            }
+        };
         let slices = tdf_spectra::dia_slices(
             &reader.dia_frame_msms_info()?,
             &groups,
@@ -732,8 +772,9 @@ impl TdfReader {
                             processing.centroiding_window,
                         );
                         let scan = ((slice.scan_start + slice.scan_end) as f32 / 2.0) as u32;
+                        let isolated = mz_scale.recorded_window(slice.frame, slice.window)?;
                         let precursor = Precursor {
-                            mz: slice.window.center() as f32,
+                            mz: isolated.center() as f32,
                             spectrum_ref: Some(slice.frame.to_string()),
                             inverse_ion_mobility: Some(scale.precursor(
                                 index,
@@ -743,9 +784,9 @@ impl TdfReader {
                             ..Precursor::default()
                         };
                         let window = IsolationWindow::from_center(
-                            slice.window.center(),
-                            slice.window.width(),
-                            slice.window.collision_energy,
+                            isolated.center(),
+                            isolated.width(),
+                            isolated.collision_energy,
                         );
                         Ok::<_, String>(Self::ms2_spectrum(
                             file_id,

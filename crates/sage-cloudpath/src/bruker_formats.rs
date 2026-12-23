@@ -114,7 +114,12 @@ pub fn read_tsf(
             Some(row) => {
                 let half = row.isolation_width as f32 / 2.0;
                 let precursor = Precursor {
-                    mz: row.trigger_mass as f32,
+                    // Recorded on the acquisition's calibration; the spectra may be recalibrated.
+                    mz: if reader.calibration_state().is_some() {
+                        reader.recalibrated_mz(frame.id, row.trigger_mass)?
+                    } else {
+                        row.trigger_mass
+                    } as f32,
                     charge: row
                         .precursor_charge
                         .and_then(|charge| u8::try_from(charge).ok())

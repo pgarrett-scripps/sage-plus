@@ -430,18 +430,34 @@ fn a_recalibrated_run_reads_the_mz_and_mobility_of_bruker_software() {
         let (found, _) = base_peak(spectrum(&spectra, 2, id));
         assert!(ppm(found, mz) < 0.1, "precursor {id}: {found} against {mz}");
     }
-    let precursor = &spectrum(&spectra, 2, "4").precursors[0];
-    let mobility = precursor.inverse_ion_mobility.unwrap();
+    let mobility = spectrum(&spectra, 2, "4").precursors[0]
+        .inverse_ion_mobility
+        .unwrap();
     assert!(
         (f64::from(mobility) - 1.051065125727).abs() < 1e-6,
         "{mobility}"
     );
-    // The precursor m/z and isolation width stay as recorded.
-    assert_eq!(precursor.mz, 801.0751893022648f64 as f32);
-    assert_eq!(
-        precursor.isolation_window,
-        Some(Tolerance::Da(-5.661_29 / 2.0, 5.661_29 / 2.0))
-    );
+    // Precursors are recorded on the calibration of the acquisition. The expected m/z values are
+    // interpolated between MS1 peaks of the two frames before, which ProteoWizard wrote with and
+    // without the state. The shift runs from +17 ppm at m/z 276 to -89 ppm at m/z 1110.
+    let precursor = |id| spectrum(&spectra, 2, id).precursors[0].clone();
+    for (id, recorded, mz) in [
+        ("3", 413.26142696758245, 413.2660909099438),
+        ("4", 801.0751893022648, 801.0509299311115),
+        ("12", 276.2296199540177, 276.2343599207653),
+        ("19", 868.6192034837115, 868.5832746093934),
+        ("38", 1109.7205649843286, 1109.6218666661255),
+    ] {
+        let found = precursor(id).mz;
+        assert!(ppm(found, mz) < 1.0, "precursor {id}: {found} against {mz}");
+        assert!(ppm(found, recorded) > 10.0);
+    }
+    // The isolation window keeps its width to within the recalibration.
+    let Some(Tolerance::Da(lower, upper)) = precursor("4").isolation_window else {
+        panic!("no isolation window");
+    };
+    assert_eq!(lower, -upper);
+    assert!((upper * 2.0 - 5.661_29).abs() < 5e-3, "{upper}");
 
     for (id, mz, one_over_k0) in [
         ("1", 279.09688704723237, 0.7808814345535183),
@@ -546,6 +562,7 @@ fn a_recalibrated_diapasef_run_uses_the_model_of_each_frame() {
         directory.path().to_str().unwrap(),
         BrukerMobilityScale::Calibrated,
     );
+    let windows = reader.dia_frame_msms_windows().unwrap();
     let mut parities = [0usize; 2];
     for spectrum in spectra.iter().filter(|spectrum| spectrum.ms_level == 2) {
         let precursor = &spectrum.precursors[0];
@@ -556,6 +573,16 @@ fn a_recalibrated_diapasef_run_uses_the_model_of_each_frame() {
             let tof = model.tof_index(f64::from(mz)).unwrap().round();
             assert_eq!(model.mz(tof).unwrap() as f32, mz, "frame {frame}");
         }
+        // The window is mapped from the acquisition's calibration by both edges.
+        let window = windows
+            .iter()
+            .map(|window| (window.isolation_mz, window.isolation_width / 2.0))
+            .map(|(mz, half)| {
+                let edge = |mz| reader.recalibrated_mz(frame, mz).unwrap();
+                ((edge(mz - half) + edge(mz + half)) / 2.0) as f32
+            })
+            .any(|center| center == precursor.mz);
+        assert!(window, "frame {frame}: no window at {}", precursor.mz);
         let model = reader.mobility_model(frame).unwrap();
         let mobility = precursor.inverse_ion_mobility.unwrap();
         let scan = model.scan_number(f64::from(mobility)).unwrap().round();
