@@ -203,3 +203,9 @@ Negative results are reported in the same form as positive ones.
   (merge 0.5, snr 0, minSamples 3) stays, and only `local_maximum`, `gaussian_1aee267` and that
   setting are searched again over the Orbitrap tolerance grid on rawbridge 33cab54e. A tuned tolerance
   that changes is replaced by the new one before `qe_heldout` runs. No held-out result had been seen.
+- 2026-12-23: `qe_heldout` and the Synapt XS searches use `sage --batch-size 1` (the SCIEX held-out
+  searches used 2): two local maximum Q Exactive files did not fit in memory beside the index. On
+  `xevo_tuning` local maximum, batch size 1, 2 and the default give the same PSMs at 1% FDR, spectrum
+  for spectrum and score for score, in both passes (1,665 and 1,752). The QE tuned tolerances were
+  unchanged by the Thermo fix: every grid point gave the same PSM count as before. No QE held-out
+  result had been seen (the first attempt, ajs 7380, was killed for memory before its search).
