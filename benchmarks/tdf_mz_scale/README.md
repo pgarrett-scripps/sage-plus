@@ -18,8 +18,8 @@ Two runs prompted this test and do not count: Ultra 2 `LFQ_Ultra2_PASEF_5min_50n
 Chosen by instrument, sample and acquisition software, not by results. None has a recalibration
 (`calibration.sqlite`).
 
-- Identification, ddaPASEF: eleven runs, three of timsTOF Pro 2, two each of Pro, SCP and HT, and one
-  each of Ultra and Ultra 2 (`runs.json`).
+- Identification, ddaPASEF: twelve runs, three each of timsTOF Pro and Pro 2, two each of SCP and HT,
+  and one each of Ultra and Ultra 2 (`runs.json`).
 - Identification, diaPASEF: one Ultra 2 and one Pro 2 run, one spectrum per isolation window
   (`wide_window`). Pseudo-spectrum mode reads m/z by itself, does not have this setting and is not tested.
 - Quantification, match-between-runs on:
@@ -30,7 +30,7 @@ Chosen by instrument, sample and acquisition software, not by results. None has 
 
 `pro2_hela_yeast`, `pro2_dia_hela_yeast` and `lfq_pro2` come from the same laboratory and series
 (PXD036134) as the Pro 2 run that prompted the test. For Pro 2 only `pro2_hela_coli` and
-`pro2_neurons` are independent of it, and the Pro 2 results are reported with that note.
+`pro2_hela_coli_10` are independent of it, and those two share one series, and the Pro 2 results are reported with that note.
 
 Public files to download: PXD036134 588, 595 and 590 (4.5 GB) and PXD084081 (0.7 GB). The rest are
 local.
@@ -39,7 +39,7 @@ local.
 
 Trypsin, two missed cleavages, length 7 to 30, C +57.0215 fixed, M +15.9949 variable, precursor
 ±20 ppm. The FASTA is human, yeast and E. coli for the mixtures and human with contaminants for the
-other runs. Fragment windows of 20, 15 and 10 ppm for both scales on the thirteen identification runs.
+other runs. Fragment windows of 20, 15 and 10 ppm for both scales on the fourteen identification runs.
 Quantification at 20 ppm.
 
 ## Measures
@@ -86,6 +86,6 @@ new default would also need a decision on what to do with such files.
 ## Changes to the plan
 
 - 2026-12-22, before any run: a loss under 2% counts only if its 95% interval is below zero, because
-  39 comparisons at a fixed 0.5% would fail by chance; the note on the PXD036134 runs; `pro2_neurons`
-  added as a second independent Pro 2 run (chosen from the PRIDE listing by instrument, sample and
-  size).
+  more than 36 comparisons at a fixed 0.5% would fail by chance; the note on the PXD036134 runs; one more
+  independent run. The PRIDE listing gives PXD084081 as Pro 2, but the file itself says timsTOF Pro, so
+  it is `pro_neurons`, and `pro2_hela_coli_10` was added for Pro 2.

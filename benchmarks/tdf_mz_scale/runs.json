@@ -5,9 +5,10 @@
   "identification": [
     {"name": "pro_k562", "model": "timsTOF Pro", "mode": "dda", "fasta": "human", "file": "CAD20211212chenc_WOSP00101_DDA_60min_K562_rep1_1_Slot1-13_1_3167.d"},
     {"name": "pro_a549", "model": "timsTOF Pro", "mode": "dda", "fasta": "human", "file": "CAD20211212chenc_WOSP00101_DDA_60min_A549_rep1_1_Slot1-10_1_3152.d"},
+    {"name": "pro_neurons", "model": "timsTOF Pro", "mode": "dda", "fasta": "human", "file": "Perr51_ASO_Ww44_1_SP3L_Try_inj2ul_200522_Slot2-40_1_6277.d"},
     {"name": "pro2_hela_yeast", "model": "timsTOF Pro 2", "mode": "dda", "fasta": "hybrid", "file": "210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+15p625ng_1_S1-C1_1_587.d"},
     {"name": "pro2_hela_coli", "model": "timsTOF Pro 2", "mode": "dda", "fasta": "hybrid", "file": "250107_Hela_coli_1_1_DDA_a_Slot1-51_1_9376.d"},
-    {"name": "pro2_neurons", "model": "timsTOF Pro 2", "mode": "dda", "fasta": "human", "file": "Perr51_ASO_Ww44_1_SP3L_Try_inj2ul_200522_Slot2-40_1_6277.d"},
+    {"name": "pro2_hela_coli_10", "model": "timsTOF Pro 2", "mode": "dda", "fasta": "hybrid", "file": "250107_Hela_coli_10_1_DDA_a_Slot1-46_1_9372.d"},
     {"name": "scp_hela_10ng", "model": "timsTOF SCP", "mode": "dda", "fasta": "human", "file": "HeLa_Con1_10ng_R2_I50_L25_Slot1-52_1_3171.d"},
     {"name": "scp_tcell_40", "model": "timsTOF SCP", "mode": "dda", "fasta": "human", "file": "TCell_40C_23H_I50_L25_Slot1-41_1_2726.d"},
     {"name": "ht_k562_100ng", "model": "timsTOF HT", "mode": "dda", "fasta": "human", "file": "HT_20230117_K562_100ng_35min_APIo_Baseline_01_Slot2-1_1_1066.d"},
