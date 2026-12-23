@@ -195,3 +195,11 @@ Negative results are reported in the same form as positive ones.
   PXD001468 files, so `qe_tuning` is searched again for every arm on rawbridge 33cab54e (the picker
   branch with that fix), and the Orbitrap selection and tolerances are fixed again from those results
   before `qe_heldout` runs. No Orbitrap held-out run had started.
+- 2026-12-22, replacing the entry above before any of its searches ran: the Thermo fix changes the
+  picked peaks of `b1922` (one of the three `qe_tuning` files; 71,189 spectra, all MS levels) in
+  25,670 binary-array lines for local maximum, 120 for `gaussian_1aee267` and 221 for `segment`.
+  Stored centroids come from ProteoWizard and do not change. A change in 221 lines cannot decide
+  between the 12 `segment` settings (merge 0 and 0.5 were tied already), so the committed setting
+  (merge 0.5, snr 0, minSamples 3) stays, and only `local_maximum`, `gaussian_1aee267` and that
+  setting are searched again over the Orbitrap tolerance grid on rawbridge 33cab54e. A tuned tolerance
+  that changes is replaced by the new one before `qe_heldout` runs. No held-out result had been seen.
