@@ -590,3 +590,55 @@ fn a_recalibrated_diapasef_run_uses_the_model_of_each_frame() {
     }
     assert!(parities.iter().all(|&peaks| peaks > 0), "{parities:?}");
 }
+
+#[test]
+fn mz_scale_is_linear_by_default_and_not_written_when_it_is() {
+    let config: BrukerProcessingConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(config.mz_scale, BrukerMzScale::Linear);
+    let json = serde_json::to_value(config).unwrap();
+    assert!(json.get("mz_scale").is_none());
+    let config: BrukerProcessingConfig =
+        serde_json::from_str(r#"{"mz_scale": "calibrated"}"#).unwrap();
+    assert_eq!(config.mz_scale, BrukerMzScale::Calibrated);
+    assert_eq!(
+        serde_json::to_value(config).unwrap()["mz_scale"],
+        "calibrated"
+    );
+}
+
+#[test]
+fn calibrated_mz_uses_the_acquisition_calibration_of_each_frame() {
+    // ProteoWizard 3.0.26121 on recalibrated_dda.d without its calibration.sqlite.
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let read = |mz_scale| {
+        let config = BrukerProcessingConfig {
+            mz_scale,
+            ..BrukerProcessingConfig::default()
+        };
+        TdfReader.parse(directory.path(), 0, config, true).unwrap()
+    };
+    let calibrated = read(BrukerMzScale::Calibrated);
+    let linear = read(BrukerMzScale::Linear);
+    for (id, mz) in [("4", 330.24834953635064), ("20", 391.1642023853747)] {
+        let (found, _) = base_peak(spectrum(&calibrated, 2, id));
+        assert!(ppm(found, mz) < 0.1, "precursor {id}: {found} against {mz}");
+        assert!(ppm(base_peak(spectrum(&linear, 2, id)).0, mz) > 1.0);
+    }
+    // Only m/z changes. Precursors stay as recorded.
+    for spectrum in linear.iter().filter(|spectrum| spectrum.ms_level == 2) {
+        let other = self::spectrum(&calibrated, 2, &spectrum.id);
+        assert_eq!(spectrum.intensity, other.intensity);
+        assert_eq!(spectrum.precursors[0].mz, other.precursors[0].mz);
+        assert_eq!(
+            spectrum.precursors[0].isolation_window,
+            other.precursors[0].isolation_window
+        );
+    }
+}
