@@ -106,14 +106,15 @@ def database(fastas: dict[str, Path], name: str, out: Path) -> Path:
     return path
 
 
-def search_config(protocol: dict, dataset: str, fasta: Path, mzml: list[Path], fragment_ppm: float) -> dict:
+def search_config(protocol: dict, dataset: str, fasta: Path, mzml: list[Path], fragment_ppm: float,
+                  lfq: bool = True) -> dict:
     data = protocol["datasets"][dataset]
     config = json.loads(json.dumps(protocol["search"]))
     config["database"]["fasta"] = str(fasta)
     config["precursor_tol"] = {"ppm": [-data["precursor_ppm"], data["precursor_ppm"]]}
     config["fragment_tol"] = {"ppm": [-fragment_ppm, fragment_ppm]}
     config["mzml_paths"] = [str(path) for path in mzml]
-    if "lfq" in data:
+    if "lfq" in data and lfq:
         config["quant"] = {"lfq": True}
     return config
 
@@ -237,7 +238,8 @@ def main() -> None:
             tolerances["second"] = second_tolerance(work / "search_first", data["fragment_ppm"], protocol["fdr"])
             ppm = tolerances["second"]["fragment_ppm"]
         config = work / f"{search}.json"
-        config.write_text(json.dumps(search_config(protocol, args.dataset, fasta, mzml, ppm), indent=2) + "\n")
+        config.write_text(json.dumps(search_config(protocol, args.dataset, fasta, mzml, ppm,
+                                                  lfq=not args.precursor_pass), indent=2) + "\n")
         command = [str(sage), "--overwrite", "-o", str(work / search), str(config)]
         if "AJS_CPU" in os.environ:
             command[1:1] = ["--threads", os.environ["AJS_CPU"]]
