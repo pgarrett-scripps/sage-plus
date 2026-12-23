@@ -16,7 +16,7 @@
     {"name": "ultra_hye_15min", "model": "timsTOF Ultra", "mode": "dda", "fasta": "hybrid", "file": "LFQ_Ultra_PASEF_15min_250pg_Condition_A_REP1.d"},
     {"name": "ultra2_hye_15min", "model": "timsTOF Ultra 2", "mode": "dda", "fasta": "hybrid", "file": "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP1.d"},
     {"name": "ultra2_dia_5min", "model": "timsTOF Ultra 2", "mode": "dia", "fasta": "hybrid", "file": "LFQ_Ultra2_diaPASEF_5min_50ng_Condition_B_REP1.d"},
-    {"name": "pro2_dia_hela_yeast", "model": "timsTOF Pro 2", "mode": "dia", "fasta": "hybrid", "file": "210903_EV1106_30SPD_DIA_HeLaYeast_50ng15p625ng_1_S1-C4_1_590.d"}
+    {"name": "pro2_dia_hela_yeast", "model": "timsTOF Pro 2", "mode": "dia", "fasta": "hybrid", "file": "210903_EV1106_30SPD_DIA_HeLa+Yeast_50ng+15p625ng_1_S1-C4_1_590.d"}
   ],
   "spare": [
     {"name": "scp_tcell_5", "model": "timsTOF SCP", "mode": "dda", "fasta": "human", "file": "TCell_5C_22B_I50_L25_Slot1-37_1_2722.d"},
@@ -30,8 +30,8 @@
     },
     "lfq_pro2": {
       "accession": "PXD036134", "fasta": "hybrid", "expected_log2_b_over_a": {"HUMAN": 0, "YEAST": 0.2630344},
-      "A": ["210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+15p625ng_1_S1-C1_1_587.d", "210903_EV1106_30SPD_DDA_HeLaYeast_50ng15p625ng_2_S1-C2_1_588.d"],
-      "B": ["210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+18p75ng_1_S1-D1_1_593.d", "210903_EV1106_30SPD_DDA_HeLaYeast_50ng18p75ng_3_S1-D3_1_595.d"]
+      "A": ["210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+15p625ng_1_S1-C1_1_587.d", "210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+15p625ng_2_S1-C2_1_588.d"],
+      "B": ["210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+18p75ng_1_S1-D1_1_593.d", "210903_EV1106_30SPD_DDA_HeLa+Yeast_50ng+18p75ng_3_S1-D3_1_595.d"]
     }
   },
   "timing": ["pro_k562", "ultra2_dia_5min"],
