@@ -30,7 +30,8 @@ def entry(runs: dict, name: str) -> dict:
 def config(run: dict, scale: str, fragment_ppm: float, fasta: Path, files: list[Path]) -> dict:
     result = {
         "database": {
-            "enzyme": {"cleave_at": "KR", "restrict": "P", "missed_cleavages": 2, "min_len": 7, "max_len": 30},
+            "enzyme": {"cleave_at": "KR", "restrict": "P", "missed_cleavages": 2, "min_len": 7, "max_len": 30,
+                       "semi_enzymatic": False},
             "ion_kinds": ["b", "y"], "static_mods": {"C": 57.0215}, "variable_mods": {"M": [15.9949]},
             "max_variable_mods": 2, "decoy_tag": "rev_", "generate_decoys": True, "fasta": str(fasta),
         },
