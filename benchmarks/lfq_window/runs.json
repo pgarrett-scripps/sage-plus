@@ -1,0 +1,179 @@
+{
+  "bootstrap": {
+    "replicates": 1000,
+    "seed": 20261224
+  },
+  "arms": [
+    "fixed",
+    "wide",
+    "centred",
+    "adaptive"
+  ],
+  "tuning": [
+    "lfq_ultra2",
+    "lfq_pro2"
+  ],
+  "deciding": {
+    "qe_hfx": {
+      "accession": "PXD028735",
+      "instrument": "Q Exactive HF-X",
+      "A": [
+        "LFQ_Orbitrap_DDA_Condition_A_Sample_Alpha_01.raw",
+        "LFQ_Orbitrap_DDA_Condition_A_Sample_Beta_01.raw",
+        "LFQ_Orbitrap_DDA_Condition_A_Sample_Gamma_01.raw"
+      ],
+      "B": [
+        "LFQ_Orbitrap_DDA_Condition_B_Sample_Alpha_01.raw",
+        "LFQ_Orbitrap_DDA_Condition_B_Sample_Beta_01.raw",
+        "LFQ_Orbitrap_DDA_Condition_B_Sample_Gamma_01.raw"
+      ],
+      "ecoli": [
+        "LFQ_Orbitrap_DDA_Ecoli_01.raw"
+      ],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    },
+    "fusion": {
+      "accession": "PXD003881",
+      "instrument": "Orbitrap Fusion",
+      "A": [
+        "B03_10_150304_human_ecoli_A_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_11_150304_human_ecoli_A_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_20_150304_human_ecoli_A_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_21_150304_human_ecoli_A_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw"
+      ],
+      "B": [
+        "B03_05_150304_human_ecoli_E_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_06_150304_human_ecoli_E_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_15_150304_human_ecoli_E_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw",
+        "B03_16_150304_human_ecoli_E_3ul_3um_column_95_HCD_OT_2hrs_30B_9B.raw"
+      ],
+      "ecoli": [],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "ECOLI": 1.5849625
+      }
+    },
+    "astral": {
+      "accession": "PXD070049",
+      "instrument": "Orbitrap Astral",
+      "A": [
+        "LFQ_Astral_DDA_5min_50ng_Condition_A_REP1.raw",
+        "LFQ_Astral_DDA_5min_50ng_Condition_A_REP2.raw",
+        "LFQ_Astral_DDA_5min_50ng_Condition_A_REP4.raw"
+      ],
+      "B": [
+        "LFQ_Astral_DDA_5min_50ng_Condition_B_REP1.raw",
+        "LFQ_Astral_DDA_5min_50ng_Condition_B_REP2.raw",
+        "LFQ_Astral_DDA_5min_50ng_Condition_B_REP3.raw"
+      ],
+      "ecoli": [
+        "LFQ_Astral_DDA_5min_50ng_Ecoli_01.raw"
+      ],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    },
+    "ttof6600": {
+      "accession": "PXD028735",
+      "instrument": "TripleTOF 6600",
+      "A": [
+        "LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff",
+        "LFQ_TTOF6600_DDA_Condition_A_Sample_Beta_01.wiff",
+        "LFQ_TTOF6600_DDA_Condition_A_Sample_Beta_02.wiff",
+        "LFQ_TTOF6600_DDA_Condition_A_Sample_Gamma_01.wiff"
+      ],
+      "B": [
+        "LFQ_TTOF6600_DDA_Condition_B_Sample_Alpha_01.wiff",
+        "LFQ_TTOF6600_DDA_Condition_B_Sample_Beta_01.wiff",
+        "LFQ_TTOF6600_DDA_Condition_B_Sample_Beta_02.wiff",
+        "LFQ_TTOF6600_DDA_Condition_B_Sample_Gamma_01.wiff"
+      ],
+      "ecoli": [
+        "LFQ_TTOF6600_DDA_Ecoli_01.wiff"
+      ],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    },
+    "zeno7600": {
+      "accession": "PXD070049",
+      "instrument": "ZenoTOF 7600",
+      "A": [
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_A_REP4.wiff",
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_A_REP5.wiff",
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_A_REP6.wiff"
+      ],
+      "B": [
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_B_REP1.wiff",
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_B_REP2.wiff",
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Condition_B_REP3.wiff"
+      ],
+      "ecoli": [
+        "LFQ_ZenoTOF7600_DDA_15min_50ng_Ecoli_01.wiff"
+      ],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    },
+    "ultra": {
+      "accession": "PXD070049",
+      "instrument": "timsTOF Ultra",
+      "A": [
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_A_REP1.d",
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_A_REP4.d",
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_A_REP5.d"
+      ],
+      "B": [
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_B_REP5.d",
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_B_REP4.d",
+        "LFQ_Ultra_PASEF_15min_250pg_Condition_B_REP3.d"
+      ],
+      "ecoli": [
+        "LFQ_Ultra_PASEF_15min_250pg_Ecoli_01.d"
+      ],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    }
+  },
+  "reported": {
+    "ultra2_15min": {
+      "accession": "PXD070049",
+      "instrument": "timsTOF Ultra 2",
+      "A": [
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP1.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP2.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP3.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP4.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP5.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_A_REP6.d"
+      ],
+      "B": [
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP1.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP2.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP3.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP4.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP5.d",
+        "LFQ_Ultra2_PASEF_15min_50ng_Condition_B_REP6.d"
+      ],
+      "ecoli": [],
+      "expected_log2_b_over_a": {
+        "HUMAN": 0,
+        "YEAST": -1,
+        "ECOLI": 2
+      }
+    }
+  }
+}
