@@ -642,3 +642,47 @@ fn calibrated_mz_uses_the_acquisition_calibration_of_each_frame() {
         );
     }
 }
+
+#[test]
+fn a_linear_scale_far_from_the_files_calibration_is_warned_about() {
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let check = || {
+        let reader = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+        let linear = reader.linear_mz_scale().unwrap();
+        (
+            linear_mz_difference(&reader, &linear).unwrap().0,
+            linear_scale_warning(&reader, &linear),
+        )
+    };
+    let (before, warning) = check();
+    assert!(before.abs() < LINEAR_MZ_WARNING_PPM, "{before}");
+    assert_eq!(warning, None);
+
+    // m/z is proportional to C1: a calibration 30 ppm lower puts the linear scale 30 ppm above it.
+    let database = rusqlite::Connection::open(directory.path().join("analysis.tdf")).unwrap();
+    database
+        .execute("UPDATE MzCalibration SET C1 = C1 * (1 - 30e-6)", [])
+        .unwrap();
+    let (after, warning) = check();
+    assert!(after > 20.0 && after < 40.0, "{after}");
+    let warning = warning.unwrap();
+    assert!(
+        warning.contains(&format!("{after:+.1} ppm")) && warning.contains("bruker_config.mz_scale"),
+        "{warning}"
+    );
+
+    // A model the reader does not support does not stop a linear read.
+    database
+        .execute("UPDATE MzCalibration SET ModelType = 9", [])
+        .unwrap();
+    let reader = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+    let linear = reader.linear_mz_scale().unwrap();
+    assert_eq!(linear_scale_warning(&reader, &linear), None);
+}

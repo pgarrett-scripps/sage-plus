@@ -12,7 +12,8 @@ entries are retained below for provenance.
 ### Added
 - `bruker_config.mz_scale`: `"calibrated"` reads timsTOF TDF peaks on each frame's `MzCalibration`
   model instead of the uncalibrated line. The default, `"linear"`, reads as before and is not written
-  to `results.json`.
+  to `results.json`. A run read on the linear scale gets a warning when that scale is more than 10 ppm
+  from the calibration stored in the file.
 - Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu `.lcd` input, read
   through rawbridge's msconvert adapters with msconvert's default reader settings. Formats are
   told apart by content, not extension: a Waters `.raw` directory is no longer read as Thermo, nor

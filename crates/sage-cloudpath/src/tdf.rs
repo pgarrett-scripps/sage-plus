@@ -231,6 +231,43 @@ enum MzScale<'a> {
     Calibrated(&'a rawbridge::bruker::tdf::TdfReader),
 }
 
+/// Difference between the two m/z scales, in ppm, above which a run read on the linear one is
+/// warned about. Of the 16 data sets in `benchmarks/tdf_mz_scale` thirteen differ by at most
+/// 6.3 ppm, and the three that lose many identifications or their MS1 quantification by 19 or more.
+const LINEAR_MZ_WARNING_PPM: f64 = 10.0;
+
+/// The largest difference, in ppm, of the linear scale from the `MzCalibration` model of the
+/// run's first frame between m/z 400 and 1200, where peptide precursors lie, and the m/z it is
+/// found at. `None` without a supported model: the linear scale does not need one.
+fn linear_mz_difference(
+    reader: &rawbridge::bruker::tdf::TdfReader,
+    linear: &LinearMzScale,
+) -> Option<(f64, f64)> {
+    let model = reader.mz_model(reader.frames().next()?.id).ok()?;
+    [400.0, 600.0, 800.0, 1000.0, 1200.0_f64]
+        .into_iter()
+        .filter_map(|mz| {
+            let calibrated = model.mz(linear.tof_index(mz)).ok()?;
+            Some(((mz / calibrated - 1.0) * 1e6, mz))
+        })
+        .max_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+}
+
+/// What to tell the user of a run whose linear m/z scale is far from its calibration.
+fn linear_scale_warning(
+    reader: &rawbridge::bruker::tdf::TdfReader,
+    linear: &LinearMzScale,
+) -> Option<String> {
+    let (ppm, mz) = linear_mz_difference(reader, linear)?;
+    (ppm.abs() > LINEAR_MZ_WARNING_PPM).then(|| {
+        format!(
+            "the linear m/z scale differs from the calibration stored in this file by {ppm:+.1} \
+             ppm at m/z {mz}, so identifications and MS1 quantification can be lost; set \
+             `bruker_config.mz_scale` to \"calibrated\""
+        )
+    })
+}
+
 /// [`MzScale`] for the peaks of one frame.
 enum FrameMzScale {
     Linear(LinearMzScale),
@@ -443,6 +480,11 @@ impl TdfReader {
         }
         let scale = MobilityScale::new(path, &reader, config.ion_mobility_scale)?;
         let mz_scale = MzScale::new(&reader, config.mz_scale)?;
+        if let MzScale::Linear(linear) = &mz_scale {
+            if let Some(message) = linear_scale_warning(&reader, linear) {
+                log::warn!("{}: {message}", path.display());
+            }
+        }
         let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
             AcquisitionType::DdaPasef => {
                 self.read_dda_spectra(path, file_id, &reader, &mz_scale, &scale, config.ms2)?

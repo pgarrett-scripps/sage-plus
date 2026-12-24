@@ -137,5 +137,65 @@ The large gains are all in one series (PXD036134), the one that prompted the tes
 scale is off by about 9 ppm in fragment m/z and calibrated corrects it to -1 to -1.5 ppm. The two independent Pro 2
 runs change by less than 0.3% at 20 and 15 ppm. So the gain depends on the run, not on the model,
 and `calibrated` is a setting for runs whose linear fragment error is large. On `lfq_ultra2` it
-loses 16% of the complete precursors while the PSMs stay the same (57,537 and 57,498); why has not
-been examined.
+loses 16% of the complete precursors while the PSMs stay the same (57,537 and 57,498).
+
+## Why quantification changes (2026-12-24, after the result)
+
+LFQ looks for MS1 peaks within `lfq_settings.ppm_tolerance`, 5 ppm by default, of the theoretical m/z.
+`ms1_error.py` measures how far the peaks are: the monoisotopic MS1 peak in the precursor's own frame
+for 4,000 PSMs per file at 0.1% q-value.
+
+| Set | Scale | Median MS1 error, range over files | MS1 peaks within 5 ppm |
+|---|---|---|---|
+| lfq_pro2 | linear | +12.5 to +15.7 ppm | 2.0 to 6.8% |
+| lfq_pro2 | calibrated | -0.4 to +1.0 ppm | 87 to 91% |
+| lfq_ultra2 | linear | +1.7 to +2.0 ppm | 71 to 74% |
+| lfq_ultra2 | calibrated | +2.3 to +2.7 ppm | 60 to 62% |
+
+On `lfq_ultra2` the error rises with m/z on both scales: from about -2.5 ppm at m/z 300-500 to +4.7 at
+900-1300 on the linear one, and from -3.4 to +6.4 on the calibrated one. The stored calibration is not the
+better one there.
+
+A wider window on the same binary confirms the cause. Ratio error and CV are on the precursors all
+searches of the set quantified in every file (6,043 and 13,713).
+
+| Set | Scale | Window | Precursors in every file | Ratio error (log2) | CV |
+|---|---|---|---|---|---|
+| lfq_ultra2 | linear | 5 ppm | 8,038 | 0.425 | 0.320 |
+| lfq_ultra2 | calibrated | 5 ppm | 6,749 | 0.432 | 0.344 |
+| lfq_ultra2 | linear | 10 ppm | 9,790 | 0.330 | 0.226 |
+| lfq_ultra2 | calibrated | 10 ppm | 9,659 | 0.328 | 0.228 |
+| lfq_pro2 | linear | 5 ppm | 0 | - | - |
+| lfq_pro2 | linear | 25 ppm | 14,357 | 0.164 | 0.067 |
+| lfq_pro2 | calibrated | 5 ppm | 19,494 | 0.367 | 0.102 |
+
+These runs were chosen after the result was known, so they explain it and do not set a new default.
+
+## Warning for a run whose linear scale is off
+
+The largest difference between the linear scale and the file's own `MzCalibration` at m/z 400, 600, 800, 1000
+and 1200, from the metadata alone (`ms1_error.py RESULTS diff`), next to the change in PSMs at 20 and 10 ppm:
+
+| Data set | Difference | PSMs, 20 ppm | PSMs, 10 ppm |
+|---|---|---|---|
+| pro2_dia_hela_yeast | +19.4 ppm | +15.24% | +126.39% |
+| pro2_hela_yeast | +19.3 | +5.37% | +34.94% |
+| lfq_pro2 (four files) | +19.3 to +21.4 | LFQ 0 to 19,494 | |
+| pro_neurons | -6.3 | +0.01% | +1.57% |
+| ht_hela_200ng | -6.1 | +0.68% | +5.01% |
+| ultra_hye_15min | -3.8 | -0.95% | +1.82% |
+| scp_hela_10ng | -3.7 | -0.05% | +0.37% |
+| pro2_hela_coli_10 | -3.6 | -0.16% | +1.23% |
+| scp_tcell_40 | -3.4 | -0.12% | +2.14% |
+| pro2_hela_coli | -3.3 | +0.02% | +1.19% |
+| ht_k562_100ng | -3.2 | -0.31% | -1.66% |
+| ultra2_dia_5min | -2.3 | 0.00% | +1.22% |
+| ultra2_hye_15min | -2.0 | +0.16% | -0.19% |
+| lfq_ultra2 (six files) | -2.0 | LFQ 8,038 to 6,749 | |
+| pro_a549 | +1.3 | +0.08% | +0.40% |
+| pro_k562 | +1.2 | -0.02% | +0.14% |
+
+Sage Plus warns above 10 ppm, in the gap between 6.3 and 19.3. All runs above the limit are of one series, so
+the limit is not tested on other runs. The test fixture `recalibrated_dda.d`, a part of a real run, has 9.4 ppm at m/z 400
+and 14.0 at 200, so runs in the gap exist. Below the limit the difference does not tell whether calibrated
+helps: `ht_hela_200ng` gains and `lfq_ultra2` loses. It is a warning and not a rule for choosing the scale.
