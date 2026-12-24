@@ -1,6 +1,6 @@
 # Which m/z window should LFQ use to find MS1 peaks?
 
-Status: plan and rule, written 2026-12-24 before any search. Nothing here has been run.
+Status: tuned 2026-12-24 (below). No deciding set has been searched yet.
 
 LFQ takes every MS1 peak within `lfq_settings.ppm_tolerance` (5 ppm) of a precursor's theoretical m/z. MS1
 error is not centred on zero in every file: on two timsTOF sets (`benchmarks/tdf_mz_scale`) 26 to 98% of the
@@ -43,6 +43,26 @@ linear scale, the default. They set, once:
 
 Choice for 1 and 3: the value with the lowest CV on common precursors of `lfq_ultra2` among those with at least 98% of the
 highest number of complete precursors. The chosen values are committed here before the first deciding search.
+
+### Tuned values
+
+Set on `lfq_ultra2`, by the criteria above. CV is on the precursors complete in all arms shown together.
+
+| Value | Complete precursors | CV | |
+|---|---|---|---|
+| 5 ppm (`fixed`) | 8,056 | 0.335 | |
+| `wide` 7.5 ppm | 9,215 (94.4% of the best) | 0.245 | too few |
+| `wide` 10 ppm | 9,778 | 0.227 | |
+| `wide` 15 ppm | 9,706 (99.3%) | 0.216 | **chosen** |
+| `wide` 20 ppm | 9,374 (96.0%) | 0.208 | too few |
+| `adaptive` k = 3 | 9,954 | 0.221 | |
+| `adaptive` k = 4 | 9,800 (98.5%) | 0.216 | **chosen** |
+
+The rows for 7.5 and 20 ppm come from a first round, whose binary did not give repeatable results (below); their CV is on another
+common set (10 ppm: 9,760 and 0.218, 15 ppm: 9,711 and 0.209 there).
+**Centre:** the line lowers the MAD of the residuals from 2.90-2.96 to 2.41-2.50 ppm, by 14 to 17%, so the line is used.
+With k = 4 the width on this set is 14.3 to 14.8 ppm, so `adaptive` differs from `wide` mainly by its centre here.
+On `lfq_pro2` `fixed` has no complete precursor, `wide` 15 ppm 7,692, `centred` 18,965 and `adaptive` 18,733.
 
 **Deciding sets.** Every one has known ratios, and its LFQ window has never been varied by us. Files are in `runs.json`.
 
@@ -152,3 +172,9 @@ derived. The tuning sets are both timsTOF, so `wide` is set where the error is l
 - 2026-12-24, after review by the lead and before any search: rule 1 allows a loss of up to 2% unless its interval is below zero;
   rule 5 decides on the rows a user gets as quantified, has an upper limit of 1 point, and says when the *E. coli* run is a usable
   check; `pro_neurons` is reported; `wide` is not tuned again; order of the downloads.
+- 2026-12-24, after tuning and before any deciding search. The first round showed that repeats of one search differed slightly:
+  retention-time alignment took its rows in the order of a concurrent map. Fixed in 5620a3d. Two repeats of `fixed` on `lfq_ultra2` are now identical in
+  every column of `lfq.parquet` and `results.sage.parquet`. All arms, `fixed` too, run on the one binary named in `runs.json`; `run.py` refuses another.
+- Details the plan left open, set at the same time: a species enters the ratio error of gained precursors (rule 4) only with at least 20 of
+  them; the FASTA is `three_species.fasta` of PXD028735 cut to the species of the sample, without contaminants; LFQ sums the
+  charge states of a peptide (the default), so a "precursor" here is a peptide with its modifications.
