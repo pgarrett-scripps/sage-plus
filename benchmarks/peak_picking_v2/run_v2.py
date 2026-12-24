@@ -163,12 +163,17 @@ def main() -> None:
     parser.add_argument("--precursor-pass", action="store_true",
                         help="local_maximum only: one search at 200 ppm precursor tolerance, to set a "
                              "dataset's precursor tolerance by the protocol's rule")
+    parser.add_argument("--exploratory", action="store_true",
+                        help="allow --tolerance-grid on held-out data, for checks made after a decision "
+                             "(never part of an adoption verdict)")
     args = parser.parse_args()
 
     protocol = load(args.protocol, args.datasets)
     if args.arm not in arms_for(protocol, args.dataset):
         parser.error(f"arm {args.arm} may not run on {args.dataset} (see arms_for)")
     arm, data = protocol["arms"][args.arm], protocol["datasets"][args.dataset]
+    if args.tolerance_grid and data["role"] != "tuning" and not args.exploratory:
+        parser.error("--tolerance-grid runs on tuning data only (or with --exploratory)")
     if args.precursor_pass:
         if args.arm != "local_maximum":
             parser.error("--precursor-pass runs local_maximum only")
@@ -214,8 +219,6 @@ def main() -> None:
 
     tolerances = {"first": {"fragment_ppm": data["fragment_ppm"]}}
     if args.tolerance_grid:
-        if data["role"] != "tuning":
-            parser.error("--tolerance-grid runs on tuning data only")
         grid = [float(v) for v in args.tolerance_grid.split(",")]
         passes = tuple((f"search_tol{v:g}", v) for v in grid)
         tolerances["grid"] = grid

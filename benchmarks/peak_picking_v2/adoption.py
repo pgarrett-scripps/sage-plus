@@ -24,8 +24,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "peak_picking"))
 sys.path.insert(0, str(HERE))
-from run_v2 import load
 from summarize import Arm, check_same_spectra
+
+from run_v2 import load
 from summarize_v2 import entrapment_only, entrapment_ratio, read
 
 SPECIES = {"human": "_HUMAN", "yeast": "_YEAST", "ecoli": "_ECOLI"}

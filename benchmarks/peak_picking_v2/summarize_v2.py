@@ -23,8 +23,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "peak_picking"))
 sys.path.insert(0, str(HERE))
-from run_v2 import ENTRAPMENT_PREFIX, load
 from summarize import Arm, check_same_spectra
+
+from run_v2 import ENTRAPMENT_PREFIX, load
 
 
 def read(path: Path, columns: list[str]) -> dict:
