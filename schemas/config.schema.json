@@ -203,6 +203,21 @@
         }
       ]
     },
+    "BrukerMzScale": {
+      "description": "Which TOF-to-m/z scale timsTOF peaks are read on.",
+      "oneOf": [
+        {
+          "const": "linear",
+          "description": "timsrust's uncalibrated scale between the acquisition range limits.",
+          "type": "string"
+        },
+        {
+          "const": "calibrated",
+          "description": "Per-frame `MzCalibration` model, as used by Bruker software.",
+          "type": "string"
+        }
+      ]
+    },
     "BrukerProcessingConfig": {
       "additionalProperties": false,
       "properties": {
@@ -259,6 +274,10 @@
               "smoothing_window": 1
             }
           }
+        },
+        "mz_scale": {
+          "$ref": "#/$defs/BrukerMzScale",
+          "description": "TOF-to-m/z scale of MS1 and MS2 peaks. `linear` (default) is timsrust's\nuncalibrated scale, one line per run; `calibrated` applies each frame's\nMzCalibration model. A recalibrated run always uses its recalibration."
         }
       },
       "type": "object"

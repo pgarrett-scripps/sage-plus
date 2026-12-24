@@ -138,6 +138,7 @@
       "frame_splitting_params": {"Quadrupole": {"Even": 1}}
     },
     "ion_mobility_scale": "calibrated",
+    "mz_scale": "linear",
     "denoise": {
       "enabled": false,
       "mz_half_width": 3,

@@ -590,3 +590,106 @@ fn a_recalibrated_diapasef_run_uses_the_model_of_each_frame() {
     }
     assert!(parities.iter().all(|&peaks| peaks > 0), "{parities:?}");
 }
+
+#[test]
+fn mz_scale_is_linear_by_default_and_not_written_when_it_is() {
+    let config: BrukerProcessingConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(config.mz_scale, BrukerMzScale::Linear);
+    let json = serde_json::to_value(config).unwrap();
+    assert!(json.get("mz_scale").is_none());
+    let config: BrukerProcessingConfig =
+        serde_json::from_str(r#"{"mz_scale": "calibrated"}"#).unwrap();
+    assert_eq!(config.mz_scale, BrukerMzScale::Calibrated);
+    assert_eq!(
+        serde_json::to_value(config).unwrap()["mz_scale"],
+        "calibrated"
+    );
+}
+
+#[test]
+fn calibrated_mz_uses_the_acquisition_calibration_of_each_frame() {
+    // ProteoWizard 3.0.26121 on recalibrated_dda.d without its calibration.sqlite.
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let read = |mz_scale| {
+        let config = BrukerProcessingConfig {
+            mz_scale,
+            ..BrukerProcessingConfig::default()
+        };
+        TdfReader.parse(directory.path(), 0, config, true).unwrap()
+    };
+    let calibrated = read(BrukerMzScale::Calibrated);
+    let linear = read(BrukerMzScale::Linear);
+    for (id, mz) in [("4", 330.24834953635064), ("20", 391.1642023853747)] {
+        let (found, _) = base_peak(spectrum(&calibrated, 2, id));
+        assert!(ppm(found, mz) < 0.1, "precursor {id}: {found} against {mz}");
+        assert!(ppm(base_peak(spectrum(&linear, 2, id)).0, mz) > 1.0);
+    }
+    // Only m/z changes. Precursors stay as recorded.
+    for spectrum in linear.iter().filter(|spectrum| spectrum.ms_level == 2) {
+        let other = self::spectrum(&calibrated, 2, &spectrum.id);
+        assert_eq!(spectrum.intensity, other.intensity);
+        assert_eq!(spectrum.precursors[0].mz, other.precursors[0].mz);
+        assert_eq!(
+            spectrum.precursors[0].isolation_window,
+            other.precursors[0].isolation_window
+        );
+    }
+}
+
+#[test]
+fn a_linear_scale_far_from_the_files_calibration_is_warned_about() {
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let check = || {
+        let reader = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+        let linear = reader.linear_mz_scale().unwrap();
+        (
+            linear_mz_difference(&reader, &linear).unwrap().0,
+            linear_scale_warning(&reader, &linear),
+        )
+    };
+    let (before, warning) = check();
+    assert!(before.abs() < LINEAR_MZ_WARNING_PPM, "{before}");
+    assert_eq!(warning, None);
+
+    // m/z is proportional to C1: a calibration 30 ppm lower puts the linear scale 30 ppm above it.
+    let database = rusqlite::Connection::open(directory.path().join("analysis.tdf")).unwrap();
+    database
+        .execute("UPDATE MzCalibration SET C1 = C1 * (1 - 30e-6)", [])
+        .unwrap();
+    let (after, warning) = check();
+    assert!(after > 20.0 && after < 40.0, "{after}");
+    let warning = warning.unwrap();
+    assert!(
+        warning.contains(&format!("{after:+.1} ppm")) && warning.contains("bruker_config.mz_scale"),
+        "{warning}"
+    );
+
+    // A model the reader does not support does not stop a linear read.
+    database
+        .execute("UPDATE MzCalibration SET ModelType = 9", [])
+        .unwrap();
+    let reader = rawbridge::bruker::tdf::TdfReader::open(directory.path()).unwrap();
+    let linear = reader.linear_mz_scale().unwrap();
+    assert_eq!(linear_scale_warning(&reader, &linear), None);
+}
+
+#[test]
+fn a_run_read_twice_is_warned_about_once() {
+    let seen = Mutex::new(BTreeSet::new());
+    let warned = ["a.d", "b.d", "a.d"].map(|run| first_time(&seen, Path::new(run)));
+    assert_eq!(warned, [true, true, false]);
+}

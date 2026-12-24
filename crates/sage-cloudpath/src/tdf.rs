@@ -15,7 +15,11 @@ use sage_core::{
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Mutex;
-use std::{cmp::Ordering, collections::HashMap, path::Path};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+};
 
 /// timsTOF spectra are all measured by the TOF analyzer after CID.
 pub(crate) const TIMS_TOF: AcquisitionGroup = AcquisitionGroup {
@@ -94,6 +98,26 @@ impl Default for BrukerMS1CentoidingConfig {
     }
 }
 
+/// Which TOF-to-m/z scale timsTOF peaks are read on.
+#[derive(
+    Default, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BrukerMzScale {
+    /// timsrust's uncalibrated scale between the acquisition range limits.
+    #[default]
+    Linear,
+    /// Per-frame `MzCalibration` model, as used by Bruker software.
+    Calibrated,
+}
+
+impl BrukerMzScale {
+    /// Omitted from `results.json` when it is the default.
+    fn is_linear(&self) -> bool {
+        *self == Self::Linear
+    }
+}
+
 #[derive(Default, Deserialize, Serialize, Debug, Clone, Copy, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrukerProcessingConfig {
@@ -106,6 +130,11 @@ pub struct BrukerProcessingConfig {
     /// between the acquisition range limits, as in Beta 6 and earlier.
     #[serde(default)]
     pub ion_mobility_scale: BrukerMobilityScale,
+    /// TOF-to-m/z scale of MS1 and MS2 peaks. `linear` (default) is timsrust's
+    /// uncalibrated scale, one line per run; `calibrated` applies each frame's
+    /// MzCalibration model. A recalibrated run always uses its recalibration.
+    #[serde(default, skip_serializing_if = "BrukerMzScale::is_linear")]
+    pub mz_scale: BrukerMzScale,
     /// Opt-in dnoise denoising of MS1 frames before centroiding. Off by default.
     #[serde(default)]
     pub denoise: BrukerDenoiseConfig,
@@ -201,22 +230,77 @@ impl MobilityScale {
 enum MzScale<'a> {
     /// timsrust's uncalibrated scale, one for the whole run.
     Linear(LinearMzScale),
-    /// The calibration state of a recalibrated run (`calibration.sqlite`), one model per frame.
-    Recalibrated(&'a rawbridge::bruker::tdf::TdfReader),
+    /// One model per frame: the calibration state of a recalibrated run (`calibration.sqlite`),
+    /// else the acquisition's `MzCalibration`.
+    Calibrated(&'a rawbridge::bruker::tdf::TdfReader),
+}
+
+/// Difference between the two m/z scales, in ppm, above which a run read on the linear one is
+/// warned about. Of the 16 data sets in `benchmarks/tdf_mz_scale` thirteen differ by at most
+/// 6.3 ppm, and the three that lose many identifications or their MS1 quantification by 19 or more.
+const LINEAR_MZ_WARNING_PPM: f64 = 10.0;
+
+/// The runs [`linear_scale_warning`] was logged for.
+static LINEAR_MZ_WARNED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Whether `path` was not in `seen`, which it is added to.
+fn first_time(seen: &Mutex<BTreeSet<PathBuf>>, path: &Path) -> bool {
+    seen.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path.to_path_buf())
+}
+
+/// The largest difference, in ppm, of the linear scale from the `MzCalibration` model of the
+/// run's first frame between m/z 400 and 1200, where peptide precursors lie, and the m/z it is
+/// found at. `None` without a supported model: the linear scale does not need one.
+fn linear_mz_difference(
+    reader: &rawbridge::bruker::tdf::TdfReader,
+    linear: &LinearMzScale,
+) -> Option<(f64, f64)> {
+    let model = reader.mz_model(reader.frames().next()?.id).ok()?;
+    [400.0, 600.0, 800.0, 1000.0, 1200.0_f64]
+        .into_iter()
+        .filter_map(|mz| {
+            let calibrated = model.mz(linear.tof_index(mz)).ok()?;
+            Some(((mz / calibrated - 1.0) * 1e6, mz))
+        })
+        .max_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
+}
+
+/// What to tell the user of a run whose linear m/z scale is far from its calibration.
+fn linear_scale_warning(
+    reader: &rawbridge::bruker::tdf::TdfReader,
+    linear: &LinearMzScale,
+) -> Option<String> {
+    let (ppm, mz) = linear_mz_difference(reader, linear)?;
+    (ppm.abs() > LINEAR_MZ_WARNING_PPM).then(|| {
+        format!(
+            "the linear m/z scale differs from the calibration stored in this file by {ppm:+.1} \
+             ppm at m/z {mz}, so identifications and MS1 quantification can be lost; set \
+             `bruker_config.mz_scale` to \"calibrated\""
+        )
+    })
 }
 
 /// [`MzScale`] for the peaks of one frame.
 enum FrameMzScale {
     Linear(LinearMzScale),
-    Recalibrated(MzModel),
+    Calibrated(MzModel),
 }
 
 impl<'a> MzScale<'a> {
-    fn new(reader: &'a rawbridge::bruker::tdf::TdfReader) -> Result<Self, crate::Error> {
-        Ok(match reader.calibration_state() {
-            Some(_) => Self::Recalibrated(reader),
-            None => Self::Linear(reader.linear_mz_scale()?),
-        })
+    fn new(
+        reader: &'a rawbridge::bruker::tdf::TdfReader,
+        scale: BrukerMzScale,
+    ) -> Result<Self, crate::Error> {
+        if reader.calibration_state().is_none() && scale == BrukerMzScale::Linear {
+            return Ok(Self::Linear(reader.linear_mz_scale()?));
+        }
+        // An unsupported calibration model stops the search here, not frame by frame.
+        if let Some(frame) = reader.frames().next() {
+            reader.mz_model(frame.id)?;
+        }
+        Ok(Self::Calibrated(reader))
     }
 
     /// A recorded m/z of `frame` (a precursor or an isolation window edge), which is on the
@@ -225,7 +309,7 @@ impl<'a> MzScale<'a> {
     fn recorded(&self, frame: u64, mz: f64) -> Result<f64, String> {
         match self {
             Self::Linear(_) => Ok(mz),
-            Self::Recalibrated(reader) => reader
+            Self::Calibrated(reader) => reader
                 .recalibrated_mz(frame, mz)
                 .map_err(|e| format!("m/z {mz} of frame {frame}: {e}")),
         }
@@ -238,26 +322,28 @@ impl<'a> MzScale<'a> {
         window: IsolationWindow,
     ) -> Result<IsolationWindow, String> {
         Ok(match self {
-            Self::Linear(_) => window,
-            Self::Recalibrated(_) => IsolationWindow::from_bounds(
-                self.recorded(frame, window.lower)?,
-                self.recorded(frame, window.upper)?,
-                window.collision_energy,
-            ),
+            Self::Calibrated(reader) if reader.calibration_state().is_some() => {
+                IsolationWindow::from_bounds(
+                    self.recorded(frame, window.lower)?,
+                    self.recorded(frame, window.upper)?,
+                    window.collision_energy,
+                )
+            }
+            _ => window,
         })
     }
 
     fn frame(&self, id: u64) -> Result<FrameMzScale, String> {
         Ok(match self {
             Self::Linear(scale) => FrameMzScale::Linear(*scale),
-            Self::Recalibrated(reader) => {
-                FrameMzScale::Recalibrated(reader.mz_model(id).map_err(|e| e.to_string())?)
+            Self::Calibrated(reader) => {
+                FrameMzScale::Calibrated(reader.mz_model(id).map_err(|e| e.to_string())?)
             }
         })
     }
 
-    /// m/z of the peaks of one spectrum, whose TOF indices were summed over `frames`. With a
-    /// calibration state each peak gets the mean of the m/z values its frames give that index.
+    /// m/z of the peaks of one spectrum, whose TOF indices were summed over `frames`. With
+    /// calibrated m/z each peak gets the mean of the m/z values its frames give that index.
     /// Consecutive frames differ by far less than one TOF bin.
     fn spectrum(&self, frames: &[u64], tof_indices: &[u32]) -> Result<Vec<f32>, String> {
         if let Self::Linear(scale) = self {
@@ -277,7 +363,7 @@ impl<'a> MzScale<'a> {
                 let mz = (sum / models.len() as f64) as f32;
                 mz.is_finite()
                     .then_some(mz)
-                    .ok_or_else(|| format!("TOF index {tof} is outside the m/z recalibration"))
+                    .ok_or_else(|| format!("TOF index {tof} is outside the m/z calibration"))
             })
             .collect()
     }
@@ -288,7 +374,7 @@ impl FrameMzScale {
     fn mz(&self, tof: u32) -> f64 {
         match self {
             Self::Linear(scale) => scale.mz(f64::from(tof)),
-            Self::Recalibrated(model) => model.mz(f64::from(tof)).unwrap_or(f64::NAN),
+            Self::Calibrated(model) => model.mz(f64::from(tof)).unwrap_or(f64::NAN),
         }
     }
 }
@@ -407,7 +493,15 @@ impl TdfReader {
             }
         }
         let scale = MobilityScale::new(path, &reader, config.ion_mobility_scale)?;
-        let mz_scale = MzScale::new(&reader)?;
+        let mz_scale = MzScale::new(&reader, config.mz_scale)?;
+        if let MzScale::Linear(linear) = &mz_scale {
+            if let Some(message) = linear_scale_warning(&reader, linear) {
+                // A search can read a file more than once.
+                if first_time(&LINEAR_MZ_WARNED, path) {
+                    log::warn!("{}: {message}", path.display());
+                }
+            }
+        }
         let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
             AcquisitionType::DdaPasef => {
                 self.read_dda_spectra(path, file_id, &reader, &mz_scale, &scale, config.ms2)?
