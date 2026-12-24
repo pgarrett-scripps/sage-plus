@@ -10,6 +10,10 @@ entries are retained below for provenance.
 ## [Unreleased]
 
 ### Added
+- A warning for each file whose MS1 peaks lie mostly outside the m/z window of label-free
+  quantification (`lfq_settings.ppm_tolerance`), in the log and in `run-summary.json` with code
+  `lfq_ms1_error_outside_window`. It changes no result. The docs now say which rows of
+  `lfq.parquet` to use for which question.
 - `bruker_config.mz_scale`: `"calibrated"` reads timsTOF TDF peaks on each frame's `MzCalibration`
   model instead of the uncalibrated line. The default, `"linear"`, reads as before and is not written
   to `results.json`. A run read on the linear scale gets a warning when that scale is more than 10 ppm

@@ -785,9 +785,11 @@ impl Query<'_> {
 }
 
 mod grid;
+mod ms1_error;
 mod signal;
 
 pub use grid::*;
+pub use ms1_error::{ms1_errors, Ms1Error};
 use signal::*;
 
 #[cfg(test)]
