@@ -1,0 +1,167 @@
+{
+  "seg15": {
+    "a_psms": 76659,
+    "b_psms": 77680,
+    "psm_difference": -1021,
+    "psm_percent": -1.314366632337796,
+    "psm_interval": [
+      -1421.8461721797894,
+      -620.1538278202106
+    ],
+    "peptide_difference": -79,
+    "peptide_interval": [
+      -173.5870387737854,
+      15.587038773785395
+    ]
+  },
+  "gau15": {
+    "a_psms": 78869,
+    "b_psms": 77680,
+    "psm_difference": 1189,
+    "psm_percent": 1.530638516992791,
+    "psm_interval": [
+      800.4606592878995,
+      1577.5393407121005
+    ],
+    "peptide_difference": 37,
+    "peptide_interval": [
+      -46.85470538949136,
+      120.85470538949136
+    ]
+  },
+  "seg20": {
+    "a_psms": 81189,
+    "b_psms": 82117,
+    "psm_difference": -928,
+    "psm_percent": -1.130094864644349,
+    "psm_interval": [
+      -1250.8945859064186,
+      -605.1054140935814
+    ],
+    "peptide_difference": -140,
+    "peptide_interval": [
+      -248.37972280226103,
+      -31.620277197738957
+    ]
+  },
+  "gau20": {
+    "a_psms": 82939,
+    "b_psms": 82117,
+    "psm_difference": 822,
+    "psm_percent": 1.0010107529500591,
+    "psm_interval": [
+      514.4357767857209,
+      1129.564223214279
+    ],
+    "peptide_difference": -4,
+    "peptide_interval": [
+      -96.804380060646,
+      88.804380060646
+    ]
+  },
+  "seg30": {
+    "a_psms": 82833,
+    "b_psms": 84102,
+    "psm_difference": -1269,
+    "psm_percent": -1.5088820717699936,
+    "psm_interval": [
+      -1564.649652413495,
+      -973.350347586505
+    ],
+    "peptide_difference": -36,
+    "peptide_interval": [
+      -122.28979045407561,
+      50.289790454075614
+    ]
+  },
+  "gau30": {
+    "a_psms": 84483,
+    "b_psms": 84102,
+    "psm_difference": 381,
+    "psm_percent": 0.45302133124063637,
+    "psm_interval": [
+      132.4851013430642,
+      629.5148986569358
+    ],
+    "peptide_difference": 130,
+    "peptide_interval": [
+      49.06141103161181,
+      210.9385889683882
+    ]
+  },
+  "seg50": {
+    "a_psms": 79635,
+    "b_psms": 82035,
+    "psm_difference": -2400,
+    "psm_percent": -2.9255805448893764,
+    "psm_interval": [
+      -2691.154755888522,
+      -2108.845244111478
+    ],
+    "peptide_difference": -113,
+    "peptide_interval": [
+      -216.272581527302,
+      -9.727418472697991
+    ]
+  },
+  "gau50": {
+    "a_psms": 82268,
+    "b_psms": 82035,
+    "psm_difference": 233,
+    "psm_percent": 0.2840251112330103,
+    "psm_interval": [
+      1.594956298876923,
+      464.4050437011231
+    ],
+    "peptide_difference": 64,
+    "peptide_interval": [
+      -27.12855100912182,
+      155.12855100912182
+    ]
+  },
+  "lm15v50": {
+    "a_psms": 77680,
+    "b_psms": 82035,
+    "psm_difference": -4355,
+    "psm_percent": -5.3087096970805145,
+    "psm_interval": [
+      -4774.326026776078,
+      -3935.6739732239216
+    ],
+    "peptide_difference": -208,
+    "peptide_interval": [
+      -333.2582106776905,
+      -82.74178932230953
+    ]
+  },
+  "lm20v50": {
+    "a_psms": 82117,
+    "b_psms": 82035,
+    "psm_difference": 82,
+    "psm_percent": 0.09995733528372036,
+    "psm_interval": [
+      -260.56734496412884,
+      424.56734496412884
+    ],
+    "peptide_difference": 25,
+    "peptide_interval": [
+      -96.42733859851967,
+      146.42733859851967
+    ]
+  },
+  "lm30v50": {
+    "a_psms": 84102,
+    "b_psms": 82035,
+    "psm_difference": 2067,
+    "psm_percent": 2.5196562442859753,
+    "psm_interval": [
+      1762.9315292244894,
+      2371.068470775511
+    ],
+    "peptide_difference": 97,
+    "peptide_interval": [
+      -18.84646711544545,
+      212.84646711544545
+    ]
+  }
+}

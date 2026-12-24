@@ -1,0 +1,47 @@
+{
+  "sciex_gauss_tuned": {
+    "a_psms": 233176,
+    "b_psms": 232670,
+    "psm_difference": 506,
+    "psm_percent": 0.2174753943353247,
+    "psm_interval": [
+      188.64584021065986,
+      823.3541597893402
+    ],
+    "peptide_difference": 178,
+    "peptide_interval": [
+      58.461724500414945,
+      297.53827549958504
+    ]
+  },
+  "sciex_gauss_first": {
+    "a_psms": 223139,
+    "b_psms": 223198,
+    "psm_difference": -59,
+    "psm_percent": -0.026433928619432074,
+    "psm_interval": [
+      -346.74994165680073,
+      228.74994165680073
+    ],
+    "peptide_difference": 25,
+    "peptide_interval": [
+      -68.46038685953312,
+      118.46038685953312
+    ]
+  },
+  "sciex_lm_tol": {
+    "a_psms": 232670,
+    "b_psms": 223198,
+    "psm_difference": 9472,
+    "psm_percent": 4.243765625140011,
+    "psm_interval": [
+      8987.107777771878,
+      9956.892222228122
+    ],
+    "peptide_difference": 766,
+    "peptide_interval": [
+      605.7674593752945,
+      926.2325406247055
+    ]
+  }
+}

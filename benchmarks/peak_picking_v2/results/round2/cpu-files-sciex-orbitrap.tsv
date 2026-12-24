@@ -1,0 +1,2 @@
+sciex_tof	/home/patrick-garrett/Data/public/rawbridge/sciex/PXD028735/LFQ_TTOF6600_DDA_Condition_A_Sample_Alpha_01.wiff	30572,30871	peakPicking segment merge=0.5 snr=0 minSamples=1 intensity=apex msLevel=1-
+orbitrap	/home/patrick-garrett/Data/PXD001468/b1906_293T_proteinID_01A_QE3_122212.raw	33649,33948	peakPicking segment merge=0.5 snr=0 minSamples=3 intensity=apex msLevel=1-

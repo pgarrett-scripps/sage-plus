@@ -1,0 +1,162 @@
+{
+  "sciex6600_heldout": {
+    "family": "sciex_tof",
+    "role": "held_out",
+    "spectra": 362937,
+    "passes": {
+      "tuned": {
+        "arms": {
+          "local_maximum": {
+            "psms": 232670,
+            "peptides": 28604,
+            "entrapment_fdp": 0.012519791943239959,
+            "fragment_mad_ppm": 7.564676701356468,
+            "fragment_mad_se": 0.005175219917150841,
+            "tolerance_ppm": 20.0,
+            "lfq_error": 0.2854919365217713,
+            "lfq_se": 0.02063723143216284,
+            "lfq_proteins": 3016
+          },
+          "gaussian_1aee267": {
+            "psms": 233176,
+            "peptides": 28782,
+            "entrapment_fdp": 0.012294327948810501,
+            "fragment_mad_ppm": 7.429925347294054,
+            "fragment_mad_se": 0.0053382529478578095,
+            "tolerance_ppm": 20.0,
+            "lfq_error": 0.29209093390725827,
+            "lfq_se": 0.018370455989737845,
+            "lfq_proteins": 3418
+          },
+          "segment_merge0.5_snr0_minSamples1": {
+            "psms": 233260,
+            "peptides": 28685,
+            "entrapment_fdp": 0.011967786269072736,
+            "fragment_mad_ppm": 7.2575215963959785,
+            "fragment_mad_se": 0.005544301096534641,
+            "tolerance_ppm": 20.0,
+            "lfq_error": 0.27351169767660344,
+            "lfq_se": 0.03052291919494907,
+            "lfq_proteins": 3360
+          }
+        },
+        "decisions": {
+          "segment_merge0.5_snr0_minSamples1": {
+            "local_maximum": {
+              "1_non_inferior": true,
+              "psm_difference": 590,
+              "psm_interval": [
+                218.5093744077709,
+                961.4906255922291
+              ],
+              "peptide_difference": 81,
+              "peptide_interval": [
+                -54.522018248388775,
+                216.52201824838878
+              ],
+              "2_better": true,
+              "psm_better": true,
+              "fragment_mad_difference": -0.3071551049604899,
+              "fragment_mad_interval": [
+                -0.3302114910659079,
+                -0.28409871885507193
+              ],
+              "mad_better": false,
+              "lfq_better": false,
+              "3_entrapment_ok": true,
+              "entrapment_fdp": [
+                0.011967786269072736,
+                0.012519791943239959
+              ],
+              "4_cpu_ok": null,
+              "lfq_difference": -0.011980238845167857,
+              "lfq_interval": [
+                -0.12398862186505613,
+                0.10002814417472042
+              ],
+              "all": false
+            }
+          }
+        }
+      },
+      "first_pass": {
+        "arms": {
+          "local_maximum": {
+            "psms": 223198,
+            "peptides": 27838,
+            "entrapment_fdp": 0.012261303704218964,
+            "fragment_mad_ppm": 9.506504727680262,
+            "fragment_mad_se": 0.007889642627147428,
+            "tolerance_ppm": 50,
+            "lfq_error": 0.27742669709043305,
+            "lfq_se": 0.027822486570422265,
+            "lfq_proteins": 3068
+          },
+          "gaussian_1aee267": {
+            "psms": 223139,
+            "peptides": 27863,
+            "entrapment_fdp": 0.012005526788781922,
+            "fragment_mad_ppm": 9.29757442846224,
+            "fragment_mad_se": 0.00819269411878705,
+            "tolerance_ppm": 50,
+            "lfq_error": 0.27658696553215095,
+            "lfq_se": 0.017307339516877376,
+            "lfq_proteins": 3431
+          },
+          "segment_merge0.5_snr0_minSamples1": {
+            "psms": 223216,
+            "peptides": 27853,
+            "entrapment_fdp": 0.012247368481971057,
+            "fragment_mad_ppm": 9.134120078662505,
+            "fragment_mad_se": 0.008820403868313571,
+            "tolerance_ppm": 50,
+            "lfq_error": 0.2266522289447884,
+            "lfq_se": 0.028834121230139974,
+            "lfq_proteins": 3283
+          }
+        },
+        "decisions": {
+          "segment_merge0.5_snr0_minSamples1": {
+            "local_maximum": {
+              "1_non_inferior": true,
+              "psm_difference": 18,
+              "psm_interval": [
+                -298.9338128165761,
+                334.9338128165761
+              ],
+              "peptide_difference": 15,
+              "peptide_interval": [
+                -81.71792040895895,
+                111.71792040895895
+              ],
+              "2_better": false,
+              "psm_better": false,
+              "fragment_mad_difference": -0.37238464901775714,
+              "fragment_mad_interval": [
+                -0.4083603210292552,
+                -0.3364089770062591
+              ],
+              "mad_better": false,
+              "lfq_better": false,
+              "3_entrapment_ok": true,
+              "entrapment_fdp": [
+                0.012247368481971057,
+                0.012261303704218964
+              ],
+              "4_cpu_ok": null,
+              "lfq_difference": -0.05077446814564465,
+              "lfq_interval": [
+                -0.17258318665064135,
+                0.07103425035935204
+              ],
+              "all": false
+            }
+          }
+        }
+      }
+    },
+    "verdicts": {
+      "segment_merge0.5_snr0_minSamples1": "keep"
+    }
+  }
+}

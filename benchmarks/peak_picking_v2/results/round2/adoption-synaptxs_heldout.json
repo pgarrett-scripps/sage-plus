@@ -1,0 +1,134 @@
+{
+  "synaptxs_heldout": {
+    "family": "waters_tof",
+    "role": "held_out",
+    "spectra": 124502,
+    "verdicts": {
+      "segment_merge1_snr2_minSamples1": "keep"
+    },
+    "passes": {
+      "tuned": {
+        "arms": {
+          "local_maximum": {
+            "psms": 77680,
+            "peptides": 5644,
+            "entrapment_fdp": 0.012537116266484207,
+            "fragment_mad_ppm": 4.664891726164829,
+            "fragment_mad_se": 0.007685231297585531,
+            "tolerance_ppm": 15.0
+          },
+          "gaussian_1aee267": {
+            "psms": 82939,
+            "peptides": 5873,
+            "entrapment_fdp": 0.011324043674859117,
+            "fragment_mad_ppm": 5.41575518223928,
+            "fragment_mad_se": 0.007691551226591672,
+            "tolerance_ppm": 20.0
+          },
+          "segment_merge1_snr2_minSamples1": {
+            "psms": 81189,
+            "peptides": 5737,
+            "entrapment_fdp": 0.01103421574117121,
+            "fragment_mad_ppm": 5.333861844583598,
+            "fragment_mad_se": 0.008046944535286584,
+            "tolerance_ppm": 20.0
+          }
+        },
+        "decisions": {
+          "segment_merge1_snr2_minSamples1": {
+            "local_maximum": {
+              "1_non_inferior": true,
+              "psm_difference": 3509,
+              "psm_interval": [
+                3100.517270826594,
+                3917.482729173406
+              ],
+              "peptide_difference": 93,
+              "peptide_interval": [
+                -18.100464724993216,
+                204.10046472499323
+              ],
+              "2_better": true,
+              "psm_better": true,
+              "fragment_mad_difference": 0.6689701184187697,
+              "fragment_mad_interval": [
+                0.6351432232469549,
+                0.7027970135905846
+              ],
+              "mad_better": false,
+              "lfq_better": null,
+              "3_entrapment_ok": true,
+              "entrapment_fdp": [
+                0.01103421574117121,
+                0.012537116266484207
+              ],
+              "4_cpu_ok": true,
+              "all": true
+            }
+          }
+        }
+      },
+      "first_pass": {
+        "arms": {
+          "local_maximum": {
+            "psms": 82035,
+            "peptides": 5852,
+            "entrapment_fdp": 0.010039744185343216,
+            "fragment_mad_ppm": 8.86756737357748,
+            "fragment_mad_se": 0.009126792899139684,
+            "tolerance_ppm": 50
+          },
+          "gaussian_1aee267": {
+            "psms": 82268,
+            "peptides": 5916,
+            "entrapment_fdp": 0.010116691758064728,
+            "fragment_mad_ppm": 8.005516342457712,
+            "fragment_mad_se": 0.011041160765099067,
+            "tolerance_ppm": 50
+          },
+          "segment_merge1_snr2_minSamples1": {
+            "psms": 79635,
+            "peptides": 5739,
+            "entrapment_fdp": 0.010052006346753675,
+            "fragment_mad_ppm": 7.941553729959594,
+            "fragment_mad_se": 0.011129844917223197,
+            "tolerance_ppm": 50
+          }
+        },
+        "decisions": {
+          "segment_merge1_snr2_minSamples1": {
+            "local_maximum": {
+              "1_non_inferior": false,
+              "psm_difference": -2400,
+              "psm_interval": [
+                -2691.154755888522,
+                -2108.845244111478
+              ],
+              "peptide_difference": -113,
+              "peptide_interval": [
+                -216.272581527302,
+                -9.727418472697991
+              ],
+              "2_better": false,
+              "psm_better": false,
+              "fragment_mad_difference": -0.9260136436178854,
+              "fragment_mad_interval": [
+                -0.9697697731837267,
+                -0.8822575140520441
+              ],
+              "mad_better": false,
+              "lfq_better": null,
+              "3_entrapment_ok": true,
+              "entrapment_fdp": [
+                0.010052006346753675,
+                0.010039744185343216
+              ],
+              "4_cpu_ok": true,
+              "all": false
+            }
+          }
+        }
+      }
+    }
+  }
+}
