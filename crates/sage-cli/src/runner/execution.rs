@@ -73,6 +73,42 @@ impl Runner {
         warnings
     }
 
+    /// Warn once for each file whose MS1 peaks lie mostly outside the m/z
+    /// window of LFQ. It changes no result.
+    fn warn_of_ms1_error(
+        &self,
+        features: &[Feature],
+        ms1: &[ProcessedSpectrum],
+        filenames: &[String],
+    ) {
+        let settings = &self.parameters.quant.lfq_settings;
+        let errors = sage_core::lfq::ms1_errors(settings, features, ms1, filenames.len());
+        for ((error, name), path) in errors
+            .iter()
+            .zip(filenames)
+            .zip(&self.parameters.mzml_paths)
+        {
+            log::debug!(
+                "- {name}: MS1 error of {} precursors: median {:+.2} ppm, {:.4} within {} ppm",
+                error.precursors,
+                error.median,
+                error.share_within,
+                settings.ppm_tolerance
+            );
+            if error.outside_window() {
+                let linear_tdf = matches!(FileFormat::detect(path), FileFormat::TDF)
+                    && self.parameters.bruker_config.mz_scale
+                        == sage_cloudpath::tdf::BrukerMzScale::Linear;
+                let message = ms1_error_message(name, error, settings.ppm_tolerance, linear_tdf);
+                log::warn!("{message}");
+                self.events.emit(EventKind::Warning {
+                    code: "lfq_ms1_error_outside_window".into(),
+                    message,
+                });
+            }
+        }
+    }
+
     pub(super) fn scorer(&self) -> Scorer<'_> {
         Scorer {
             db: &self.database,
@@ -367,6 +403,7 @@ impl Runner {
         let areas = alignments.and_then(|alignments| {
             if self.parameters.quant.lfq {
                 log::trace!("performing LFQ");
+                self.warn_of_ms1_error(&outputs.features, &outputs.ms1, &filenames);
                 let mut areas = sage_core::lfq::build_feature_map(
                     self.parameters.quant.lfq_settings,
                     self.parameters.precursor_charge,
@@ -1226,6 +1263,31 @@ impl Runner {
         })
     }
 }
+
+/// What to tell the user of a file whose MS1 peaks LFQ mostly misses.
+fn ms1_error_message(
+    name: &str,
+    error: &sage_core::lfq::Ms1Error,
+    ppm_tolerance: f32,
+    linear_tdf: bool,
+) -> String {
+    let fix = if linear_tdf {
+        "try `bruker_config.mz_scale` \"calibrated\", or check the calibration of the file"
+    } else {
+        "check the calibration of the file"
+    };
+    format!(
+        "{name}: only {:.0}% of the MS1 peaks of its identified precursors are within \
+         `lfq_settings.ppm_tolerance` ({ppm_tolerance} ppm) of the theoretical m/z (median error \
+         {:+.1} ppm), so LFQ intensities will be missing or taken from other peaks; {fix}",
+        error.share_within * 100.0,
+        error.median
+    )
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/runner/execution.rs"]
+mod test;
 
 #[cfg(test)]
 #[path = "../../tests/unit/runner/variant.rs"]
