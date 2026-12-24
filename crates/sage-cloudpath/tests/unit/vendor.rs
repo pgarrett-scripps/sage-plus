@@ -139,6 +139,31 @@ fn profile_spectra_stay_profile() {
     assert_eq!(convert(spectrum, 0).representation, Representation::Profile);
 }
 
+/// msconvert's local maximum picker keeps zeros between peaks; they are left
+/// out with their mobility values. A profile spectrum keeps its zeros.
+#[test]
+fn zero_intensity_points_of_a_centroided_spectrum_are_left_out() {
+    let mut ms1 = ms2(rawbridge::Precursor::default());
+    ms1.ms_level = 1;
+    ms1.mz = vec![100.0, 200.0, 300.0, 400.0];
+    ms1.intensity = vec![0.0, 5.0, 0.0, 7.0];
+    ms1.ion_mobility = Some(IonMobilityArray {
+        unit: IonMobilityUnit::InverseK0VsPerCm2,
+        values: vec![0.7, 0.8, 0.9, 1.0],
+    });
+    let picked = convert(ms1.clone(), 0);
+    assert_eq!(picked.mz, [200.0, 400.0]);
+    assert_eq!(picked.intensity, [5.0, 7.0]);
+    assert_eq!(picked.mobility, Some(vec![0.8, 1.0]));
+
+    // Two values for four points: not the mobility of the two peaks left.
+    ms1.ion_mobility.as_mut().unwrap().values.truncate(2);
+    assert_eq!(convert(ms1.clone(), 0).mobility, None);
+
+    ms1.centroided = false;
+    assert_eq!(convert(ms1, 0).intensity, [0.0, 5.0, 0.0, 7.0]);
+}
+
 #[test]
 fn only_inverse_reduced_mobility_is_kept() {
     let mut ms1 = Spectrum::default();
