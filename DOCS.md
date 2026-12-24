@@ -558,6 +558,7 @@ For additional information about configuration options and output file formats, 
       "integration": "Sum",   // Optional["Sum" | "Apex"], use sum of MS1 traces in peak, or MS1 intensity at peak apex
       "spectral_angle": 0.7,  // Optional[float] {default = 0.7}, normalized spectral angle cutoff for calling an MS1 peak
       "ppm_tolerance": 5.0,    // Optional[float] {default = 5.0}, tolerance (in p.p.m.) for DICE window around calculated precursor mass
+      "ppm_window": "fixed",   // Optional["fixed" | "centered" | "adaptive"] {default = "fixed"}, where the m/z window is placed
       "rt_pct_tolerance": 0.5, // Optional[float] {default = 0.5}, symmetric match-between-runs RT tolerance as percent of total gradient length
       "mbr": true,             // Optional[bool] {default = true}, trace precursors into runs without direct MS2 evidence
       "recenter_on_apex": false, // Optional[bool] {default = false}, center each peak on its MS1 elution apex instead of the MS2 identification RT
@@ -1287,6 +1288,7 @@ channel-aware when these offsets are configured.
   - **integration**: String. The method used for integrating peak intensities, either "Sum" or "Apex" (default: "Sum").
   - **spectral_angle**: Float. Threshold for the spectral angle similarity measure, ranging from 0 to 1 (default: 0.7).
   - **ppm_tolerance**: Float. Tolerance for matching MS1 ions in parts per million (default: 5.0).
+  - **ppm_window**: `"fixed"` (default), `"centered"` or `"adaptive"`. Experimental. `fixed` searches `ppm_tolerance` around the theoretical m/z. `centered` moves that window by the file's own MS1 mass error, measured on the MS1 peaks of its PSMs at 0.1% spectrum q-value. `adaptive` is centered too and takes its half width from the spread of those errors, between 3 and 15 ppm; it does not use `ppm_tolerance`, with one exception. A file with fewer than 200 measured precursors, or whose errors have no clear center, keeps the `fixed` window with `ppm_tolerance` in every mode. The run log gives the window of each file.
   - **rt_pct_tolerance**: Float. Symmetric retention-time tolerance for match-between-runs, as a percentage of total gradient length (default: 0.5). For example, `0.5` searches +/-0.5% around the aligned retention time.
   - **mbr**: Boolean. Trace identified precursors into runs without direct MS2 evidence. Set this to `false` to quantify a precursor only in runs where it was identified (default: true).
   - **peptide_q_value**: Float from 0 to 1. Peptide q-value a PSM must reach before its precursor is quantified and traced (default: 0.01).

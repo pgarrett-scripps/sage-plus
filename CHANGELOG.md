@@ -10,6 +10,9 @@ entries are retained below for provenance.
 ## [Unreleased]
 
 ### Added
+- Experimental `lfq_settings.ppm_window`: `"centered"` places the LFQ m/z window on each file's
+  measured MS1 mass error, `"adaptive"` also sets its width from the spread of those errors. The
+  default, `"fixed"`, is as before and is not written to `results.json`.
 - `bruker_config.mz_scale`: `"calibrated"` reads timsTOF TDF peaks on each frame's `MzCalibration`
   model instead of the uncalibrated line. The default, `"linear"`, reads as before and is not written
   to `results.json`. A run read on the linear scale gets a warning when that scale is more than 10 ppm

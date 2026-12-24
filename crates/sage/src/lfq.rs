@@ -76,6 +76,26 @@ pub struct LfqSettings {
     /// apexes, and integration bounds follow the peak shape.
     #[serde(default = "default_recenter_on_apex")]
     pub recenter_on_apex: bool,
+    /// Where the m/z window is placed and how wide it is.
+    #[serde(default, skip_serializing_if = "PpmWindow::is_fixed")]
+    pub ppm_window: PpmWindow,
+    /// Experimental: let the center of a window be a line in m/z.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ppm_window_line: bool,
+    /// Experimental: half width of an adaptive window in scaled MADs.
+    #[serde(
+        default = "default_ppm_window_mads",
+        skip_serializing_if = "is_default_ppm_window_mads"
+    )]
+    pub ppm_window_mads: f32,
+}
+
+fn default_ppm_window_mads() -> f32 {
+    3.0
+}
+
+fn is_default_ppm_window_mads(value: &f32) -> bool {
+    *value == default_ppm_window_mads()
 }
 
 fn default_recenter_on_apex() -> bool {
@@ -99,6 +119,9 @@ impl Default for LfqSettings {
             peptide_q_value: 0.01,
             mbr: true,
             recenter_on_apex: default_recenter_on_apex(),
+            ppm_window: PpmWindow::Fixed,
+            ppm_window_line: false,
+            ppm_window_mads: default_ppm_window_mads(),
         }
     }
 }
@@ -106,6 +129,14 @@ impl Default for LfqSettings {
 impl LfqSettings {
     fn rt_tolerance(&self) -> f32 {
         self.rt_pct_tolerance / 100.0
+    }
+
+    /// Half width in ppm the windows are built with: the widest any file uses.
+    fn widest_ppm(&self) -> f32 {
+        match self.ppm_window {
+            PpmWindow::Adaptive => self.ppm_tolerance.max(MAX_ADAPTIVE_PPM),
+            PpmWindow::Fixed | PpmWindow::Centered => self.ppm_tolerance,
+        }
     }
 }
 
@@ -130,6 +161,14 @@ pub struct PrecursorRange {
     pub peptide: PeptideIx,
     pub file_id: usize,
     pub decoy: bool,
+}
+
+impl PrecursorRange {
+    /// Whether `mass` is within `ppm` of the middle of the window.
+    fn within_ppm(&self, mass: f32, ppm: f32) -> bool {
+        let middle = (self.mass_lo + self.mass_hi) / 2.0;
+        (mass - middle).abs() <= middle * ppm * 1e-6
+    }
 }
 
 /// Create a data structure analogous to [`IndexedDatabase`] - instaed of
@@ -203,6 +242,7 @@ pub fn build_feature_map(
     db: &IndexedDatabase,
 ) -> FeatureMap {
     let rt_tol = settings.rt_tolerance();
+    let widest_ppm = settings.widest_ppm();
     let ms2_confirmed = features
         .iter()
         .filter(|feat| feat.peptide_q <= settings.peptide_q_value && feat.label == 1)
@@ -352,9 +392,7 @@ pub fn build_feature_map(
             (precursor_charge.0..=precursor_charge.1).flat_map(move |charge| {
                 (0..N_ISOTOPES).flat_map(move |isotope| {
                     let mass = (range.mass_lo + isotope as f32 * NEUTRON) / charge as f32;
-                    let (mass_lo, mass_hi) =
-                        Tolerance::Ppm(-settings.ppm_tolerance, settings.ppm_tolerance)
-                            .bounds(mass);
+                    let (mass_lo, mass_hi) = Tolerance::Ppm(-widest_ppm, widest_ppm).bounds(mass);
 
                     let fwd = PrecursorRange {
                         mass_lo,
@@ -366,8 +404,7 @@ pub fn build_feature_map(
                     };
 
                     let (mass_lo, mass_hi) =
-                        Tolerance::Ppm(-settings.ppm_tolerance, settings.ppm_tolerance)
-                            .bounds(mass + 11.06);
+                        Tolerance::Ppm(-widest_ppm, widest_ppm).bounds(mass + 11.06);
 
                     // Shift the decoy by a full traced window, so that its
                     // window does not overlap the target's.
@@ -456,6 +493,29 @@ impl FeatureMap {
         spectra: &[ProcessedSpectrum],
         alignments: &[Alignment],
     ) -> HashMap<(PrecursorId, bool), QuantifiedPeak, fnv::FnvBuildHasher> {
+        let fixed = FileWindow::fixed(self.settings.ppm_tolerance);
+        self.quantify_in(db, spectra, alignments, &vec![fixed; alignments.len()])
+    }
+
+    /// The m/z window of every file, from the MS1 peaks of its own confident
+    /// PSMs unless the window is fixed.
+    pub fn windows(
+        &self,
+        features: &[Feature],
+        spectra: &[ProcessedSpectrum],
+        n_files: usize,
+    ) -> Vec<FileWindow> {
+        file_windows(&self.settings, features, spectra, n_files)
+    }
+
+    /// [`FeatureMap::quantify`] with the m/z window of each file.
+    pub fn quantify_in(
+        &self,
+        db: &IndexedDatabase,
+        spectra: &[ProcessedSpectrum],
+        alignments: &[Alignment],
+        windows: &[FileWindow],
+    ) -> HashMap<(PrecursorId, bool), QuantifiedPeak, fnv::FnvBuildHasher> {
         // Grids are keyed by the anchor file as well. With MBR every precursor
         // has a single cross-run anchor (`usize::MAX`); without MBR each
         // identified file has its own anchor RT, so it is traced on a private
@@ -473,9 +533,15 @@ impl FeatureMap {
             spectra.par_iter().for_each(|spectrum| {
                 let rt = alignments[spectrum.file_id].transform(spectrum.scan_start_time);
                 let query = self.rt_slice(rt, rt_tol);
+                let window = &windows[spectrum.file_id];
+                // The windows are built with the widest half width of any file.
+                let narrow = window.ppm < self.settings.widest_ppm();
 
-                let add_entry = |entry: &PrecursorRange, intensity: f32| {
+                let add_entry = |entry: &PrecursorRange, mass: f32, intensity: f32| {
                     if !self.settings.mbr && entry.file_id != spectrum.file_id {
+                        return;
+                    }
+                    if narrow && !entry.within_ppm(mass, window.ppm) {
                         return;
                     }
                     let id = match self.settings.combine_charge_states {
@@ -516,8 +582,9 @@ impl FeatureMap {
                     for (&mass, &intensity) in
                         spectrum.masses.iter().zip(spectrum.intensities.iter())
                     {
+                        let mass = window.correct(mass);
                         for entry in query.mass_lookup(mass) {
-                            add_entry(entry, intensity);
+                            add_entry(entry, mass, intensity);
                         }
                     }
                 } else {
@@ -527,8 +594,9 @@ impl FeatureMap {
                         .zip(spectrum.intensities.iter())
                         .zip(spectrum.mobilities.iter())
                     {
+                        let mass = window.correct(mass);
                         for entry in query.mass_mobility_lookup(mass, mobility) {
-                            add_entry(entry, intensity);
+                            add_entry(entry, mass, intensity);
                         }
                     }
                 }
@@ -786,9 +854,12 @@ impl Query<'_> {
 
 mod grid;
 mod signal;
+mod window;
 
 pub use grid::*;
 use signal::*;
+use window::{file_windows, MAX_ADAPTIVE_PPM};
+pub use window::{FileWindow, PpmWindow};
 
 #[cfg(test)]
 #[path = "../tests/unit/lfq.rs"]

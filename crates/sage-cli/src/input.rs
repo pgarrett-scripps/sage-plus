@@ -321,6 +321,13 @@ pub struct LfqOptions {
     /// Center extraction on the MS1 elution apex rather than the MS2
     /// identification RT.
     pub recenter_on_apex: Option<bool>,
+    /// Where the m/z window is placed: `fixed` (default), `centered` on each
+    /// file's MS1 error, or `adaptive`, centered with a width from its spread.
+    pub ppm_window: Option<sage_core::lfq::PpmWindow>,
+    /// Experimental: let the center of the window be a line in m/z.
+    pub ppm_window_line: Option<bool>,
+    /// Experimental: half width of an adaptive window in scaled MADs.
+    pub ppm_window_mads: Option<f32>,
 }
 
 impl From<LfqOptions> for LfqSettings {
@@ -335,6 +342,9 @@ impl From<LfqOptions> for LfqSettings {
             peptide_q_value: value.peptide_q_value.unwrap_or(default.peptide_q_value),
             mbr: value.mbr.unwrap_or(default.mbr),
             recenter_on_apex: value.recenter_on_apex.unwrap_or(default.recenter_on_apex),
+            ppm_window: value.ppm_window.unwrap_or(default.ppm_window),
+            ppm_window_line: value.ppm_window_line.unwrap_or(default.ppm_window_line),
+            ppm_window_mads: value.ppm_window_mads.unwrap_or(default.ppm_window_mads),
             mobility_pct_tolerance: value
                 .mobility_pct_tolerance
                 .unwrap_or(default.mobility_pct_tolerance),

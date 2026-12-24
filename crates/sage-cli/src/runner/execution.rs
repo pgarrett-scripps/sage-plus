@@ -367,13 +367,28 @@ impl Runner {
         let areas = alignments.and_then(|alignments| {
             if self.parameters.quant.lfq {
                 log::trace!("performing LFQ");
-                let mut areas = sage_core::lfq::build_feature_map(
+                let map = sage_core::lfq::build_feature_map(
                     self.parameters.quant.lfq_settings,
                     self.parameters.precursor_charge,
                     &outputs.features,
                     &self.database,
-                )
-                .quantify(&self.database, &outputs.ms1, &alignments);
+                );
+                let windows = map.windows(&outputs.features, &outputs.ms1, alignments.len());
+                if map.settings.ppm_window != sage_core::lfq::PpmWindow::Fixed {
+                    for (window, name) in windows.iter().zip(&filenames) {
+                        log::info!(
+                            "- {name}: LFQ m/z window ±{:.1} ppm, center {:+.1} ppm at m/z 400, {:+.1} at 1000 ({}; {} precursors, MAD {:.2} ppm)",
+                            window.ppm,
+                            window.center(400.0),
+                            window.center(1000.0),
+                            if window.centered { "measured" } else { "no clear MS1 error, window as set" },
+                            window.precursors,
+                            window.mad
+                        );
+                    }
+                }
+                let mut areas =
+                    map.quantify_in(&self.database, &outputs.ms1, &alignments, &windows);
 
                 let q_precursor = sage_core::fdr::picked_precursor(&mut areas);
                 self.events.emit(EventKind::QuantificationCompleted {
