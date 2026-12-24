@@ -89,3 +89,53 @@ new default would also need a decision on what to do with such files.
   more than 36 comparisons at a fixed 0.5% would fail by chance; the note on the PXD036134 runs; one more
   independent run. The PRIDE listing gives PXD084081 as Pro 2, but the file itself says timsTOF Pro, so
   it is `pro_neurons`, and `pro2_hela_coli_10` was added for Pro 2.
+- 2026-12-23, before any timing run: `read_time.py` measures the read time with quantification on, because
+  Sage Plus skips MS1 otherwise, and with the first 500 proteins of the FASTA, because a file is read
+  completely before it is searched. The file is read once beforehand to fill the page cache.
+- 2026-12-24, after the searches: `summarize.py` stopped on `lfq_pro2`, where no linear precursor reaches 1%
+  q-value. It now reports such a set as not comparable and condition 3 as not met. The rule is unchanged.
+- 2026-12-24: the read time (condition 4) was not measured, because conditions 1 and 3 had already failed.
+
+## Result (2026-12-24): `linear` stays the default
+
+All 44 searches finished; the numbers are from `summarize.py`.
+
+| Condition | Met | Why |
+|---|---|---|
+| 1. No loss of PSMs | no | `ht_k562_100ng`: -0.63% at 15 ppm (interval -836 to -443 of 99,769), -1.66% at 10 ppm |
+| 2. Geometric mean above 1 | yes | 1.017 at 20 ppm, 1.044 at 15, 1.107 at 10 |
+| 3. Quantification | no | see below |
+| 4. Read time | not measured | cannot change the outcome |
+
+PSMs at 1%, linear to calibrated. The two last rows are under 5,000 PSMs and do not decide.
+
+| Run | Model | 20 ppm | 15 ppm | 10 ppm |
+|---|---|---|---|---|
+| pro_k562 | Pro | -0.02% | +0.05% | +0.14% |
+| pro_a549 | Pro | +0.08% | +0.04% | +0.40% |
+| pro_neurons | Pro | +0.01% | +0.29% | +1.57% |
+| pro2_hela_yeast | Pro 2 | +5.37% | +12.83% | +34.94% |
+| pro2_dia_hela_yeast | Pro 2, dia | +15.24% | +45.12% | +126.39% |
+| pro2_hela_coli | Pro 2 | +0.02% | +0.14% | +1.19% |
+| pro2_hela_coli_10 | Pro 2 | -0.16% | +0.22% | +1.23% |
+| scp_hela_10ng | SCP | -0.05% | +0.12% | +0.37% |
+| scp_tcell_40 | SCP | -0.12% | +0.68% | +2.14% |
+| ht_k562_100ng | HT | -0.31% | -0.63% | -1.66% |
+| ht_hela_200ng | HT | +0.68% | +1.84% | +5.01% |
+| ultra2_hye_15min | Ultra 2 | +0.16% | -0.04% | -0.19% |
+| ultra_hye_15min | Ultra | -0.95% | +0.44% | +1.82% |
+| ultra2_dia_5min | Ultra 2, dia | 0.00% | -0.39% | +1.22% |
+
+| Quantification set | Measure | linear | calibrated |
+|---|---|---|---|
+| lfq_ultra2 | precursors in every file | 8,038 | 6,749 |
+| | ratio error (log2) | 0.431 | 0.441 |
+| | CV | 0.326 | 0.350 |
+| lfq_pro2 | precursors in every file | 0 | 19,494 |
+
+The large gains are all in one series (PXD036134), the one that prompted the test. There the linear
+scale is off by about 9 ppm in fragment m/z and calibrated corrects it to -1 to -1.5 ppm. The two independent Pro 2
+runs change by less than 0.3% at 20 and 15 ppm. So the gain depends on the run, not on the model,
+and `calibrated` is a setting for runs whose linear fragment error is large. On `lfq_ultra2` it
+loses 16% of the complete precursors while the PSMs stay the same (57,537 and 57,498); why has not
+been examined.

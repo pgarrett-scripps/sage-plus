@@ -154,6 +154,11 @@ def main() -> None:
         found = {scale: complete(pq.read_table(folder / "search/lfq.parquet").to_pylist(), files)
                  for scale, folder in zip(runs["scales"], pair)}
         common = found["linear"].keys() & found["calibrated"].keys()
+        if not common:  # no ratio or CV to compare: the rule cannot be met on this set
+            result["quantification"][name] = {scale: {"complete_precursors": len(values)}
+                                              for scale, values in found.items()} | {"pass": None}
+            passed = False
+            continue
         expected = data["expected_log2_b_over_a"]
         rows = {scale: quantification({k: v for k, v in values.items() if k in common}, len(data["A"]), expected)
                 | {"complete_precursors": len(values)} for scale, values in found.items()}
