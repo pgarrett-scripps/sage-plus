@@ -71,6 +71,8 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- Retention-time alignment no longer depends on the iteration order of a concurrent map. Repeats of one
+  search gave slightly different aligned retention times, and with them scores, q-values and a few PSMs.
 - All-ion MS2 spectra (Waters MSe, Agilent All Ions, Thermo AIF) are no longer searched against the
   middle of their isolation window as if it were a precursor. Without `wide_window` they are left
   out, with one warning per file that gives their number; with `wide_window` they are searched by
