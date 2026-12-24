@@ -234,7 +234,7 @@ fn fixture(vendor: &str, name: &str) -> Option<std::path::PathBuf> {
 fn vendor_fixtures_are_detected_and_read() {
     for (vendor, name, spectra) in [
         ("Waters", "Minimal_DDA.raw", Some(9)),
-        ("Waters", "HDDDA_Short_noLM.raw", Some(400)),
+        ("Waters", "HDDDA_Short_noLM.raw", Some(2)),
         ("Agilent", "RS080806_APCI_PIscan_CE35.d", Some(170)),
         (
             "Agilent",
@@ -355,10 +355,11 @@ fn peak_picking_centroids_a_profile_vendor_file() {
 
 #[test]
 fn peak_picking_is_off_by_default_and_maps_to_msconvert_local_maximum() {
-    assert_eq!(
-        VendorConfig::default().settings(),
-        rawbridge::Settings::default()
-    );
+    let mut combined = rawbridge::Settings::default();
+    combined.waters.combine_ion_mobility_spectra = true;
+    combined.agilent.combine_ion_mobility_spectra = true;
+    combined.mobilion.combine_ion_mobility_spectra = true;
+    assert_eq!(VendorConfig::default().settings(), combined);
     let on = VendorConfig { peak_picking: true }.settings();
     assert_eq!(
         on.peak_picking.msconvert_filter().as_deref(),
@@ -367,6 +368,54 @@ fn peak_picking_is_off_by_default_and_maps_to_msconvert_local_maximum() {
     let config: VendorConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(config, VendorConfig::default());
     assert!(serde_json::from_str::<VendorConfig>(r#"{"peak_picking": true, "x": 1}"#).is_err());
+}
+
+/// Ion mobility scans become one spectrum per scan with every point of its
+/// drift bins; a file without ion mobility is read as msconvert's default.
+#[test]
+fn ion_mobility_scans_are_combined_and_other_files_unchanged() {
+    let open = |path: &std::path::Path, settings: &rawbridge::Settings| {
+        let run = rawbridge::open_with(path, settings).unwrap();
+        (0..run.len())
+            .map(|i| run.get(i).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let settings = VendorConfig::default().settings();
+    let msconvert_default = rawbridge::Settings::default();
+    if let Some(path) = fixture("Waters", "HDDDA_Short_noLM.raw") {
+        let bins = open(&path, &msconvert_default);
+        let combined = open(&path, &settings);
+        assert_eq!((bins.len(), combined.len()), (400, 2));
+        assert!(combined.iter().all(|s| is_combined(&s.native_id)));
+        let total = |spectra: &[Spectrum]| -> f64 {
+            spectra
+                .iter()
+                .flat_map(|s| &s.intensity)
+                .map(|&i| f64::from(i))
+                .sum()
+        };
+        assert!(total(&combined) > 0.0);
+        assert_eq!(total(&bins), total(&combined));
+    }
+    for (vendor, name) in [
+        ("Waters", "Minimal_DDA.raw"),
+        ("Agilent", "RS080806_APCI_PIscan_CE35.d"),
+    ] {
+        let Some(path) = fixture(vendor, name) else {
+            continue;
+        };
+        let read = open(&path, &settings);
+        assert_eq!(read, open(&path, &msconvert_default), "{name}");
+        assert!(!read.iter().any(|s| is_combined(&s.native_id)), "{name}");
+    }
+}
+
+#[test]
+fn combined_ion_mobility_spectra_are_told_by_their_native_id() {
+    assert!(is_combined("merged=17496 function=4 block=904"));
+    assert!(is_combined("merged=3 frame=3"));
+    assert!(!is_combined("merged=12 row=4"));
+    assert!(!is_combined("function=1 process=0 scan=1"));
 }
 
 fn decode_error(index: usize) -> rawbridge::Error {
@@ -441,11 +490,11 @@ fn an_ms2_only_read_reports_each_ms2_spectrum_once() {
         let read = read(&path, 0, requires_ms1, VendorConfig::default()).unwrap();
         assert_eq!(
             read.report.by_ms_level,
-            [(1, 200), (2, 200)].into_iter().collect(),
+            [(1, 1), (2, 1)].into_iter().collect(),
             "requires_ms1 {requires_ms1}"
         );
-        let undecoded = if requires_ms1 { 0 } else { 200 };
+        let undecoded = if requires_ms1 { 0 } else { 1 };
         assert_eq!(read.report.metadata_only, undecoded);
-        assert_eq!(read.report.read, 400 - undecoded);
+        assert_eq!(read.report.read, 2 - undecoded);
     }
 }

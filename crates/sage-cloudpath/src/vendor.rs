@@ -1,8 +1,9 @@
 //! Vendor formats Sage reads only through rawbridge's msconvert adapters:
 //! Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu
 //! `.lcd`. Each spectrum is msconvert's conversion of the vendor file under
-//! msconvert's default reader settings, so it carries what an mzML written by
-//! msconvert would: Sage maps it as its mzML reader maps such a file.
+//! msconvert's default reader settings plus `--combineIonMobilitySpectra`, so it
+//! carries what an mzML written by msconvert would: Sage maps it as its mzML
+//! reader maps such a file.
 
 use sage_core::{
     mass::Tolerance,
@@ -30,10 +31,15 @@ pub struct VendorConfig {
 }
 
 impl VendorConfig {
-    /// The rawbridge settings these choices apply.
+    /// The rawbridge settings these choices apply. Ion mobility scans are always
+    /// combined, as they are for timsTOF: msconvert's default, one spectrum per
+    /// drift bin, spreads the fragments of a precursor over up to 200 spectra.
     pub fn settings(&self) -> rawbridge::Settings {
         let mut settings = rawbridge::Settings::default();
         settings.peak_picking.enabled = self.peak_picking;
+        settings.waters.combine_ion_mobility_spectra = true;
+        settings.agilent.combine_ion_mobility_spectra = true;
+        settings.mobilion.combine_ion_mobility_spectra = true;
         settings
     }
 }
@@ -81,6 +87,15 @@ pub fn read(
             }
         }
     }
+    let combined = spectra.iter().filter(|s| is_combined(&s.id)).count();
+    if combined > 0 {
+        log::info!(
+            "{}: ion mobility scans combined, {} of {} spectra (as msconvert --combineIonMobilitySpectra)",
+            path.display(),
+            combined,
+            spectra.len()
+        );
+    }
     let report = tally.report(run.read_report());
     let unreadable = tally.unreadable;
     let skipped = tally.skipped;
@@ -105,6 +120,13 @@ pub fn read(
         unreadable,
         report,
     })
+}
+
+/// Whether a native id is that of a combined ion mobility spectrum: `merged=`
+/// with a `block` (Waters) or a `frame` (Agilent, Mobilion). Agilent's
+/// `merged= row=` ids are its non-MS scans.
+pub(crate) fn is_combined(id: &str) -> bool {
+    id.starts_with("merged=") && (id.contains(" block=") || id.contains(" frame="))
 }
 
 /// Why a read that returned no spectrum failed, when every spectrum failed to

@@ -11,7 +11,8 @@ entries are retained below for provenance.
 
 ### Added
 - Waters `.raw`, SCIEX `.wiff`, Agilent `.d`, Bruker BAF `.d` and Shimadzu `.lcd` input, read
-  through rawbridge's msconvert adapters with msconvert's default reader settings. Formats are
+  through rawbridge's msconvert adapters with msconvert's default reader settings, except that
+  ion mobility scans are combined into one spectrum (`--combineIonMobilitySpectra`). Formats are
   told apart by content, not extension: a Waters `.raw` directory is no longer read as Thermo, nor
   an Agilent or BAF `.d` as timsTOF. A file whose MS2 spectra are profile data is refused with
   the fix, not searched; `"vendor_config": {"peak_picking": true}` (default off, omitted from
