@@ -1,6 +1,6 @@
 # Which m/z window should LFQ use to find MS1 peaks?
 
-Status: tuned 2026-12-24 (below). No deciding set has been searched yet.
+Status: decided 2026-12-24. No arm passes, 5 ppm stays. The remaining sets are descriptive (see the last section).
 
 LFQ takes every MS1 peak within `lfq_settings.ppm_tolerance` (5 ppm) of a precursor's theoretical m/z. MS1
 error is not centred on zero in every file: on two timsTOF sets (`benchmarks/tdf_mz_scale`) 26 to 98% of the
@@ -178,3 +178,6 @@ derived. The tuning sets are both timsTOF, so `wide` is set where the error is l
 - Details the plan left open, set at the same time: a species enters the ratio error of gained precursors (rule 4) only with at least 20 of
   them; the FASTA is `three_species.fasta` of PXD028735 cut to the species of the sample, without contaminants; LFQ sums the
   charge states of a peptide (the default), so a "precursor" here is a peptide with its modifications.
+- 2026-12-24, after `qe_hfx` and part of `fusion`: `astral` and the exclusive timing runs are left out. Every arm already fails a rule
+  (`wide` and `adaptive` rule 1, `centred` rule 4), so neither can change the outcome. The other sets are still searched and are descriptive.
+  `transfers.py` describes how transferred intensities behave with and without a filter on `extraction_q_value`; it decides nothing.
