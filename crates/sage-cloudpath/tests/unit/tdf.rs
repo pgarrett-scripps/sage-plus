@@ -686,3 +686,10 @@ fn a_linear_scale_far_from_the_files_calibration_is_warned_about() {
     let linear = reader.linear_mz_scale().unwrap();
     assert_eq!(linear_scale_warning(&reader, &linear), None);
 }
+
+#[test]
+fn a_run_read_twice_is_warned_about_once() {
+    let seen = Mutex::new(BTreeSet::new());
+    let warned = ["a.d", "b.d", "a.d"].map(|run| first_time(&seen, Path::new(run)));
+    assert_eq!(warned, [true, true, false]);
+}

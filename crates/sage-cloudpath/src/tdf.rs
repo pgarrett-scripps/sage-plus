@@ -15,7 +15,11 @@ use sage_core::{
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Mutex;
-use std::{cmp::Ordering, collections::HashMap, path::Path};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+};
 
 /// timsTOF spectra are all measured by the TOF analyzer after CID.
 pub(crate) const TIMS_TOF: AcquisitionGroup = AcquisitionGroup {
@@ -235,6 +239,16 @@ enum MzScale<'a> {
 /// warned about. Of the 16 data sets in `benchmarks/tdf_mz_scale` thirteen differ by at most
 /// 6.3 ppm, and the three that lose many identifications or their MS1 quantification by 19 or more.
 const LINEAR_MZ_WARNING_PPM: f64 = 10.0;
+
+/// The runs [`linear_scale_warning`] was logged for.
+static LINEAR_MZ_WARNED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Whether `path` was not in `seen`, which it is added to.
+fn first_time(seen: &Mutex<BTreeSet<PathBuf>>, path: &Path) -> bool {
+    seen.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(path.to_path_buf())
+}
 
 /// The largest difference, in ppm, of the linear scale from the `MzCalibration` model of the
 /// run's first frame between m/z 400 and 1200, where peptide precursors lie, and the m/z it is
@@ -482,7 +496,10 @@ impl TdfReader {
         let mz_scale = MzScale::new(&reader, config.mz_scale)?;
         if let MzScale::Linear(linear) = &mz_scale {
             if let Some(message) = linear_scale_warning(&reader, linear) {
-                log::warn!("{}: {message}", path.display());
+                // A search can read a file more than once.
+                if first_time(&LINEAR_MZ_WARNED, path) {
+                    log::warn!("{}: {message}", path.display());
+                }
             }
         }
         let (mut spectra, ms2_unreadable) = match reader.acquisition_type() {
