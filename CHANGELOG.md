@@ -66,6 +66,11 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- All-ion MS2 spectra (Waters MSe, Agilent All Ions, Thermo AIF) are no longer searched against the
+  middle of their isolation window as if it were a precursor. Without `wide_window` they are left
+  out, with one warning per file that gives their number; with `wide_window` they are searched by
+  their window as before. Vendor files only: an mzML of such a run states that middle as a selected
+  ion.
 - Recalibrated timsTOF runs: a calibration state in the `.d` folder's `calibration.sqlite`, written
   by Bruker software after (or, for a lock mass, during) the acquisition, is applied to MS1 and MS2
   m/z and to 1/K0, frame by frame, as Bruker software and ProteoWizard do. It was ignored without a

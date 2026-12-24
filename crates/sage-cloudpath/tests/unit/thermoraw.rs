@@ -410,3 +410,27 @@ fn a_file_that_is_not_thermo_is_refused() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/thermo");
     assert!(ThermoRawReader::with_file_id(0).parse(&path, true).is_err());
 }
+
+/// Thermo all-ion fragmentation (AIF): the window without a selected m/z.
+#[test]
+fn a_missing_selected_mz_marks_the_precursor_and_keeps_the_window() {
+    let reader = ThermoRawReader::with_file_id(0);
+    let converted = |set: fn(&mut RbPrecursor)| {
+        let mut spectrum = record(3, 2);
+        let mut precursor = thermo_precursor(None, Some(700.0), Some(800.0), None, Some(1));
+        set(&mut precursor);
+        spectrum.precursors = vec![precursor];
+        reader.convert(spectrum).precursors[0].clone()
+    };
+    let all_ion = converted(|p| p.selected_mz = None);
+    assert!(all_ion.no_selected_ion);
+    assert_eq!(all_ion.mz, 700.0);
+    assert_eq!(all_ion.isolation_window, Some(Tolerance::Da(-400.0, 400.0)));
+    assert!(!converted(|_| ()).no_selected_ion);
+    // A selected m/z out of range is a bad value, not all-ion fragmentation: the target is searched.
+    let implausible = converted(|p| p.selected_mz = Some(0.0));
+    assert_eq!(
+        (implausible.mz, implausible.no_selected_ion),
+        (700.0, false)
+    );
+}

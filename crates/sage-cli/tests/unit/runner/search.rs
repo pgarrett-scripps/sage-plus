@@ -1,4 +1,5 @@
 use super::{ms2_without_precursor_warnings, release_unread_ms1_columns};
+use sage_core::mass::Tolerance;
 use sage_core::spectrum::{Precursor, ProcessedSpectrum};
 
 /// The columns LFQ reads survive; the charge columns it never reads are freed.
@@ -88,7 +89,7 @@ fn precursor_less_ms2_scans_are_counted_per_file() {
     ];
 
     let warnings =
-        ms2_without_precursor_warnings(&spectra, 15, |file_id| format!("file-{file_id}"));
+        ms2_without_precursor_warnings(&spectra, 15, false, |file_id| format!("file-{file_id}"));
 
     assert_eq!(
         warnings,
@@ -107,8 +108,54 @@ fn precursor_less_ms2_warnings_are_empty_when_every_scan_has_one() {
     let spectra = vec![ms2(0, 20, true), ms2(1, 20, true)];
 
     assert!(
-        ms2_without_precursor_warnings(&spectra, 15, |file_id| format!("file-{file_id}"))
+        ms2_without_precursor_warnings(&spectra, 15, false, |file_id| format!("file-{file_id}"))
             .is_empty()
     );
-    assert!(ms2_without_precursor_warnings(&[], 15, |_| String::new()).is_empty());
+    assert!(ms2_without_precursor_warnings(&[], 15, false, |_| String::new()).is_empty());
+}
+
+/// All-ion MS2 scans record a window and no precursor: one warning per file in a narrow-window
+/// search, none with `wide_window`, which searches them by that window.
+#[test]
+fn all_ion_ms2_scans_are_counted_per_file_unless_searched_by_window() {
+    let all_ion = |file_id| {
+        let mut spectrum = ms2(file_id, 20, true);
+        spectrum.precursors[0].no_selected_ion = true;
+        spectrum.precursors[0].isolation_window = Some(Tolerance::Da(-400.0, 400.0));
+        spectrum
+    };
+    let spectra = vec![
+        all_ion(1),
+        all_ion(0),
+        all_ion(1),
+        ms2(1, 20, true),
+        ms2(1, 20, false),
+    ];
+    let warnings = |wide_window| {
+        ms2_without_precursor_warnings(&spectra, 15, wide_window, |file_id| {
+            format!("file-{file_id}")
+        })
+    };
+    let missing = "file-1: 1 MS2 scan was not searched because no precursor was recorded for it";
+    assert_eq!(
+        warnings(false),
+        vec![
+            "file-0: 1 MS2 scan was not searched because no precursor ion was selected for it \
+             (all-ion fragmentation); `wide_window` searches such scans by their isolation window",
+            missing,
+            "file-1: 2 MS2 scans were not searched because no precursor ion was selected for them \
+             (all-ion fragmentation); `wide_window` searches such scans by their isolation window",
+        ]
+    );
+    assert_eq!(warnings(true), vec![missing]);
+
+    let mut unknown = all_ion(0);
+    unknown.precursors[0].isolation_window = None;
+    assert_eq!(
+        ms2_without_precursor_warnings(&[unknown], 15, true, |_| "a".into()),
+        vec![
+            "a: 1 MS2 scan was not searched because neither a precursor ion nor an isolation \
+             window was recorded for it"
+        ]
+    );
 }

@@ -595,3 +595,28 @@ fn thermo_filters_name_the_ms1_scan_mode_and_window() {
     assert!(Ms1Scan::Zoom.is_narrow());
     assert!(!Ms1Scan::Full.is_narrow());
 }
+
+#[test]
+fn a_spectrum_without_a_selected_ion_is_searched_by_its_window_only() {
+    let spectrum = |no_selected_ion, isolation_window| ProcessedSpectrum {
+        level: 2,
+        masses: vec![100.0; 20],
+        precursors: vec![Precursor {
+            mz: 600.0,
+            isolation_window,
+            no_selected_ion,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let window = Some(Tolerance::Da(-400.0, 400.0));
+    let selected = spectrum(false, window);
+    assert!(selected.is_searchable_in(15, false) && selected.is_searchable_in(15, true));
+    let all_ion = spectrum(true, window);
+    assert!(!all_ion.is_searchable_in(15, false) && all_ion.is_searchable_in(15, true));
+    // Without a window there is nothing to search it by.
+    let unknown = spectrum(true, None);
+    assert!(!unknown.is_searchable_in(15, false) && !unknown.is_searchable_in(15, true));
+    // The other conditions still hold.
+    assert!(!selected.is_searchable_in(21, true));
+}

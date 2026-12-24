@@ -197,7 +197,10 @@ pub fn profile_msn(spectra: &[RawSpectrum]) -> usize {
 }
 
 /// A rawbridge spectrum as a Sage spectrum.
-pub(crate) fn convert(spectrum: rawbridge::Spectrum, file_id: usize) -> RawSpectrum {
+pub(crate) fn convert(mut spectrum: rawbridge::Spectrum, file_id: usize) -> RawSpectrum {
+    if spectrum.centroided {
+        drop_zero_intensity(&mut spectrum);
+    }
     let ms_level = spectrum.ms_level;
     let precursors = spectrum
         .precursors
@@ -251,8 +254,34 @@ pub(crate) fn convert(spectrum: rawbridge::Spectrum, file_id: usize) -> RawSpect
     }
 }
 
+/// Remove the points without intensity from a centroided spectrum. msconvert's
+/// local maximum picker keeps zeros between peaks; in Bruker BAF files they are
+/// more than 99% of the points. They are not peaks, yet each takes memory and,
+/// in a spectrum with fewer than `max_peaks` real peaks, could match a fragment.
+fn drop_zero_intensity(spectrum: &mut rawbridge::Spectrum) {
+    let points = spectrum.mz.len();
+    if spectrum.intensity.len() != points || spectrum.intensity.iter().all(|&i| i > 0.0) {
+        return;
+    }
+    let keep: Vec<bool> = spectrum.intensity.iter().map(|&i| i > 0.0).collect();
+    spectrum.ion_mobility = spectrum.ion_mobility.take().and_then(|mut array| {
+        let mut kept = keep.iter();
+        (array.values.len() == points).then(|| {
+            array.values.retain(|_| *kept.next().unwrap());
+            array
+        })
+    });
+    let mut kept = keep.iter();
+    spectrum.mz.retain(|_| *kept.next().unwrap());
+    spectrum.intensity.retain(|&i| i > 0.0);
+    spectrum.mz.shrink_to_fit();
+    spectrum.intensity.shrink_to_fit();
+}
+
 /// A precursor as Sage's mzML reader takes it: the selected m/z, else the
 /// isolation target; the isolation window relative to the selected m/z.
+/// Without a selected m/z (all-ion fragmentation) the target only places the
+/// window, and the precursor says so (`no_selected_ion`).
 /// A precursor without an m/z is dropped, except the link an MS3 scan keeps
 /// to its MS2 scan.
 fn precursor(
@@ -288,6 +317,7 @@ fn precursor(
         isolation_window,
         inverse_ion_mobility: mobility,
         isolation_target: target,
+        no_selected_ion: p.selected_mz.is_none(),
     })
 }
 
