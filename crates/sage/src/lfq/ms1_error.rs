@@ -19,6 +19,8 @@ const SEARCH_PPM: f32 = 30.0;
 /// Fewer measured precursors say nothing about a file.
 const MIN_PRECURSORS: usize = 200;
 /// Smallest share of the peaks that must lie within `ppm_tolerance`.
+/// In 54 files of 8 data sets it was 0.04 to 0.09 in the four files of the set without a
+/// precursor quantified in every run, and 0.53 to 0.98 in the others.
 const MIN_SHARE_WITHIN: f32 = 0.5;
 
 /// MS1 mass error of one file against the m/z window of LFQ.
