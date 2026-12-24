@@ -174,6 +174,18 @@
         "YEAST": -1,
         "ECOLI": 2
       }
+    },
+    "pro_neurons": {
+      "accession": "PXD084081",
+      "instrument": "timsTOF Pro",
+      "A": [
+        "Perr51_ASO_Ww44_1_SP3L_Try_inj2ul_200522_Slot2-40_1_6277.d",
+        "Perr53_ASO_Ww44_9_SP3L_Try_inj2ul_200522_Slot2-42_1_6279.d",
+        "Perr55_ASO_Ww44_18_SP3L_Try_inj2ul_200522_Slot2-44_1_6281.d"
+      ],
+      "B": [],
+      "ecoli": [],
+      "expected_log2_b_over_a": {}
     }
   }
 }

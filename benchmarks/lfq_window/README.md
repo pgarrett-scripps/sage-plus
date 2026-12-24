@@ -59,13 +59,17 @@ Expected ratios B/A: human 1, yeast 1/2, *E. coli* 4 (PXD028735 and PXD070049); 
 
 Reported but not deciding: `ultra2_15min` (6 A, 6 B, local; PXD070049), because it has the instrument and series of a tuning set.
 
-**Not covered:** timsTOF Pro (PXD028735, 8.2 GB a run: 54 GB does not fit now), Waters Synapt XS (two local
+Also reported and not deciding: `pro_neurons`, three timsTOF Pro runs of PXD084081 (treatment Ww44: one local, two to download, 1.6 GB). They
+are cultures of one treatment, not repeats of one sample, and have no known ratio: number of precursors and CV only. A default does
+not change before timsTOF Pro has been looked at.
+
+**Not covered:** known ratios on timsTOF Pro (PXD028735, 8.2 GB a run: 54 GB does not fit now), Waters Synapt XS (two local
 runs, no replicates), Lumos (the local PXD033350 runs come from an MS1-only method), Agilent and Bruker BAF (no public run with known ratios
 found). The local Astral runs of PXD066701 are DIA of one species. If a default changes, the docs name these gaps.
 
-**Disk:** 17 GB of downloads, plus one archive at a time while it is unpacked (under 1 GB) and about 5 GB of
-results. 69 GB are free on `/mnt/data`; downloads stop at 45 GB free. Astral is fetched last and deleted after its searches if
-space is short.
+**Disk:** 19 GB of downloads, plus one archive at a time while it is unpacked (under 1 GB) and about 5 GB of
+results. 69 GB are free on `/mnt/data`; downloads stop at 45 GB free and start after
+picker job 8011 has ended. Astral is fetched last and deleted after its searches.
 
 ## Searches
 
@@ -84,8 +88,17 @@ or eight mixtures, so that MBR can transfer into it.
    human median, as in `tdf_mz_scale`. The *E. coli* run is left out of both.
 3. **Ratio error of gained precursors**: those complete in the arm and not in `fixed`. A gain must be usable, not noise.
 4. **False transfers**, without the decoy q-value: of the human and yeast precursors at 1% `q_value`, the share
-   that gets an intensity in the *E. coli* run although no PSM supports them there. Neither species is in that sample. Reported with
-   all rows and with `extraction_q_value` <= 1%. Carry-over raises it in all arms alike, so only the difference between arms counts.
+   that gets an intensity in the *E. coli* run although no PSM supports them there. Neither species is in that sample.
+   Carry-over raises it in all arms alike, so only the difference between arms counts.
+   - **Which rows decide.** Sage Plus writes one LFQ table, `lfq.parquet`, and no wide table. It holds every row, decoys too; no
+     filter is applied. The documented filter, also that of the HTML report, is target, precursor `q_value` <= 1% and an intensity.
+     `extraction_q_value` is documented as a diagnostic. So the rows at 1% precursor `q_value` decide, and those that
+     also have `extraction_q_value` <= 1% are reported.
+   - **When the *E. coli* run is a usable check.** The share in `fixed` must be at most 50%: above that, most absent
+     precursors already get some peak and a wider window has little room to add any. If it is above 50%, the rows at 1%
+     `extraction_q_value` decide for that set in their place, if their share in `fixed` is at most 50%. If both are above, the set shows nothing about false
+     transfers and is called not usable.
+   - Explanatory: the intensity of false transfers relative to the median of the same precursors in the mixtures.
    95% interval from 1,000 bootstrap samples of peptides, paired between arms, seed 20261224.
 5. **Entrapment**: the share of Arabidopsis precursors at 1% `q_value`. This checks identifications that reach
    LFQ, not transfers; it is the only such check for `fusion`, which has no single-species run.
@@ -98,13 +111,15 @@ Explanatory: median and MAD of the MS1 error per file before and after centring,
 
 An arm **passes** if all of these hold against `fixed`:
 
-1. No deciding set loses more than 0.5% of its precursors in every mixture run.
+1. No deciding set has a loss of precursors in every mixture run. A loss is a fall of more than 2%, or of more than 0.5%
+   whose 95% bootstrap interval lies entirely below zero.
 2. The geometric mean of the ratio of these numbers over the six sets is at least 1.02.
 3. On every set, ratio error and CV are each at most 1.02 times those of `fixed`.
 4. On every set where at least 200 precursors are gained, their ratio error is at most 1.5 times that of the precursors `fixed`
    quantifies.
-5. On each of the five sets with an *E. coli* run, the share of false transfers rises by at most 0.5 percentage points, over
-   all rows and over those at 1% `extraction_q_value`; and by no more than a tenth of its value in `fixed` if that is larger.
+5. On each set whose *E. coli* run is a usable check (below), the share of false transfers rises by at most 0.5 percentage
+   points, or by a tenth of its value in `fixed` if that is larger, and never by more than 1 point. At least three sets must be usable, one
+   of them Orbitrap or Astral and one TOF; otherwise no arm passes.
 6. Entrapment precursors stay at or below 1%, or do not rise if `fixed` is already above.
 7. Search time and peak memory grow by at most 10%.
 
@@ -114,6 +129,8 @@ wins: `wide`, then `centred`, then `adaptive`. If none passes, 5 ppm stays.
 A failed search counts against its arm. A set where `fixed` has fewer than 1,000 precursors in every mixture run is
 reported and does not decide; it is not replaced. A set on which `fixed` fails altogether (0 precursors) is shown on its own and
 left out of 2.
+
+If `wide` fails only on the Orbitrap sets, that is a result and is reported as such. Its width is not tuned again.
 
 Passing means that the arm is *proposed*. A new default changes results, so Ty decides; until then it is at most an option.
 
@@ -132,4 +149,6 @@ derived. The tuning sets are both timsTOF, so `wide` is set where the error is l
 
 ## Changes to the plan
 
-None yet.
+- 2026-12-24, after review by the lead and before any search: rule 1 allows a loss of up to 2% unless its interval is below zero;
+  rule 5 decides on the rows a user gets as quantified, has an upper limit of 1 point, and says when the *E. coli* run is a usable
+  check; `pro_neurons` is reported; `wide` is not tuned again; order of the downloads.
