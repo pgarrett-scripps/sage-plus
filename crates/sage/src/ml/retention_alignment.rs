@@ -87,7 +87,7 @@ fn mean_rt_by_file(features: &[Feature]) -> FnvDashMap<PeptideIx, HashMap<usize,
 fn rt_matrix(features: &[Feature], max_rt: &[f64], shared_only: bool) -> Matrix {
     let mean_rt = mean_rt_by_file(features);
 
-    let mat: Vec<Vec<f64>> = mean_rt
+    let mut rows: Vec<(PeptideIx, Vec<f64>)> = mean_rt
         .par_iter()
         .filter(|entry| !shared_only || entry.value().len() >= 2)
         .map(|entry| {
@@ -95,11 +95,14 @@ fn rt_matrix(features: &[Feature], max_rt: &[f64], shared_only: bool) -> Matrix 
             for (&file_id, &rt) in entry.value() {
                 row[file_id] = rt / max_rt[file_id];
             }
-            row
+            (*entry.key(), row)
         })
         .collect();
-    let n = mat.len();
-    let mat: Vec<f64> = mat.into_par_iter().flatten().collect();
+    // The map's iteration order changes from run to run, and the fits below depend on row order
+    // (landmark subsample, equal retention times, floating-point sums).
+    rows.par_sort_unstable_by_key(|(peptide, _)| *peptide);
+    let n = rows.len();
+    let mat: Vec<f64> = rows.into_iter().flat_map(|(_, row)| row).collect();
 
     Matrix::new(mat, n, max_rt.len())
 }

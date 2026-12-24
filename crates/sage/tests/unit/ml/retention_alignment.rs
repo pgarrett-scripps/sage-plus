@@ -163,3 +163,19 @@ fn inverse_undoes_affine_and_knot_transforms() {
         }
     }
 }
+
+#[test]
+fn landmark_rows_are_in_peptide_order() {
+    // 5,000 peptides in two files, seen in a scrambled order.
+    let features: Vec<_> = (0..5_000u32)
+        .map(|i| i * 2_741 % 5_000)
+        .flat_map(|peptide| {
+            let rt = 1.0 + peptide as f32 / 100.0;
+            [landmark(0, peptide, rt), landmark(1, peptide, rt)]
+        })
+        .collect();
+    let matrix = rt_matrix(&features, &[100.0, 100.0], true);
+    assert_eq!(matrix.rows, 5_000);
+    let first: Vec<_> = matrix.col(0).collect();
+    assert!(first.windows(2).all(|pair| pair[0] < pair[1]));
+}
