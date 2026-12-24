@@ -1,6 +1,6 @@
 # Which m/z window should LFQ use to find MS1 peaks?
 
-Status: decided 2026-12-24. No arm passes, 5 ppm stays. The remaining sets are descriptive (see the last section).
+Status: finished 2026-12-24. No arm passes, 5 ppm stays. Results are in the last section.
 
 LFQ takes every MS1 peak within `lfq_settings.ppm_tolerance` (5 ppm) of a precursor's theoretical m/z. MS1
 error is not centred on zero in every file: on two timsTOF sets (`benchmarks/tdf_mz_scale`) 26 to 98% of the
@@ -181,3 +181,44 @@ derived. The tuning sets are both timsTOF, so `wide` is set where the error is l
 - 2026-12-24, after `qe_hfx` and part of `fusion`: `astral` and the exclusive timing runs are left out. Every arm already fails a rule
   (`wide` and `adaptive` rule 1, `centred` rule 4), so neither can change the outcome. The other sets are still searched and are descriptive.
   `transfers.py` describes how transferred intensities behave with and without a filter on `extraction_q_value`; it decides nothing.
+- 2026-12-24, after the searches: `ttof6600` has no result. All four arms stopped at its last file, the *E. coli* run: rawbridge dc2632a1
+  refuses a `.wiff` with an empty device folder (`Device_1/DAD`, no streams). `summarize.py` lists the set as missing, not as a failure of an arm.
+
+## Results
+
+Four deciding sets and two descriptive ones, 24 searches, one binary (`runs.json`). PSMs are identical between arms on every set.
+Precursors in every mixture run, with the change against `fixed` and the rules failed (4 needs at least 200 gained precursors; 7 was not measured):
+
+| Set | `fixed` | `wide` 15 ppm | `centred` | `adaptive` |
+|---|---|---|---|---|
+| `qe_hfx` | 32,447 | 632 (-98%); 1, 3 | 32,753 (+0.9%); 4 | 23,838 (-27%); 1, 4 |
+| `fusion` | 23,498 | 13,151 (-44%); 1 | 24,034 (+2.3%); 4 | 25,075 (+6.7%); 3, 4 |
+| `zeno7600` | 5,914 | 3,986 (-33%); 1, 3, 4 | 6,277 (+6.1%); none | 4,041 (-32%); 1, 4 |
+| `ultra` | 2,073 | 2,902 (+40%); 5 | 2,213 (+6.8%); none | 2,917 (+41%); 5 |
+| Geometric mean | | 0.318 | 1.040 | 0.932 |
+| `ultra2_15min`, descriptive | 31,026 | 31,787 (+2.5%); none | 33,099 (+6.7%); none | 32,210 (+3.8%); none |
+| `pro_neurons`, descriptive | 26,593 | 28,678 (+7.8%); none | 27,532 (+3.5%); 3 (CV 0.174 -> 0.201) | 28,348 (+6.6%); none |
+
+`centred` loses precursors on no set. It fails rule 4 on both Orbitrap sets: ratio error of the gained precursors 0.672 (limit 0.668) and 0.347 (0.299).
+`wide` gives more precursors on timsTOF, with more false transfers on `ultra` (29.0 -> 48.1%), and loses them on Orbitrap and ZenoTOF: no single width suits all instruments.
+
+### Transfers at 5 ppm (`transfers.py`, descriptive)
+
+| Set | Precursors, any run | with `extraction_q_value` <= 1% | In every run | with it | Absent species in the *E. coli* run | with it |
+|---|---|---|---|---|---|---|
+| `qe_hfx` | 32,620 | 31,533 | 32,447 | 25,990 | 94.8% | 3.4% |
+| `fusion` | 23,593 | 23,592 | 23,498 | 19,520 | | |
+| `zeno7600` | 5,918 | 5,296 | 5,914 | 434 | 99.5% | 1.1% |
+| `ultra` | 3,290 | 3,004 | 2,073 | 377 | 29.0% | 2.0% |
+| `ultra2_15min` | 31,915 | 31,872 | 31,026 | 8,815 | | |
+| `pro_neurons` | 28,425 | 28,385 | 26,593 | 21,191 | | |
+
+*E. coli* precursors complete in the mixtures, by the number of mixture runs in which they were identified (median log2 ratio, 2 expected):
+
+| Set | none | one | two or more |
+|---|---|---|---|
+| `qe_hfx` | 0.27 (895) | 1.34 (242) | 2.19 (1,281) |
+| `zeno7600` | 0.69 (506) | 1.18 (142) | 1.59 (357) |
+| `ultra` | 0.61 (56) | 2.57 (12) | 2.00 (43) |
+
+Precursors identified in no mixture run are 2.8% (`qe_hfx`), 8.7% (`zeno7600`) and 2.8% (`ultra`) of the complete ones, nearly all *E. coli*.
