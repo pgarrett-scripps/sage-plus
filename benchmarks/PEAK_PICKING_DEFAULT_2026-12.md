@@ -66,7 +66,7 @@ evenly spaced spectra, all of them where MS1 had profile spectra). Thermo from t
   10,944.
 - Thermo: ion trap files. In three (PXD000187, PXD000297, PXD000594) all are zoom scans, which LFQ leaves out. The LTQ Velos test
   file also has full MS1 and MS2 scans, and a one-scan test file an MS3 scan.
-- 73 of the 307 have profile MS2 and are refused today; 72 of them (all but the TSF run) would be searched with "on".
+- 74 of the 307 have profile MS2 and are refused today; 73 of them (all but the TSF run) would be searched with "on".
 
 ## Searches, off against on
 
