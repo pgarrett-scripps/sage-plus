@@ -202,6 +202,26 @@ Precursors in every mixture run, with the change against `fixed` and the rules f
 `centred` loses precursors on no set. It fails rule 4 on both Orbitrap sets: ratio error of the gained precursors 0.672 (limit 0.668) and 0.347 (0.299).
 `wide` gives more precursors on timsTOF, with more false transfers on `ultra` (29.0 -> 48.1%), and loses them on Orbitrap and ZenoTOF: no single width suits all instruments.
 
+### TripleTOF 6600, on a newer reader (2026-12-24, descriptive)
+
+rawbridge 00c4b37a reads the *E. coli* run that dc2632a1 refused. Only `fixed` and `centred` were searched, both on one binary: commit 803ea6f,
+sha256 4e67d4db870f291c58379eeabec44283b5340882dc8479360b746c3e56a9970b, with a copy of `runs.json` that names it. The PSMs of the two arms are identical.
+The decision does not change: `centred` fails rule 4 on both Orbitrap sets, and rule 5 here.
+
+| `ttof6600` | `fixed` | `centred` |
+|---|---|---|
+| Precursors in every mixture run | 10,487 | 18,809 (+79%, 95% interval of the gain 8,157 to 8,485) |
+| Median CV, 9,575 precursors both quantify | 0.310 | 0.144 |
+| Ratio error, the same precursors | 0.736 | 0.691 |
+| Ratio error of the 9,234 gained precursors (limit 1.121) | | 0.734 |
+| False transfers into the *E. coli* run at 1% `extraction_q_value` (rule 5: at most +0.5 points) | 0.47% | 1.10% (+0.42 to +0.83 points); fails |
+| Entrapment precursors | 0.27% | 0.27% |
+| Peak memory | 12.9 GB | 12.7 GB |
+
+The fitted centres lie between -8.0 and +7.0 ppm, so a window of 5 ppm around zero cuts off part of the peaks: by file, 39 to 70% of the most
+intense MS1 peaks lie within 5 ppm. The MS1 error warning (`lfq_ms1_error_outside_window`, on `feat/rawbridge`) fires on 4 of the 9 files.
+The ratio error is mostly that of *E. coli* (median log2 ratio 0.22 and 0.19, 2 expected): intensities transferred to runs of condition A.
+
 ### Transfers at 5 ppm (`transfers.py`, descriptive)
 
 | Set | Precursors, any run | with `extraction_q_value` <= 1% | In every run | with it | Absent species in the *E. coli* run | with it |
