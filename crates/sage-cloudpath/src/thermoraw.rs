@@ -16,6 +16,7 @@ use std::path::Path;
 /// input requirements, and every scan of the file is a spectrum.
 pub struct ThermoRawReader {
     file_id: usize,
+    peak_picking: bool,
 }
 
 /// The spectra of a file, and how rawbridge read it.
@@ -28,7 +29,21 @@ pub struct ThermoRead {
 
 impl ThermoRawReader {
     pub fn with_file_id(file_id: usize) -> Self {
-        Self { file_id }
+        Self {
+            file_id,
+            peak_picking: false,
+        }
+    }
+
+    /// Centroid the scans the file stores as a profile only, without
+    /// centroids (ion-trap scans), as [`VendorConfig::peak_picking`] says. Off,
+    /// they are read without peaks. Scans with stored centroids return those
+    /// either way.
+    ///
+    /// [`VendorConfig::peak_picking`]: crate::vendor::VendorConfig::peak_picking
+    pub fn set_peak_picking(mut self, peak_picking: bool) -> Self {
+        self.peak_picking = peak_picking;
+        self
     }
 
     /// Read the file's spectra. MS1 scans are decoded only when
@@ -60,6 +75,7 @@ impl ThermoRawReader {
         // scans it is given, so the spectrum is kept with its metadata and
         // without peaks.
         settings.thermo.decode_ms1 = requires_ms1;
+        settings.peak_picking.enabled = self.peak_picking;
         let run = rawbridge::open_with(path, &settings)?;
         if run.format() != rawbridge::Format::Thermo {
             return Err(rawbridge::Error::Unsupported {
@@ -116,6 +132,15 @@ impl ThermoRawReader {
                 path.display()
             );
         }
+        if report.empty_profile_only > 0 {
+            log::warn!(
+                "{} of {} scans in {} are stored as a profile only, without centroids, and are \
+                 read without peaks; set `vendor_config.peak_picking` to true to centroid them",
+                report.empty_profile_only,
+                run.len(),
+                path.display()
+            );
+        }
         if unsearchable > 0 {
             log::warn!(
                 "{} MS2 scans in {} have no plausible precursor m/z and will not be \
@@ -134,7 +159,11 @@ impl ThermoRawReader {
     /// Build a Sage spectrum from one rawbridge Thermo spectrum. A scan
     /// whose peaks were not decoded (`metadata_only`) keeps its metadata and
     /// no peaks: it dates the file for quality control and measures nothing.
-    fn convert(&self, spectrum: rawbridge::Spectrum) -> RawSpectrum {
+    fn convert(&self, mut spectrum: rawbridge::Spectrum) -> RawSpectrum {
+        if self.peak_picking {
+            // The picker keeps zeros between the peaks it finds.
+            crate::vendor::drop_zero_intensity(&mut spectrum);
+        }
         let ms_level = spectrum.ms_level;
         let filter = spectrum.filter_string.as_deref();
         let precursor = spectrum

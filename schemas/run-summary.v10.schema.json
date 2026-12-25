@@ -649,7 +649,7 @@
                   },
                   "read_report": {
                     "type": "object",
-                    "description": "How rawbridge read the file (Thermo .raw, Waters, SCIEX, Agilent, Bruker BAF, Shimadzu): spectra in the run and read, metadata-only spectra (MS1 not decoded for a search that reads only MS2), spectra read by MS level, spectra that failed to decode with each failure kind and count, peaks dropped for an invalid m/z or intensity, MSn spectra without a precursor m/z, scans the file holds that are not spectra of the run or not mass spectra, such as ultraviolet spectra (excluded), and notes. Absent for a file not read through rawbridge (timsTOF TDF, mzML, mzMLb, MGF).",
+                    "description": "How rawbridge read the file (Thermo .raw, Waters, SCIEX, Agilent, Bruker BAF, Shimadzu): spectra in the run and read, metadata-only spectra (MS1 not decoded for a search that reads only MS2), spectra read by MS level, spectra that failed to decode with each failure kind and count, peaks dropped for an invalid m/z or intensity, Thermo scans read without peaks because the file stores only their profile (empty_profile_only), MSn spectra without a precursor m/z, scans the file holds that are not spectra of the run or not mass spectra, such as ultraviolet spectra (excluded), and notes. Absent for a file not read through rawbridge (timsTOF TDF, mzML, mzMLb, MGF).",
                     "properties": {
                       "format": { "type": ["string", "null"] },
                       "spectra": { "type": "integer", "minimum": 0 },
@@ -659,6 +659,7 @@
                       "failed": { "type": "integer", "minimum": 0 },
                       "failures": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
                       "dropped_peaks": { "type": "integer", "minimum": 0 },
+                      "empty_profile_only": { "type": "integer", "minimum": 0 },
                       "msn_without_precursor_mz": { "type": "integer", "minimum": 0 },
                       "excluded": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
                       "notes": { "type": "array", "items": { "type": "string" } }

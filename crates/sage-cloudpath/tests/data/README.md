@@ -14,6 +14,9 @@ They were copied from the MIT-licensed
   `e211d5c55995b5c3538798dc59d81454d00536561d8be66626c35f69414d80cb`), as fetched by
   sage-plus-raw's `scripts/fetch_public_fixtures.py`. Its MS2 scans report a selected m/z away
   from the isolation target.
+- `thermo/IT-HCD-SPS.raw` is from the same ProteoWizard directory (Apache-2.0; SHA-256
+  `c18f8d01e3400702c551b7258d2bc15e2fb78452ac98108709b0956c41d4c465`). Its one scan, an ion-trap MS3
+  scan, is stored as a profile without centroids.
 - `bruker/example_dia.d` is a compact Bruker timsTOF DIA fixture containing the SQLite metadata
   and paired binary peak data required by the TDF reader.
 

@@ -173,7 +173,7 @@ pub fn read_spectra_counted(
         FileFormat::MzML => read_mzml_spectra(url, file_id, sn, requires_ms1).map(plain),
         FileFormat::MzMLb => read_mzmlb_spectra(url, file_id, sn, requires_ms1).map(plain),
         FileFormat::MGF => read_mgf(url, file_id).map(plain),
-        FileFormat::ThermoRaw => read_thermoraw_counted(url, file_id, sn, requires_ms1),
+        FileFormat::ThermoRaw => read_thermoraw_counted(url, file_id, sn, vendor, requires_ms1),
         FileFormat::Vendor => read_vendor(url, file_id, sn, vendor, requires_ms1),
         FileFormat::Unidentified => Err(Error::Unsupported(format!(
             "unable to determine the spectra format for `{url}`"
@@ -274,13 +274,21 @@ pub fn read_thermoraw(
     signal_to_noise: Option<u8>,
     requires_ms1: bool,
 ) -> Result<Vec<RawSpectrum>, Error> {
-    read_thermoraw_counted(url, file_id, signal_to_noise, requires_ms1).map(|(spectra, _)| spectra)
+    read_thermoraw_counted(
+        url,
+        file_id,
+        signal_to_noise,
+        crate::vendor::VendorConfig::default(),
+        requires_ms1,
+    )
+    .map(|(spectra, _)| spectra)
 }
 
 fn read_thermoraw_counted(
     url: &Url,
     file_id: usize,
     signal_to_noise: Option<u8>,
+    config: crate::vendor::VendorConfig,
     requires_ms1: bool,
 ) -> Result<(Vec<RawSpectrum>, ReadOutcome), Error> {
     if signal_to_noise.is_some() {
@@ -296,6 +304,7 @@ fn read_thermoraw_counted(
 
     let path = url.to_file_path().map_err(|_| Error::InvalidUri)?;
     let read = crate::thermoraw::ThermoRawReader::with_file_id(file_id)
+        .set_peak_picking(config.peak_picking)
         .parse_counted(path, requires_ms1)?;
     Ok((
         read.spectra,

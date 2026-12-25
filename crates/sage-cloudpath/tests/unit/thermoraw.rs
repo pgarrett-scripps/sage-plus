@@ -404,6 +404,55 @@ fn a_thermo_read_carries_its_read_report() {
     assert_eq!(read.unreadable, crate::UnreadableSpectra::default());
 }
 
+/// A scan stored as a profile only is read without peaks and counted, unless
+/// peak picking is on; then it has peaks, none of zero intensity.
+#[test]
+fn a_scan_without_stored_centroids_is_counted_or_centroided() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/thermo/IT-HCD-SPS.raw");
+    let url = crate::Url::from_file_path(path).unwrap();
+    let read = |peak_picking| {
+        let (spectra, outcome) = crate::util::read_spectra_counted(
+            &url,
+            0,
+            None,
+            crate::tdf::BrukerProcessingConfig::default(),
+            crate::vendor::VendorConfig { peak_picking },
+            true,
+        )
+        .unwrap();
+        assert_eq!(spectra.len(), 1);
+        assert_eq!(spectra[0].representation, Representation::Centroid);
+        (spectra, outcome.report.unwrap())
+    };
+    let (spectra, report) = read(false);
+    assert!(spectra[0].mz.is_empty());
+    assert_eq!(report.empty_profile_only, 1);
+    assert!(report.notes.iter().any(|n| n.contains("profile only")));
+
+    let (spectra, report) = read(true);
+    assert!(!spectra[0].mz.is_empty());
+    assert_eq!(spectra[0].mz.len(), spectra[0].intensity.len());
+    assert!(spectra[0].intensity.iter().all(|&i| i > 0.0));
+    assert_eq!(report.empty_profile_only, 0);
+    assert!(!report.notes.iter().any(|n| n.contains("profile only")));
+}
+
+/// Peak picking leaves scans with stored centroids as they are.
+#[test]
+fn peak_picking_keeps_stored_centroids() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/thermo/Angiotensin_325-CID.raw");
+    let off = ThermoRawReader::with_file_id(0).parse(&path, true).unwrap();
+    let on = ThermoRawReader::with_file_id(0)
+        .set_peak_picking(true)
+        .parse(&path, true)
+        .unwrap();
+    assert_eq!(on.len(), off.len());
+    for (on, off) in on.iter().zip(&off) {
+        assert_eq!((&on.mz, &on.intensity), (&off.mz, &off.intensity));
+    }
+}
+
 /// A file that is not a Thermo `.raw` is refused, not misread.
 #[test]
 fn a_file_that_is_not_thermo_is_refused() {

@@ -76,6 +76,9 @@ entries are retained below for provenance.
   spectra) are left out of the search. An mzML or mzMLb file with such spectra, as msconvert writes
   them, stopped the run with "its m/z and intensity arrays differ in length". Vendor spectra of MS
   level 0 are left out too and counted under `excluded` in the file's `read_report`.
+- Thermo scans stored as a profile only, without centroids (ion-trap scans, mostly zoom scans), are no
+  longer read without peaks in silence: the run warns once per file and `read_report` gives their number
+  as `empty_profile_only`. `vendor_config.peak_picking` centroids them.
 - Retention-time alignment no longer depends on the iteration order of a concurrent map. Repeats of one
   search gave slightly different aligned retention times, and with them scores, q-values and a few PSMs.
 - All-ion MS2 spectra (Waters MSe, Agilent All Ions, Thermo AIF) are no longer searched against the

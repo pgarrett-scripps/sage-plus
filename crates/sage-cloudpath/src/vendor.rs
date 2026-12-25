@@ -14,7 +14,7 @@ use sage_core::{
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// How Sage reads Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files
+/// How Sage reads Waters, SCIEX, Agilent, Bruker BAF, Shimadzu and Thermo files
 /// (`vendor_config`).
 #[derive(
     Default, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema,
@@ -25,7 +25,10 @@ pub struct VendorConfig {
     /// does (pwiz's local maximum picker, every MS level), so a vendor file
     /// stored in profile mode can be searched. Off by default: spectra are read
     /// as the file stores them, and a file with profile MS2 spectra is refused.
-    /// Thermo `.raw` and timsTOF frames have their own centroiding and ignore it.
+    /// In a Thermo `.raw` file it centroids the scans stored without centroids
+    /// (ion-trap scans in profile mode), which are otherwise read without peaks,
+    /// with a warning; scans with stored centroids use those either way. timsTOF
+    /// frames have their own centroiding and ignore it.
     #[serde(default)]
     pub peak_picking: bool,
 }
@@ -305,7 +308,7 @@ pub(crate) fn convert(mut spectrum: rawbridge::Spectrum, file_id: usize) -> RawS
 /// local maximum picker keeps zeros between peaks; in Bruker BAF files they are
 /// more than 99% of the points. They are not peaks, yet each takes memory and,
 /// in a spectrum with fewer than `max_peaks` real peaks, could match a fragment.
-fn drop_zero_intensity(spectrum: &mut rawbridge::Spectrum) {
+pub(crate) fn drop_zero_intensity(spectrum: &mut rawbridge::Spectrum) {
     let points = spectrum.mz.len();
     if spectrum.intensity.len() != points || spectrum.intensity.iter().all(|&i| i > 0.0) {
         return;
