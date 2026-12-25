@@ -69,7 +69,7 @@ pub fn read(
             run.get(index)
         } else {
             run.get_metadata(index).and_then(|meta| {
-                if meta.ms_level == 1 {
+                if meta.ms_level <= 1 {
                     Ok(meta)
                 } else {
                     run.get(index)
@@ -78,8 +78,9 @@ pub fn read(
         };
         match read {
             Ok(spectrum) => {
-                tally.ok(&spectrum);
-                spectra.push(convert(spectrum, file_id));
+                if tally.ok(&spectrum) {
+                    spectra.push(convert(spectrum, file_id));
+                }
             }
             Err(error) => {
                 let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
@@ -154,14 +155,27 @@ pub(crate) struct Tally {
     metadata_only: usize,
     by_ms_level: std::collections::BTreeMap<u8, usize>,
     msn_without_precursor_mz: usize,
+    /// Spectra of MS level 0, left out of the search.
+    not_mass_spectra: usize,
     failures: std::collections::BTreeMap<String, usize>,
     pub(crate) unreadable: crate::UnreadableSpectra,
     /// How many spectra failed, and the first error.
     pub(crate) skipped: Option<(usize, rawbridge::Error)>,
 }
 
+/// The entry of the read report's `excluded` for spectra of MS level 0.
+pub(crate) const NOT_MASS_SPECTRA: &str =
+    "not mass spectra (MS level 0, such as ultraviolet spectra)";
+
 impl Tally {
-    pub(crate) fn ok(&mut self, spectrum: &rawbridge::Spectrum) {
+    /// Count a spectrum that was read, and say whether it is a mass spectrum.
+    /// One of MS level 0 (a diode array's ultraviolet spectrum) holds
+    /// wavelengths, not m/z, and is left out.
+    pub(crate) fn ok(&mut self, spectrum: &rawbridge::Spectrum) -> bool {
+        if spectrum.ms_level == 0 {
+            self.not_mass_spectra += 1;
+            return false;
+        }
         if spectrum.metadata_only {
             self.metadata_only += 1;
         } else {
@@ -171,12 +185,18 @@ impl Tally {
         if spectrum.ms_level > 1 && spectrum.precursors.iter().all(|p| p.selected_mz.is_none()) {
             self.msn_without_precursor_mz += 1;
         }
+        true
     }
 
     /// A spectrum that failed to decode, at its MS level when the scan index
-    /// gives it; one without counts as MS2, the level a search reads.
+    /// gives it; one without counts as MS2, the level a search reads. One of
+    /// MS level 0 is no loss to the search and is left out as if it were read.
     pub(crate) fn failed(&mut self, ms_level: Option<u8>, error: rawbridge::Error) {
         match ms_level {
+            Some(0) => {
+                self.not_mass_spectra += 1;
+                return;
+            }
             Some(1) => self.unreadable.ms1 += 1,
             _ => self.unreadable.ms2 += 1,
         }
@@ -192,6 +212,11 @@ impl Tally {
         report.msn_without_precursor_mz = self.msn_without_precursor_mz;
         report.failed = self.skipped.as_ref().map_or(0, |(failed, _)| *failed);
         report.failures = self.failures.clone();
+        if self.not_mass_spectra > 0 {
+            report
+                .excluded
+                .insert(NOT_MASS_SPECTRA.into(), self.not_mass_spectra);
+        }
         report
     }
 }

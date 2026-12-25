@@ -498,3 +498,43 @@ fn an_ms2_only_read_reports_each_ms2_spectrum_once() {
         assert_eq!(read.report.read, 2 - undecoded);
     }
 }
+
+/// A spectrum of MS level 0 is a diode array's: left out and counted as not a
+/// mass spectrum, whether or not it could be decoded.
+#[test]
+fn spectra_of_ms_level_0_are_left_out_and_counted_apart() {
+    let mut tally = Tally::default();
+    let mut ultraviolet = Spectrum::default();
+    ultraviolet.ms_level = 0;
+    ultraviolet.mz = vec![210.0, 211.2];
+    ultraviolet.intensity = vec![1.0, 2.0];
+    assert!(!tally.ok(&ultraviolet));
+    ultraviolet.metadata_only = true;
+    assert!(!tally.ok(&ultraviolet));
+    tally.failed(Some(0), decode_error(3));
+    assert!(tally.ok(&ms2(rawbridge::Precursor::default())));
+
+    let mut from_rawbridge = rawbridge::ReadReport::default();
+    from_rawbridge.spectra = 4;
+    from_rawbridge.excluded.insert("SRM scans".into(), 5);
+    let report = tally.report(from_rawbridge);
+    assert_eq!(
+        (report.read, report.metadata_only, report.failed),
+        (1, 0, 0)
+    );
+    assert_eq!(report.by_ms_level, [(2, 1)].into_iter().collect());
+    assert!(report.failures.is_empty() && tally.skipped.is_none());
+    assert_eq!(tally.unreadable, crate::UnreadableSpectra::default());
+    assert_eq!(
+        report.excluded,
+        [(NOT_MASS_SPECTRA.into(), 3), ("SRM scans".into(), 5)]
+            .into_iter()
+            .collect()
+    );
+
+    // Without one, the report has no entry for them.
+    assert!(Tally::default()
+        .report(rawbridge::ReadReport::default())
+        .excluded
+        .is_empty());
+}
