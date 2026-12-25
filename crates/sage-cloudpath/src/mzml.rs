@@ -407,6 +407,13 @@ const FILTER_STRING: &[u8] = b"MS:1000512";
 /// Spectrum types of a narrow targeted MS1 scan.
 const SIM_SPECTRUM: &[u8] = b"MS:1000582";
 const ZOOM_SCAN: &[u8] = b"MS:1000497";
+
+/// Whether a spectrum type is that of light, not ions: an electromagnetic
+/// radiation, emission or absorption spectrum, such as those of a diode array
+/// detector. Its x values are wavelengths and it has no MS level.
+pub(crate) fn is_radiation_spectrum(accession: &str) -> bool {
+    matches!(accession, "MS:1000804" | "MS:1000805" | "MS:1000806")
+}
 /// A scan's m/z window, in `<scanWindow>`.
 const SCAN_WINDOW_LOWER: &[u8] = b"MS:1000501";
 const SCAN_WINDOW_UPPER: &[u8] = b"MS:1000500";
@@ -527,6 +534,9 @@ impl MzMLReader {
         let mut iso_window_hi: Option<f32> = None;
         let mut spectra = Vec::new();
         let mut undecoded_ms1 = 0usize;
+        // The current spectrum is one of light, and how many there were.
+        let mut radiation = false;
+        let mut radiation_spectra = 0usize;
 
         let mut referenceable_params: HashMap<String, Vec<CvParam>> = HashMap::new();
         let mut current_referenceable_group: Option<String> = None;
@@ -598,6 +608,11 @@ impl MzMLReader {
                                 }
                             }
                             spectrum.ms_level = level;
+                        }
+                        accession
+                            if std::str::from_utf8(accession).is_ok_and(is_radiation_spectrum) =>
+                        {
+                            radiation = true;
                         }
                         PROFILE => spectrum.representation = Representation::Profile,
                         CENTROID => spectrum.representation = Representation::Centroid,
@@ -815,9 +830,10 @@ impl MzMLReader {
                                 continue;
                             }
                         }
-                        // An MS1 array this search does not read is not
-                        // copied out of the XML buffer.
-                        if self.skips_arrays(spectrum.ms_level) {
+                        // An MS1 array this search does not read, or an
+                        // array of a spectrum of light, is not copied out of
+                        // the XML buffer.
+                        if radiation || self.skips_arrays(spectrum.ms_level) {
                             binary_array = None;
                         }
                         let raw = text.into_inner();
@@ -931,7 +947,10 @@ impl MzMLReader {
                             // A spectrum discarded mid-parse (zero TIC or a filtered
                             // MS level) leaves `state` empty; never emit its
                             // reset placeholder.
+                            let radiation = std::mem::take(&mut radiation);
+                            radiation_spectra += usize::from(radiation);
                             let allow = state.is_some()
+                                && !radiation
                                 && self
                                     .ms_level
                                     .as_ref()
@@ -988,6 +1007,12 @@ impl MzMLReader {
             buf.clear();
         }
         decode_batch(pending, self.signal_to_noise, &mut spectra)?;
+        if radiation_spectra > 0 {
+            log::info!(
+                "{radiation_spectra} spectra left out: ultraviolet or other light spectra, \
+                 not mass spectra"
+            );
+        }
         if undecoded_ms1 > 0 {
             log::debug!(
                 "{} MS1 spectra were not decoded; this search reads only MS2",

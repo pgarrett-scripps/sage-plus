@@ -265,19 +265,30 @@ impl MzMLbReader {
         };
         if self.decode_ms1 || reader.get_index().is_empty() {
             let indexed = reader.len();
-            let spectra = reader.map(convert).collect::<io::Result<Vec<_>>>()?;
-            if indexed > 0 && spectra.len() < indexed {
-                return Err(unreadable(spectra.len()));
+            let mut read = 0usize;
+            let spectra = reader
+                .inspect(|_| read += 1)
+                .filter(|spectrum| !is_radiation(spectrum))
+                .map(convert)
+                .collect::<io::Result<Vec<_>>>()?;
+            if indexed > 0 && read < indexed {
+                return Err(unreadable(read));
             }
+            log_radiation(path.as_ref(), read - spectra.len());
             return Ok(spectra);
         }
         let mut spectra = Vec::with_capacity(reader.len());
         let mut undecoded_ms1 = 0usize;
+        let mut radiation_spectra = 0usize;
         for index in 0..reader.len() {
             reader.set_detail_level(DetailLevel::MetadataOnly);
             let metadata = reader
                 .get_spectrum_by_index(index)
                 .ok_or_else(|| unreadable(index))?;
+            if is_radiation(&metadata) {
+                radiation_spectra += 1;
+                continue;
+            }
             if metadata.ms_level() == 1 {
                 spectra.push(self.undecoded(metadata, &analyzers));
                 undecoded_ms1 += 1;
@@ -289,6 +300,7 @@ impl MzMLbReader {
                 .ok_or_else(|| unreadable(index))?;
             spectra.push(convert(spectrum)?);
         }
+        log_radiation(path.as_ref(), radiation_spectra);
         if undecoded_ms1 > 0 {
             log::debug!(
                 "{}: {} MS1 spectra were not decoded; this search reads only MS2",
@@ -340,6 +352,24 @@ impl MzMLbReader {
             scan_window,
             metadata_only: true,
         }
+    }
+}
+
+/// Whether a spectrum is one of light, not ions, as the mzML reader tells it.
+fn is_radiation(spectrum: &MultiLayerSpectrum) -> bool {
+    spectrum
+        .params()
+        .iter()
+        .filter_map(|param| param.curie())
+        .any(|curie| crate::mzml::is_radiation_spectrum(&curie.to_string()))
+}
+
+fn log_radiation(path: &Path, spectra: usize) {
+    if spectra > 0 {
+        log::info!(
+            "{}: {spectra} spectra left out: ultraviolet or other light spectra, not mass spectra",
+            path.display()
+        );
     }
 }
 

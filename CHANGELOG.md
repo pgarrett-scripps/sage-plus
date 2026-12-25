@@ -72,6 +72,9 @@ entries are retained below for provenance.
   unchanged.
 
 ### Fixed
+- Ultraviolet spectra of a diode array detector (electromagnetic radiation, emission and absorption
+  spectra) are left out of the search. An mzML or mzMLb file with such spectra, as msconvert writes
+  them, stopped the run with "its m/z and intensity arrays differ in length".
 - Retention-time alignment no longer depends on the iteration order of a concurrent map. Repeats of one
   search gave slightly different aligned retention times, and with them scores, q-values and a few PSMs.
 - All-ion MS2 spectra (Waters MSe, Agilent All Ions, Thermo AIF) are no longer searched against the

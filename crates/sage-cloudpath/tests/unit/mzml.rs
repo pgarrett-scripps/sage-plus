@@ -1793,3 +1793,79 @@ async fn arrays_shorter_than_the_declared_length_are_an_error() {
         "{result:?}"
     );
 }
+
+/// A diode array spectrum as msconvert writes it: a spectrum type, no MS level,
+/// and wavelengths where a mass spectrum has m/z.
+fn ultraviolet_spectrum(id: &str, accession: &str, params: &str) -> String {
+    format!(
+        r#"<spectrum id="{id}" defaultArrayLength="3">
+          <cvParam accession="{accession}"/>
+          <cvParam accession="MS:1000128"/>
+          {params}
+          <scanList count="1"><scan>
+            <cvParam accession="MS:1000016" value="1" unitAccession="UO:0000031"/>
+          </scan></scanList>
+          <binaryDataArrayList count="2">
+            <binaryDataArray>
+              <cvParam accession="MS:1000617"/>
+              <cvParam accession="MS:1000523"/>
+              <cvParam accession="MS:1000574"/>
+              <binary>{MZ_400_500_600_ZLIB}</binary>
+            </binaryDataArray>
+            <binaryDataArray>
+              <cvParam accession="MS:1000515"/>
+              <cvParam accession="MS:1000521"/>
+              <cvParam accession="MS:1000576"/>
+              <binary>{INTENSITY_100X3_F32}</binary>
+            </binaryDataArray>
+          </binaryDataArrayList>
+        </spectrum>"#
+    )
+}
+
+#[tokio::test]
+async fn spectra_of_light_are_left_out() -> Result<(), MzMLError> {
+    let time = r#"<cvParam accession="MS:1000016" value="1" unitAccession="UO:0000031"/>"#;
+    let zero_tic = r#"<cvParam accession="MS:1000285" value="0"/>"#;
+    let level = r#"<cvParam accession="MS:1000511" value="1"/>"#;
+    // Each stands before a mass spectrum, which it must not take with it.
+    let xml = wrap(&[
+        ultraviolet_spectrum("uv=1", "MS:1000804", ""),
+        simple_spectrum("scan=1", 1, "300", time, ""),
+        ultraviolet_spectrum("uv=2", "MS:1000805", zero_tic),
+        simple_spectrum("scan=2", 2, "300", time, ""),
+        ultraviolet_spectrum("uv=3", "MS:1000806", level),
+        simple_spectrum("scan=3", 1, "300", time, ""),
+    ]);
+    for decode_ms1 in [true, false] {
+        let mut reader = MzMLReader::with_file_id(0);
+        reader.set_decode_ms1(decode_ms1);
+        let spectra = reader.parse(xml.as_bytes()).await?;
+        let read: Vec<_> = spectra.iter().map(|s| (&s.id[..], s.ms_level)).collect();
+        assert_eq!(read, [("scan=1", 1), ("scan=2", 2), ("scan=3", 1)]);
+        assert_eq!(spectra[1].mz, [400.0, 500.0, 600.0]);
+    }
+    Ok(())
+}
+
+/// Only the spectrum type exempts a spectrum: a mass spectrum without its m/z
+/// array is damaged, also when it follows one of light.
+#[tokio::test]
+async fn a_mass_spectrum_with_unequal_arrays_still_fails_beside_one_of_light() {
+    for (kind, level) in [("MS:1000579", 1), ("MS:1000580", 2)] {
+        let level = format!(r#"<cvParam accession="MS:1000511" value="{level}"/>"#);
+        let xml = wrap(&[
+            ultraviolet_spectrum("uv=1", "MS:1000804", ""),
+            ultraviolet_spectrum("scan=1", kind, &level),
+        ]);
+        let error = MzMLReader::with_file_id(0)
+            .parse(xml.as_bytes())
+            .await
+            .unwrap_err();
+        assert!(matches!(&error, MzMLError::ArrayLengths(id) if id == "scan=1"));
+        assert_eq!(
+            error.to_string(),
+            "spectrum scan=1: its m/z and intensity arrays differ in length"
+        );
+    }
+}

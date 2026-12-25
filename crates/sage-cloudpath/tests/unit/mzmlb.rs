@@ -326,3 +326,60 @@ fn an_mzmlb_charge_of_zero_is_unknown_and_an_ms3_keeps_its_link() -> io::Result<
     );
     Ok(())
 }
+
+#[test]
+fn spectra_of_light_are_left_out() -> io::Result<()> {
+    use mzdata::params::ControlledVocabulary;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("uv.mzMLb");
+    let light = |id: &str, ms_level: u8, name: &str, accession: u32| {
+        let mut spectrum = written_spectrum(id, ms_level, 1.0, 210.0);
+        spectrum
+            .description
+            .params
+            .push(ControlledVocabulary::MS.param(accession, name));
+        // Its wavelengths are no m/z array; mzdata's writer cannot name one.
+        spectrum.arrays.byte_buffer_map.remove(&ArrayType::MZArray);
+        spectrum
+    };
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(&path).create()?;
+    for spectrum in [
+        light("uv=1", 0, "electromagnetic radiation spectrum", 1000804),
+        written_spectrum("scan=1", 1, 1.0, 400.0),
+        light("uv=2", 0, "emission spectrum", 1000805),
+        written_spectrum("scan=2", 2, 1.5, 150.0),
+        light("uv=3", 1, "absorption spectrum", 1000806),
+    ] {
+        writer.write(&spectrum)?;
+    }
+    writer.close().map_err(io::Error::from)?;
+    for decode_ms1 in [true, false] {
+        let mut reader = MzMLbReader::with_file_id(0);
+        let spectra = reader.set_decode_ms1(decode_ms1).parse(&path)?;
+        let read: Vec<_> = spectra.iter().map(|s| (&s.id[..], s.ms_level)).collect();
+        assert_eq!(read, [("scan=1", 1), ("scan=2", 2)]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mass_spectrum_without_its_mz_array_still_fails() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("damaged.mzMLb");
+    let mut damaged = written_spectrum("scan=1", 2, 1.0, 400.0);
+    damaged.arrays.byte_buffer_map.remove(&ArrayType::MZArray);
+    let mut writer: MzMLbWriter = MzMLbWriterBuilder::new(&path).create()?;
+    writer.write(&damaged)?;
+    writer.close().map_err(io::Error::from)?;
+    for decode_ms1 in [true, false] {
+        let error = MzMLbReader::with_file_id(0)
+            .set_decode_ms1(decode_ms1)
+            .parse(&path)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "spectrum scan=1: its m/z and intensity arrays differ in length"
+        );
+    }
+    Ok(())
+}
