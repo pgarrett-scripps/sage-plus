@@ -229,9 +229,11 @@ fn fixture(vendor: &str, name: &str) -> Option<std::path::PathBuf> {
 }
 
 /// Each vendor format rawbridge adds is recognised by content and read: the
-/// spectra count is msconvert's for the file.
+/// spectra count is msconvert's for the file, less the ultraviolet spectra,
+/// which are left out and counted.
 #[test]
 fn vendor_fixtures_are_detected_and_read() {
+    let ultraviolet = |name: &str| if name.contains("DADSpectra") { 520 } else { 0 };
     for (vendor, name, spectra) in [
         ("Waters", "Minimal_DDA.raw", Some(9)),
         ("Waters", "HDDDA_Short_noLM.raw", Some(2)),
@@ -239,7 +241,7 @@ fn vendor_fixtures_are_detected_and_read() {
         (
             "Agilent",
             "TOFsulfasMS4GHzDualMode+DADSpectra+UVSignal272-NoProfile.d",
-            Some(732),
+            Some(732 - 520),
         ),
         ("Bruker", "CsI_Pos_0_G1_000003.d", Some(1)),
         ("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd", Some(150)),
@@ -272,9 +274,11 @@ fn vendor_fixtures_are_detected_and_read() {
             assert!(!read.report.excluded.is_empty(), "{name}");
         }
         assert!(read.spectra.iter().all(|s| s.file_id == 2), "{name}");
+        let excluded = read.report.excluded.get(NOT_MASS_SPECTRA);
+        assert_eq!(excluded.copied().unwrap_or(0), ultraviolet(name), "{name}");
         assert_eq!(
             read.report.spectra,
-            read.spectra.len() + read.report.failed,
+            read.spectra.len() + read.report.failed + ultraviolet(name),
             "{name}"
         );
         assert_eq!(
