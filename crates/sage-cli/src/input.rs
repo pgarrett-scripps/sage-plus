@@ -321,6 +321,9 @@ pub struct LfqOptions {
     /// Center extraction on the MS1 elution apex rather than the MS2
     /// identification RT.
     pub recenter_on_apex: Option<bool>,
+    /// Where the m/z window is placed: `fixed` (default) around the theoretical
+    /// m/z, or `centered` on each file's MS1 error.
+    pub ppm_window: Option<sage_core::lfq::PpmWindow>,
 }
 
 impl From<LfqOptions> for LfqSettings {
@@ -335,6 +338,7 @@ impl From<LfqOptions> for LfqSettings {
             peptide_q_value: value.peptide_q_value.unwrap_or(default.peptide_q_value),
             mbr: value.mbr.unwrap_or(default.mbr),
             recenter_on_apex: value.recenter_on_apex.unwrap_or(default.recenter_on_apex),
+            ppm_window: value.ppm_window.unwrap_or(default.ppm_window),
             mobility_pct_tolerance: value
                 .mobility_pct_tolerance
                 .unwrap_or(default.mobility_pct_tolerance),

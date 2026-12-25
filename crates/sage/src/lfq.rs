@@ -76,6 +76,9 @@ pub struct LfqSettings {
     /// apexes, and integration bounds follow the peak shape.
     #[serde(default = "default_recenter_on_apex")]
     pub recenter_on_apex: bool,
+    /// Where the m/z window is placed.
+    #[serde(default, skip_serializing_if = "PpmWindow::is_fixed")]
+    pub ppm_window: PpmWindow,
 }
 
 fn default_recenter_on_apex() -> bool {
@@ -99,6 +102,7 @@ impl Default for LfqSettings {
             peptide_q_value: 0.01,
             mbr: true,
             recenter_on_apex: default_recenter_on_apex(),
+            ppm_window: PpmWindow::Fixed,
         }
     }
 }
@@ -456,6 +460,18 @@ impl FeatureMap {
         spectra: &[ProcessedSpectrum],
         alignments: &[Alignment],
     ) -> HashMap<(PrecursorId, bool), QuantifiedPeak, fnv::FnvBuildHasher> {
+        let fixed = vec![FileWindow::default(); alignments.len()];
+        self.quantify_in(db, spectra, alignments, &fixed)
+    }
+
+    /// [`FeatureMap::quantify`] with the m/z window of each file.
+    pub fn quantify_in(
+        &self,
+        db: &IndexedDatabase,
+        spectra: &[ProcessedSpectrum],
+        alignments: &[Alignment],
+        windows: &[FileWindow],
+    ) -> HashMap<(PrecursorId, bool), QuantifiedPeak, fnv::FnvBuildHasher> {
         // Grids are keyed by the anchor file as well. With MBR every precursor
         // has a single cross-run anchor (`usize::MAX`); without MBR each
         // identified file has its own anchor RT, so it is traced on a private
@@ -473,6 +489,7 @@ impl FeatureMap {
             spectra.par_iter().for_each(|spectrum| {
                 let rt = alignments[spectrum.file_id].transform(spectrum.scan_start_time);
                 let query = self.rt_slice(rt, rt_tol);
+                let window = &windows[spectrum.file_id];
 
                 let add_entry = |entry: &PrecursorRange, intensity: f32| {
                     if !self.settings.mbr && entry.file_id != spectrum.file_id {
@@ -516,7 +533,7 @@ impl FeatureMap {
                     for (&mass, &intensity) in
                         spectrum.masses.iter().zip(spectrum.intensities.iter())
                     {
-                        for entry in query.mass_lookup(mass) {
+                        for entry in query.mass_lookup(window.correct(mass)) {
                             add_entry(entry, intensity);
                         }
                     }
@@ -527,7 +544,7 @@ impl FeatureMap {
                         .zip(spectrum.intensities.iter())
                         .zip(spectrum.mobilities.iter())
                     {
-                        for entry in query.mass_mobility_lookup(mass, mobility) {
+                        for entry in query.mass_mobility_lookup(window.correct(mass), mobility) {
                             add_entry(entry, intensity);
                         }
                     }
@@ -787,10 +804,12 @@ impl Query<'_> {
 mod grid;
 mod ms1_error;
 mod signal;
+mod window;
 
 pub use grid::*;
 pub use ms1_error::{ms1_errors, Ms1Error};
 use signal::*;
+pub use window::{FileWindow, PpmWindow};
 
 #[cfg(test)]
 #[path = "../tests/unit/lfq.rs"]

@@ -97,7 +97,8 @@
       "combine_charge_states": true,
       "peptide_q_value": 0.01,
       "mbr": true,
-      "recenter_on_apex": false
+      "recenter_on_apex": false,
+      "ppm_window": "fixed"
     }
   },
   "ptm_localization": {

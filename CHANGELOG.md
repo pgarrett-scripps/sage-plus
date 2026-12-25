@@ -10,6 +10,9 @@ entries are retained below for provenance.
 ## [Unreleased]
 
 ### Added
+- `lfq_settings.ppm_window`: `"centered"` places the LFQ m/z window on each file's own MS1 mass error
+  instead of the theoretical m/z. For files that get the warning `lfq_ms1_error_outside_window`, which
+  names the setting. The default, `"fixed"`, is as before and is not written to `results.json`.
 - A warning for each file whose MS1 peaks lie mostly outside the m/z window of label-free
   quantification (`lfq_settings.ppm_tolerance`), in the log and in `run-summary.json` with code
   `lfq_ms1_error_outside_window`. It changes no result. The docs now say which rows of

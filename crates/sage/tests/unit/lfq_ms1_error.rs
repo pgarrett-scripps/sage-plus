@@ -29,7 +29,7 @@ fn file(n: usize, error: impl Fn(usize) -> f32) -> (Vec<Feature>, Vec<ProcessedS
 
 fn measure(n: usize, error: impl Fn(usize) -> f32) -> Ms1Error {
     let (features, spectra) = file(n, error);
-    ms1_errors(&LfqSettings::default(), &features, &spectra, 1)[0]
+    ms1_errors(&LfqSettings::default(), &features, &spectra, 1).swap_remove(0)
 }
 
 #[test]
@@ -126,12 +126,14 @@ fn the_error_is_that_of_the_most_intense_peak_in_the_nearest_scan() {
         ..Feature::default()
     };
     let scans = [&near, &far];
-    let error = ms1_error(
+    let (mass, error) = ms1_error(
         &feat,
         nearest(&scans, feat.rt).unwrap(),
         &LfqSettings::default(),
-    );
+    )
+    .unwrap();
+    assert_eq!(mass, 500.0);
     // The peak at mobility 1.2 is more intense but another ion.
-    assert!((error.unwrap() - 10.0).abs() < 0.2, "{error:?}");
+    assert!((error - 10.0).abs() < 0.2, "{error}");
     assert!(nearest(&[], 1.0).is_none());
 }
