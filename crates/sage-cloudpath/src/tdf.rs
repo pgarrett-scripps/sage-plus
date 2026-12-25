@@ -1201,11 +1201,10 @@ impl PeakBuffer {
             let mut curr_intensity = 0.0;
 
             let mut num_includable = 0;
-            for i in ss_start..ss_end {
-                let im_i = self.peaks[i].im;
-                if (self.peaks[i].intensity > 0.0) && im_i >= left_im && im_i <= right_im {
-                    curr_intensity += self.peaks[i].intensity;
-                    self.peaks[i].intensity = -1.0;
+            for peak in &mut self.peaks[ss_start..ss_end] {
+                if (peak.intensity > 0.0) && peak.im >= left_im && peak.im <= right_im {
+                    curr_intensity += peak.intensity;
+                    peak.intensity = -1.0;
                     num_includable += 1;
                 }
             }

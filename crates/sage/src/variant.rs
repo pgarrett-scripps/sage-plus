@@ -82,7 +82,7 @@ pub struct VariantClassCounts {
 
 impl VariantClassCounts {
     fn finish(&mut self, lowest_q: Option<f32>) {
-        self.q_floor = (self.targets > 0).then(|| 1.0 / self.targets as f32);
+        self.q_floor = (self.targets > 0).then_some(1.0 / self.targets as f32);
         self.lowest_q = lowest_q;
     }
 }

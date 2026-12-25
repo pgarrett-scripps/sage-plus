@@ -382,7 +382,7 @@ impl<'db> Scorer<'db> {
                 delta_rt_model: 0.999,
                 delta_ims_model: 0.999,
                 ms2_intensity: score.summed_b + score.summed_y,
-                fragment_loss: self.loss_features().then(|| FragmentLossFeatures {
+                fragment_loss: self.loss_features().then_some(FragmentLossFeatures {
                     matched_peaks: score.matched_loss as u32,
                     intensity_pct: 100.0 * score.summed_loss / query.total_ion_current,
                 }),

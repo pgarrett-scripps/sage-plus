@@ -228,24 +228,24 @@ fn inflate_into(
 fn decode_float_array(bytes: &[u8], dtype: Dtype) -> Result<Vec<f32>, MzMLError> {
     match dtype {
         Dtype::F32 => {
-            let mut chunks = bytes.chunks_exact(4);
+            let (chunks, remainder) = bytes.as_chunks::<4>();
             let values = chunks
-                .by_ref()
-                .map(|chunk| f32::from_le_bytes(chunk.try_into().expect("four-byte chunk")))
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
                 .collect();
-            if chunks.remainder().is_empty() {
+            if remainder.is_empty() {
                 Ok(values)
             } else {
                 Err(MzMLError::Malformed)
             }
         }
         Dtype::F64 => {
-            let mut chunks = bytes.chunks_exact(8);
+            let (chunks, remainder) = bytes.as_chunks::<8>();
             let values = chunks
-                .by_ref()
-                .map(|chunk| f64::from_le_bytes(chunk.try_into().expect("eight-byte chunk")) as f32)
+                .iter()
+                .map(|chunk| f64::from_le_bytes(*chunk) as f32)
                 .collect();
-            if chunks.remainder().is_empty() {
+            if remainder.is_empty() {
                 Ok(values)
             } else {
                 Err(MzMLError::Malformed)
@@ -258,24 +258,24 @@ fn decode_float_array(bytes: &[u8], dtype: Dtype) -> Result<Vec<f32>, MzMLError>
 fn decode_charge_array(bytes: &[u8], dtype: Dtype) -> Result<Vec<u8>, MzMLError> {
     let values = match dtype {
         Dtype::I32 => {
-            let mut chunks = bytes.chunks_exact(4);
+            let (chunks, remainder) = bytes.as_chunks::<4>();
             let values = chunks
-                .by_ref()
-                .map(|chunk| i32::from_le_bytes(chunk.try_into().expect("four-byte chunk")) as i64)
+                .iter()
+                .map(|chunk| i32::from_le_bytes(*chunk) as i64)
                 .collect::<Vec<_>>();
-            if chunks.remainder().is_empty() {
+            if remainder.is_empty() {
                 values
             } else {
                 return Err(MzMLError::Malformed);
             }
         }
         Dtype::I64 => {
-            let mut chunks = bytes.chunks_exact(8);
+            let (chunks, remainder) = bytes.as_chunks::<8>();
             let values = chunks
-                .by_ref()
-                .map(|chunk| i64::from_le_bytes(chunk.try_into().expect("eight-byte chunk")))
+                .iter()
+                .map(|chunk| i64::from_le_bytes(*chunk))
                 .collect::<Vec<_>>();
-            if chunks.remainder().is_empty() {
+            if remainder.is_empty() {
                 values
             } else {
                 return Err(MzMLError::Malformed);

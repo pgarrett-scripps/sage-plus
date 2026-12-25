@@ -523,8 +523,10 @@ impl Tdf {
                 .optional()
                 .map_err(|e| self.sql(e))?;
             Ok(blob.map(|b| {
-                b.chunks_exact(8)
-                    .map(|c| f64::from_le_bytes(c.try_into().expect("8-byte chunk")))
+                b.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|c| f64::from_le_bytes(*c))
                     .collect()
             }))
         };

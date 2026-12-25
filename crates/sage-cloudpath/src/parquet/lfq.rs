@@ -317,8 +317,10 @@ pub fn serialize_lfq<H: BuildHasher>(
                     charge,
                     *decoy,
                 ));
-                for file_id in 0..filenames.len() {
-                    let ratio = quantified.intensities[file_id].zip(
+                for (file_id, intensity) in
+                    quantified.intensities[..filenames.len()].iter().enumerate()
+                {
+                    let ratio = intensity.zip(
                         reference
                             .and_then(|intensities| intensities.get(file_id))
                             .copied()

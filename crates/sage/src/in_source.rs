@@ -659,7 +659,7 @@ fn closest_apex_ratio<'a>(
                     (Some(width), None) | (None, Some(width)) => width,
                     (None, None) => file_fwhm?,
                 };
-                (width > 0.0).then(|| ((product.apex_rt - parent.apex_rt) / width, product))
+                (width > 0.0).then_some(((product.apex_rt - parent.apex_rt) / width, product))
             })
         })
         .reduce(|best, candidate| {

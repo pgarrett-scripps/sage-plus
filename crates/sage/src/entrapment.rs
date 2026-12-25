@@ -90,7 +90,7 @@ pub fn combined_fdp(
 /// The ratio `r` of entrapment to original target database size, `None` when
 /// there are no original targets to divide by.
 pub fn database_ratio(original: usize, entrapment: usize) -> Option<f32> {
-    (original > 0).then(|| entrapment as f32 / original as f32)
+    (original > 0).then_some(entrapment as f32 / original as f32)
 }
 
 #[cfg(test)]

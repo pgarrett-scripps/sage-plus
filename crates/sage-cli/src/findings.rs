@@ -2495,7 +2495,7 @@ impl Checker<'_> {
         let largest = species
             .values()
             .max_by_key(|proteins| proteins.len())
-            .map(&one_peptide)
+            .map(one_peptide)
             .unwrap_or(0.0);
         let mut found = Vec::new();
         for (name, proteins) in &species {
