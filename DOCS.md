@@ -1350,6 +1350,9 @@ Example:
   tolerance is the same either way round; an asymmetric one is not. For example, a run whose
   fragments read 10 ppm high (experimental minus theoretical about +10 ppm) needs `[-20, 0]`,
   not `[0, 20]`.
+  For TOF data, 50 ppm is wider than needed. On 6 TripleTOF 6600 runs, 20 ppm gave 4.2% more PSMs at 1% FDR than 50 ppm.
+  On 2 Synapt XS runs, 30 ppm gave 2.5% more than 50 ppm and 15 ppm gave 5.3% fewer (PXD028735, profile spectra
+  centroided by Sage Plus; the Synapt comparison was exploratory).
   - Example: Tolerance of [-10, 10] in parts per million.
     ```json
     "fragment_tol": {
