@@ -891,3 +891,51 @@ fn a_known_precursor_mobility_selects_ms1_peaks_by_mobility() {
     assert!(quantified_with_ms1_mobility(1.0));
     assert!(!quantified_with_ms1_mobility(0.5));
 }
+
+/// MS1 peaks 14 ppm off are outside the fixed window; a window centered on the
+/// file's error quantifies them as if they were on their theoretical mass.
+#[test]
+fn a_centered_window_finds_peaks_a_fixed_one_misses() {
+    let builder: Builder =
+        serde_json::from_value(serde_json::json!({"generate_decoys": false})).unwrap();
+    let parameters = builder.make_parameters().expect("valid test configuration");
+    let peptides = parameters.peptides_from_tsv("sequence\nPEPTIDE\n");
+    let db = parameters.build_from_peptides(peptides);
+    let feature = Feature {
+        peptide_idx: PeptideIx(0),
+        label: 1,
+        aligned_rt: 0.5,
+        charge: 2,
+        ..Feature::default()
+    };
+    let key = (PrecursorId::Combined(PeptideIx(0)), false);
+    let alignments = [identity_alignment(0)];
+    let error = Ms1Error {
+        precursors: 300,
+        median: 14.0,
+        share_within: 0.0,
+        points: (0..300)
+            .map(|i| (300.0 + i as f32, 14.0 + (i % 3) as f32 * 0.1 - 0.1))
+            .collect(),
+    };
+    let area = |ppm_window: PpmWindow, shift: f32| {
+        let settings = LfqSettings {
+            ppm_window,
+            ..LfqSettings::default()
+        };
+        let map = build_feature_map(settings, (2, 2), std::slice::from_ref(&feature), &db);
+        let mut spectra = eluting_ms1_spectra(&map, &db, &[(0, 0.5)]);
+        for mass in spectra.iter_mut().flat_map(|s| s.masses.iter_mut()) {
+            *mass *= 1.0 + shift * 1e-6;
+        }
+        let windows = [FileWindow::new(&settings, &error)];
+        map.quantify_in(&db, &spectra, &alignments, &windows)
+            .get(&key)
+            .and_then(|quantified| quantified.intensities[0])
+    };
+    let expected = area(PpmWindow::Fixed, 0.0).unwrap();
+    assert_eq!(area(PpmWindow::Fixed, 14.0), None);
+    let found = area(PpmWindow::Centered, 14.0).unwrap();
+    assert!((found / expected - 1.0).abs() < 1e-3, "{found} {expected}");
+    assert_eq!(area(PpmWindow::Centered, 25.0), None);
+}

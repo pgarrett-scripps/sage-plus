@@ -1,4 +1,5 @@
 use super::*;
+use sage_core::lfq::{FileWindow, LfqSettings, PpmWindow};
 
 /// Spectrum and peptide q-value a PSM must pass to count in the contaminant
 /// share, the cutoff the run reports at.
@@ -73,18 +74,24 @@ impl Runner {
         warnings
     }
 
-    /// Warn once for each file whose MS1 peaks lie mostly outside the m/z
-    /// window of LFQ. It changes no result.
-    fn warn_of_ms1_error(
+    /// The m/z window of LFQ in each file, with a warning for each file whose
+    /// MS1 peaks lie mostly outside it. The warning changes no result.
+    fn lfq_windows(
         &self,
         features: &[Feature],
         ms1: &[ProcessedSpectrum],
         filenames: &[String],
-    ) {
+    ) -> Vec<FileWindow> {
         let settings = &self.parameters.quant.lfq_settings;
+        let centered = settings.ppm_window == PpmWindow::Centered;
         let errors = sage_core::lfq::ms1_errors(settings, features, ms1, filenames.len());
-        for ((error, name), path) in errors
+        let windows = errors
             .iter()
+            .map(|error| FileWindow::new(settings, error))
+            .collect::<Vec<_>>();
+        for (((error, window), name), path) in errors
+            .iter()
+            .zip(&windows)
             .zip(filenames)
             .zip(&self.parameters.mzml_paths)
         {
@@ -95,11 +102,28 @@ impl Runner {
                 error.share_within,
                 settings.ppm_tolerance
             );
+            if window.is_centered() {
+                log::info!(
+                    "- {name}: LFQ m/z window centered {:+.1} ppm from the theoretical m/z at m/z 400 \
+                     and {:+.1} ppm at 1000 (MS1 error of {} precursors)",
+                    window.center(400.0),
+                    window.center(1000.0),
+                    error.precursors
+                );
+                continue;
+            }
+            if centered {
+                log::info!(
+                    "- {name}: LFQ m/z window not centered, its MS1 error is not clear ({} precursors, \
+                     at least 200 needed)",
+                    error.precursors
+                );
+            }
             if error.outside_window() {
                 let linear_tdf = matches!(FileFormat::detect(path), FileFormat::TDF)
                     && self.parameters.bruker_config.mz_scale
                         == sage_cloudpath::tdf::BrukerMzScale::Linear;
-                let message = ms1_error_message(name, error, settings.ppm_tolerance, linear_tdf);
+                let message = ms1_error_message(name, error, settings, linear_tdf);
                 log::warn!("{message}");
                 self.events.emit(EventKind::Warning {
                     code: "lfq_ms1_error_outside_window".into(),
@@ -107,6 +131,7 @@ impl Runner {
                 });
             }
         }
+        windows
     }
 
     pub(super) fn scorer(&self) -> Scorer<'_> {
@@ -403,14 +428,14 @@ impl Runner {
         let areas = alignments.and_then(|alignments| {
             if self.parameters.quant.lfq {
                 log::trace!("performing LFQ");
-                self.warn_of_ms1_error(&outputs.features, &outputs.ms1, &filenames);
+                let windows = self.lfq_windows(&outputs.features, &outputs.ms1, &filenames);
                 let mut areas = sage_core::lfq::build_feature_map(
                     self.parameters.quant.lfq_settings,
                     self.parameters.precursor_charge,
                     &outputs.features,
                     &self.database,
                 )
-                .quantify(&self.database, &outputs.ms1, &alignments);
+                .quantify_in(&self.database, &outputs.ms1, &alignments, &windows);
 
                 let q_precursor = sage_core::fdr::picked_precursor(&mut areas);
                 self.events.emit(EventKind::QuantificationCompleted {
@@ -1268,14 +1293,18 @@ impl Runner {
 fn ms1_error_message(
     name: &str,
     error: &sage_core::lfq::Ms1Error,
-    ppm_tolerance: f32,
+    settings: &LfqSettings,
     linear_tdf: bool,
 ) -> String {
-    let fix = if linear_tdf {
-        "try `bruker_config.mz_scale` \"calibrated\", or check the calibration of the file"
-    } else {
-        "check the calibration of the file"
-    };
+    let mut fix = String::new();
+    if linear_tdf {
+        fix += "try `bruker_config.mz_scale` \"calibrated\", or ";
+    }
+    if settings.ppm_window == PpmWindow::Fixed {
+        fix += "try `lfq_settings.ppm_window` \"centered\", or ";
+    }
+    fix += "check the calibration of the file";
+    let ppm_tolerance = settings.ppm_tolerance;
     format!(
         "{name}: only {:.0}% of the MS1 peaks of its identified precursors are within \
          `lfq_settings.ppm_tolerance` ({ppm_tolerance} ppm) of the theoretical m/z (median error \

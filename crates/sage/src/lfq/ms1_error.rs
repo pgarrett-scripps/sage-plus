@@ -17,14 +17,14 @@ const MAX_SPECTRUM_Q: f32 = 0.001;
 /// Half width of the search for a precursor's MS1 peak.
 const SEARCH_PPM: f32 = 30.0;
 /// Fewer measured precursors say nothing about a file.
-const MIN_PRECURSORS: usize = 200;
+pub(super) const MIN_PRECURSORS: usize = 200;
 /// Smallest share of the peaks that must lie within `ppm_tolerance`.
 /// In 54 files of 8 data sets it was 0.04 to 0.09 in the four files of the set without a
 /// precursor quantified in every run, and 0.53 to 0.98 in the others.
 const MIN_SHARE_WITHIN: f32 = 0.5;
 
 /// MS1 mass error of one file against the m/z window of LFQ.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ms1Error {
     /// Precursors with an MS1 peak within 30 ppm.
     pub precursors: usize,
@@ -32,18 +32,22 @@ pub struct Ms1Error {
     pub median: f32,
     /// Share of the errors within `ppm_tolerance`; NaN without precursors.
     pub share_within: f32,
+    /// Theoretical mass over charge and error in ppm of every precursor.
+    pub points: Vec<(f32, f32)>,
 }
 
 impl Ms1Error {
-    fn new(errors: &[f32], ppm_tolerance: f32) -> Self {
+    fn new(points: Vec<(f32, f32)>, ppm_tolerance: f32) -> Self {
+        let errors = points.iter().map(|point| point.1).collect::<Vec<_>>();
         let within = errors
             .iter()
             .filter(|error| error.abs() <= ppm_tolerance)
             .count();
         Self {
             precursors: errors.len(),
-            median: median(errors),
+            median: median(&errors),
             share_within: within as f32 / errors.len() as f32,
+            points,
         }
     }
 
@@ -76,12 +80,12 @@ pub fn ms1_errors(
         .map(|(mut scans, features)| {
             scans.sort_by(|a, b| a.scan_start_time.total_cmp(&b.scan_start_time));
             let mut seen = FnvHashSet::default();
-            let errors = features
+            let points = features
                 .into_iter()
                 .filter(|feat| seen.insert((feat.peptide_idx, feat.charge)))
                 .filter_map(|feat| ms1_error(feat, nearest(&scans, feat.rt)?, settings))
                 .collect::<Vec<_>>();
-            Ms1Error::new(&errors, settings.ppm_tolerance)
+            Ms1Error::new(points, settings.ppm_tolerance)
         })
         .collect()
 }
@@ -98,9 +102,13 @@ fn nearest<'a>(scans: &[&'a ProcessedSpectrum], rt: f32) -> Option<&'a Processed
         })
 }
 
-/// The error in ppm of the most intense MS1 peak near a PSM's theoretical
-/// monoisotopic precursor.
-fn ms1_error(feat: &Feature, scan: &ProcessedSpectrum, settings: &LfqSettings) -> Option<f32> {
+/// Theoretical mass over charge of a PSM's precursor and the error in ppm of
+/// the most intense monoisotopic MS1 peak near it.
+fn ms1_error(
+    feat: &Feature,
+    scan: &ProcessedSpectrum,
+    settings: &LfqSettings,
+) -> Option<(f32, f32)> {
     let mass = feat.calcmass / f32::from(feat.charge);
     let (lo, hi) = Tolerance::Ppm(-SEARCH_PPM, SEARCH_PPM).bounds(mass);
     let first = scan.masses.partition_point(|&peak| peak < lo);
@@ -117,7 +125,8 @@ fn ms1_error(feat: &Feature, scan: &ProcessedSpectrum, settings: &LfqSettings) -
         })
         .filter(|&i| scan.intensities[i] > 0.0)
         .max_by(|&a, &b| scan.intensities[a].total_cmp(&scan.intensities[b]))?;
-    Some(((f64::from(scan.masses[peak]) / f64::from(mass) - 1.0) * 1e6) as f32)
+    let error = (f64::from(scan.masses[peak]) / f64::from(mass) - 1.0) * 1e6;
+    Some((mass, error as f32))
 }
 
 #[cfg(test)]

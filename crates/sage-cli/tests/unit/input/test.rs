@@ -1197,3 +1197,31 @@ fn inputs_with_the_same_file_name_are_rejected() {
         "{message}"
     );
 }
+
+/// `ppm_window` is left out of results.json at its default, so a search that
+/// does not use it writes what it wrote before the key.
+#[test]
+fn the_lfq_ppm_window_is_fixed_unless_set_and_recorded_when_centered() {
+    use sage_core::lfq::PpmWindow;
+    let search = |lfq_settings: serde_json::Value| {
+        build_lqsr_with(
+            Some((
+                "quant",
+                serde_json::json!({ "lfq": true, "lfq_settings": lfq_settings }),
+            )),
+            "ppm-window",
+        )
+    };
+    for lfq_settings in [
+        serde_json::json!({}),
+        serde_json::json!({ "ppm_window": "fixed" }),
+    ] {
+        let search = search(lfq_settings);
+        assert_eq!(search.quant.lfq_settings.ppm_window, PpmWindow::Fixed);
+        let json = serde_json::to_value(&search).unwrap();
+        assert!(json["quant"]["lfq_settings"].get("ppm_window").is_none());
+    }
+    let centered = search(serde_json::json!({ "ppm_window": "centered" }));
+    let json = serde_json::to_value(&centered).unwrap();
+    assert_eq!(json["quant"]["lfq_settings"]["ppm_window"], "centered");
+}
