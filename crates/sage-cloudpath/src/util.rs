@@ -205,8 +205,8 @@ fn read_vendor(
     if profile > 0 {
         return Err(Error::Unsupported(format!(
             "{profile} MS2 spectra in `{url}` are profile data, and Sage searches centroided \
-             spectra only; set `vendor_config.peak_picking` to true to centroid them as \
-             msconvert's peakPicking filter does"
+             spectra only; `vendor_config.peak_picking` is false, and its default, true, \
+             centroids them as msconvert's peakPicking filter does"
         )));
     }
     Ok((

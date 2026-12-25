@@ -22,10 +22,10 @@ entries are retained below for provenance.
   through rawbridge's msconvert adapters with msconvert's default reader settings, except that
   ion mobility scans are combined into one spectrum (`--combineIonMobilitySpectra`). Formats are
   told apart by content, not extension: a Waters `.raw` directory is no longer read as Thermo, nor
-  an Agilent or BAF `.d` as timsTOF. A file whose MS2 spectra are profile data is refused with
-  the fix, not searched; `"vendor_config": {"peak_picking": true}` (default off, omitted from
-  `results.json` unless set) centroids such files as msconvert's `peakPicking false 1-` filter
-  does. Each vendor spectrum carries the mass analyzer msconvert reports for it, so precursor
+  an Agilent or BAF `.d` as timsTOF. Profile spectra are centroided as msconvert's
+  `peakPicking false 1-` filter does, with a line in the run log for each such file.
+  `"vendor_config": {"peak_picking": false}` reads spectra as stored and refuses a file whose
+  MS2 spectra are profile data; `results.json` always records the setting. Each vendor spectrum carries the mass analyzer msconvert reports for it, so precursor
   purity QC and mass-calibration groups apply to TOF and Orbitrap vendor data as to their mzML. `run-summary.json` gains `qc.acquisition.files[].read_report` for
   each file rawbridge read (spectra read and by MS level, failures by kind, dropped peaks, MSn
   without a precursor m/z, scans excluded and why); additive, the schema version is unchanged.
@@ -76,9 +76,10 @@ entries are retained below for provenance.
   spectra) are left out of the search. An mzML or mzMLb file with such spectra, as msconvert writes
   them, stopped the run with "its m/z and intensity arrays differ in length". Vendor spectra of MS
   level 0 are left out too and counted under `excluded` in the file's `read_report`.
-- Thermo scans stored as a profile only, without centroids (ion-trap scans, mostly zoom scans), are no
-  longer read without peaks in silence: the run warns once per file and `read_report` gives their number
-  as `empty_profile_only`. `vendor_config.peak_picking` centroids them.
+- Thermo scans stored as a profile only, without centroids (ion-trap scans, mostly zoom scans), were read
+  without peaks in silence. They are centroided now. With `vendor_config.peak_picking` false they are read
+  without peaks as before, the run warns once per file, and `read_report` gives their number as
+  `empty_profile_only`.
 - Retention-time alignment no longer depends on the iteration order of a concurrent map. Repeats of one
   search gave slightly different aligned retention times, and with them scores, q-values and a few PSMs.
 - All-ion MS2 spectra (Waters MSe, Agilent All Ions, Thermo AIF) are no longer searched against the

@@ -87,9 +87,8 @@ pub struct Search {
     pub mzml_paths: Vec<Url>,
     pub output_paths: Vec<Url>,
     pub bruker_config: BrukerProcessingConfig,
-    /// Vendor-format reading; omitted when the configuration does not set it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub vendor_config: Option<VendorConfig>,
+    /// Vendor-format reading.
+    pub vendor_config: VendorConfig,
     pub protein_grouping: bool,
     pub protein_grouping_peptide_fdr: f32,
     /// Maximum resident memory Sage may use, in GiB. `None` or zero disables the limit.
@@ -205,8 +204,7 @@ pub struct Input {
     #[schemars(required, length(min = 1))]
     pub mzml_paths: Option<Vec<String>>,
     pub bruker_config: Option<BrukerProcessingConfig>,
-    /// Reading of Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files, which
-    /// Sage reads through msconvert's adapters.
+    /// Reading of Waters, SCIEX, Agilent, Bruker BAF, Shimadzu and Thermo files.
     pub vendor_config: Option<VendorConfig>,
     pub protein_grouping: Option<bool>,
     #[schemars(range(min = 0.0, max = 1.0))]
@@ -1022,10 +1020,7 @@ impl Input {
             output_paths: Vec::new(),
             write_pin: self.write_pin.unwrap_or(false),
             bruker_config: self.bruker_config.unwrap_or_default(),
-            // The default reads as no setting, so naming it changes no output.
-            vendor_config: self
-                .vendor_config
-                .filter(|config| *config != VendorConfig::default()),
+            vendor_config: self.vendor_config.unwrap_or_default(),
             write_report: self.write_report.unwrap_or(false),
             findings: self.findings.unwrap_or(true),
             protein_grouping: self.protein_grouping.unwrap_or(true),

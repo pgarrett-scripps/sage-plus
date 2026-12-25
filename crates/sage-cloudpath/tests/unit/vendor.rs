@@ -306,19 +306,25 @@ fn profile_msn_counts_profile_spectra_above_ms1() {
     );
 }
 
-/// A vendor file whose MS2 spectra are profile data is refused with the fix,
-/// before the search would stop on its first profile spectrum.
+const AS_STORED: VendorConfig = VendorConfig {
+    peak_picking: false,
+};
+
+/// With peak picking turned off, a vendor file whose MS2 spectra are profile
+/// data is refused with the fix, before the search would stop on its first
+/// profile spectrum.
 #[test]
 fn a_profile_vendor_file_is_refused_with_the_fix() {
     let Some(path) = fixture("Waters", "Minimal_DDA.raw") else {
         return;
     };
     let url = crate::Url::from_file_path(&path).unwrap();
-    let error = crate::util::read_spectra(
+    let error = crate::util::read_spectra_counted(
         &url,
         0,
         None,
         crate::tdf::BrukerProcessingConfig::default(),
+        AS_STORED,
         false,
     )
     .unwrap_err();
@@ -328,16 +334,25 @@ fn a_profile_vendor_file_is_refused_with_the_fix() {
     );
 }
 
-/// With `peak_picking` on, the profile spectra of a vendor file are centroided
-/// as msconvert's `peakPicking` filter centroids them, and the file is read.
+/// By default the profile spectra of a vendor file are centroided as
+/// msconvert's `peakPicking` filter centroids them, and the file is read.
 #[test]
 fn peak_picking_centroids_a_profile_vendor_file() {
     let Some(path) = fixture("Waters", "Minimal_DDA.raw") else {
         return;
     };
-    let off = read(&path, 0, true, VendorConfig::default()).unwrap();
+    let off = read(&path, 0, true, AS_STORED).unwrap();
     assert!(profile_msn(&off.spectra) > 0);
-    let on = read(&path, 0, true, VendorConfig { peak_picking: true }).unwrap();
+    let on = read(&path, 0, true, VendorConfig::default()).unwrap();
+    // The spectra the picker's own read gives, from the first one on.
+    let picked = read_with(&path, 0, true, VendorConfig { peak_picking: true }, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(on.report, picked.report);
+    for (on, picked) in on.spectra.iter().zip(&picked.spectra) {
+        assert_eq!((&on.id, &on.mz), (&picked.id, &picked.mz));
+        assert_eq!(on.intensity, picked.intensity);
+    }
     assert_eq!(on.spectra.len(), off.spectra.len());
     assert_eq!(profile_msn(&on.spectra), 0);
     assert!(on
@@ -345,26 +360,48 @@ fn peak_picking_centroids_a_profile_vendor_file() {
         .iter()
         .all(|s| s.representation == Representation::Centroid));
     let url = crate::Url::from_file_path(&path).unwrap();
-    let (spectra, _) = crate::util::read_spectra_counted(
+    let spectra = crate::util::read_spectra(
         &url,
         0,
         None,
         crate::tdf::BrukerProcessingConfig::default(),
-        VendorConfig { peak_picking: true },
         false,
     )
     .unwrap();
     assert_eq!(spectra.len(), off.spectra.len());
 }
 
+/// A file is read again with the picker only when it holds profile spectra; one
+/// of centroid spectra is read as with peak picking off, report included.
 #[test]
-fn peak_picking_is_off_by_default_and_maps_to_msconvert_local_maximum() {
+fn a_file_of_centroid_spectra_does_not_meet_the_picker() {
+    let stored = |name: &str| {
+        let path = fixture("Waters", name)?;
+        Some((read_with(&path, 0, true, AS_STORED, true).unwrap(), path))
+    };
+    if let Some((read, _)) = stored("Minimal_DDA.raw") {
+        assert!(read.is_none(), "profile spectra");
+    }
+    if let Some((_, path)) = stored("QC_LCMS2-2_23_268-1-1.raw") {
+        let on = read(&path, 0, true, VendorConfig::default()).unwrap();
+        let off = read(&path, 0, true, AS_STORED).unwrap();
+        assert_eq!(on.report, off.report);
+        assert_eq!(on.spectra.len(), off.spectra.len());
+        for (on, off) in on.spectra.iter().zip(&off.spectra) {
+            assert_eq!((&on.id, &on.mz), (&off.id, &off.mz));
+            assert_eq!(on.intensity, off.intensity);
+        }
+    }
+}
+
+#[test]
+fn peak_picking_is_on_by_default_and_maps_to_msconvert_local_maximum() {
     let mut combined = rawbridge::Settings::default();
     combined.waters.combine_ion_mobility_spectra = true;
     combined.agilent.combine_ion_mobility_spectra = true;
     combined.mobilion.combine_ion_mobility_spectra = true;
-    assert_eq!(VendorConfig::default().settings(), combined);
-    let on = VendorConfig { peak_picking: true }.settings();
+    assert_eq!(AS_STORED.settings(), combined);
+    let on = VendorConfig::default().settings();
     assert_eq!(
         on.peak_picking.msconvert_filter().as_deref(),
         Some("peakPicking false 1-")
@@ -384,7 +421,7 @@ fn ion_mobility_scans_are_combined_and_other_files_unchanged() {
             .map(|i| run.get(i).unwrap())
             .collect::<Vec<_>>()
     };
-    let settings = VendorConfig::default().settings();
+    let settings = AS_STORED.settings();
     let msconvert_default = rawbridge::Settings::default();
     if let Some(path) = fixture("Waters", "HDDDA_Short_noLM.raw") {
         let bins = open(&path, &msconvert_default);

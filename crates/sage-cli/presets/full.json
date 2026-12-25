@@ -125,7 +125,7 @@
   "polymer_check": true,
   "protein_grouping": true,
   "protein_grouping_peptide_fdr": 0.01,
-  "vendor_config": {"peak_picking": false},
+  "vendor_config": {"peak_picking": true},
   "bruker_config": {
     "ms1": {"mz_ppm": 5.0, "ims_pct": 3.0},
     "ms2": {

@@ -832,7 +832,7 @@ impl Runner {
                         file_id,
                         sn,
                         self.parameters.bruker_config,
-                        self.parameters.vendor_config.unwrap_or_default(),
+                        self.parameters.vendor_config,
                         true,
                     )
                     .map(|(s, unreadable)| {
@@ -856,7 +856,7 @@ impl Runner {
                     file_id,
                     sn,
                     self.parameters.bruker_config,
-                    self.parameters.vendor_config.unwrap_or_default(),
+                    self.parameters.vendor_config,
                     requires_ms1 || !dia.is_off() || self.decodes_ms1_for_quality_control(path),
                 )
                 .map(|(spectra, counts)| {

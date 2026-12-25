@@ -595,34 +595,29 @@ fn dia_defaults_off_and_is_omitted_from_results_json() {
         .is_none());
 }
 
-/// `vendor_config` is left out of results.json unless the configuration sets
-/// it, so a search that does not use it writes what it wrote before the key.
+/// Peak picking is on unless the configuration turns it off, and results.json
+/// records the setting in effect in every case.
 #[test]
-fn vendor_config_is_omitted_unless_set_and_recorded_when_set() {
-    let search = build_lqsr_with(None, "vendor-off");
-    assert_eq!(search.vendor_config, None);
-    assert!(serde_json::to_value(&search)
-        .unwrap()
-        .get("vendor_config")
-        .is_none());
-    let explicit = build_lqsr_with(
-        Some((
-            "vendor_config",
-            serde_json::json!({ "peak_picking": false }),
-        )),
-        "vendor-default",
-    );
-    assert_eq!(explicit.vendor_config, None);
-    let search = build_lqsr_with(
-        Some(("vendor_config", serde_json::json!({ "peak_picking": true }))),
-        "vendor-on",
-    );
-    assert_eq!(
-        search.vendor_config,
-        Some(VendorConfig { peak_picking: true })
-    );
-    let json = serde_json::to_value(&search).unwrap();
-    assert_eq!(json["vendor_config"]["peak_picking"], true);
+fn peak_picking_is_on_by_default_and_always_recorded() {
+    for (setting, expected) in [
+        (None, true),
+        (Some(serde_json::json!({})), true),
+        (Some(serde_json::json!({ "peak_picking": true })), true),
+        (Some(serde_json::json!({ "peak_picking": false })), false),
+    ] {
+        let search = build_lqsr_with(
+            setting.map(|value| ("vendor_config", value)),
+            "vendor-config",
+        );
+        assert_eq!(
+            search.vendor_config,
+            VendorConfig {
+                peak_picking: expected
+            }
+        );
+        let json = serde_json::to_value(&search).unwrap();
+        assert_eq!(json["vendor_config"]["peak_picking"], expected);
+    }
 }
 
 #[test]

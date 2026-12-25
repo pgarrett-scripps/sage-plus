@@ -31,13 +31,13 @@ impl ThermoRawReader {
     pub fn with_file_id(file_id: usize) -> Self {
         Self {
             file_id,
-            peak_picking: false,
+            peak_picking: crate::vendor::VendorConfig::default().peak_picking,
         }
     }
 
     /// Centroid the scans the file stores as a profile only, without
-    /// centroids (ion-trap scans), as [`VendorConfig::peak_picking`] says. Off,
-    /// they are read without peaks. Scans with stored centroids return those
+    /// centroids (ion-trap scans), as [`VendorConfig::peak_picking`] says; on by
+    /// default. Off, they are read without peaks. Scans with stored centroids return those
     /// either way.
     ///
     /// [`VendorConfig::peak_picking`]: crate::vendor::VendorConfig::peak_picking
@@ -88,10 +88,12 @@ impl ThermoRawReader {
         let mut spectra = Vec::with_capacity(run.len());
         let mut tally = crate::vendor::Tally::default();
         let mut unsearchable = 0usize;
+        let mut picked = false;
         for index in 0..run.len() {
             match run.get(index) {
                 Ok(spectrum) => {
                     tally.ok(&spectrum);
+                    picked |= self.peak_picking && was_picked(&spectrum);
                     let spectrum = self.convert(spectrum);
                     if spectrum.ms_level == 2 && spectrum.precursors.is_empty() {
                         unsearchable += 1;
@@ -132,10 +134,18 @@ impl ThermoRawReader {
                 path.display()
             );
         }
+        if picked {
+            log::info!(
+                "{}: scans stored as a profile only, without centroids, are centroided as \
+                 msconvert's `peakPicking false 1-` filter does (`vendor_config.peak_picking`)",
+                path.display()
+            );
+        }
         if report.empty_profile_only > 0 {
             log::warn!(
                 "{} of {} scans in {} are stored as a profile only, without centroids, and are \
-                 read without peaks; set `vendor_config.peak_picking` to true to centroid them",
+                 read without peaks; `vendor_config.peak_picking` is false, and its default, \
+                 true, centroids them",
                 report.empty_profile_only,
                 run.len(),
                 path.display()
@@ -232,6 +242,14 @@ impl ThermoRawReader {
             ..Default::default()
         })
     }
+}
+
+/// Whether a scan shows that the picker centroided it. rawbridge does not say
+/// so; the picker keeps zeros between most of the peaks it finds, and centroids
+/// a file stores have none. A picked scan without zeros is not recognised, so
+/// this tells whether a file has such scans, not how many.
+fn was_picked(spectrum: &rawbridge::Spectrum) -> bool {
+    spectrum.intensity.contains(&0.0)
 }
 
 /// Record a scan that could not be decoded: how many failed, and the first

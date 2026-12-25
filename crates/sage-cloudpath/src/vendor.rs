@@ -16,21 +16,24 @@ use std::path::Path;
 
 /// How Sage reads Waters, SCIEX, Agilent, Bruker BAF, Shimadzu and Thermo files
 /// (`vendor_config`).
-#[derive(
-    Default, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema,
-)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct VendorConfig {
     /// Centroid profile spectra as msconvert's `--filter "peakPicking false 1-"`
     /// does (pwiz's local maximum picker, every MS level), so a vendor file
-    /// stored in profile mode can be searched. Off by default: spectra are read
-    /// as the file stores them, and a file with profile MS2 spectra is refused.
-    /// In a Thermo `.raw` file it centroids the scans stored without centroids
-    /// (ion-trap scans in profile mode), which are otherwise read without peaks,
-    /// with a warning; scans with stored centroids use those either way. timsTOF
-    /// frames have their own centroiding and ignore it.
-    #[serde(default)]
+    /// stored in profile mode can be searched. On by default. When false, spectra
+    /// are read as the file stores them, and a file with profile MS2 spectra is
+    /// refused. In a Thermo `.raw` file it centroids the scans stored without
+    /// centroids (ion-trap scans in profile mode), which are otherwise read
+    /// without peaks, with a warning; scans with stored centroids use those either
+    /// way. timsTOF frames have their own centroiding and ignore it.
     pub peak_picking: bool,
+}
+
+impl Default for VendorConfig {
+    fn default() -> Self {
+        Self { peak_picking: true }
+    }
 }
 
 impl VendorConfig {
@@ -64,6 +67,35 @@ pub fn read(
     requires_ms1: bool,
     config: VendorConfig,
 ) -> Result<VendorRead, rawbridge::Error> {
+    // The reader does not say which spectra it centroided. The file is read as
+    // it is stored first, and again with the picker from its first profile
+    // spectrum on, so a file of centroid spectra never meets the picker.
+    if config.peak_picking {
+        let stored = VendorConfig {
+            peak_picking: false,
+        };
+        if let Some(read) = read_with(path, file_id, requires_ms1, stored, true)? {
+            return Ok(read);
+        }
+        log::info!(
+            "{}: spectra stored as profile data are centroided as msconvert's \
+             `peakPicking false 1-` filter does (`vendor_config.peak_picking`)",
+            path.display()
+        );
+    }
+    let read = read_with(path, file_id, requires_ms1, config, false)?;
+    Ok(read.expect("only a read that looks for profile spectra stops at one"))
+}
+
+/// [`read`] under exactly `config`. With `stop_at_profile`, `None` when a
+/// decoded spectrum is profile data.
+fn read_with(
+    path: &Path,
+    file_id: usize,
+    requires_ms1: bool,
+    config: VendorConfig,
+    stop_at_profile: bool,
+) -> Result<Option<VendorRead>, rawbridge::Error> {
     let run = rawbridge::open_with(path, &config.settings())?;
     let mut spectra = Vec::with_capacity(run.len());
     let mut tally = Tally::default();
@@ -82,6 +114,9 @@ pub fn read(
         match read {
             Ok(spectrum) => {
                 if tally.ok(&spectrum) {
+                    if stop_at_profile && !spectrum.centroided && !spectrum.metadata_only {
+                        return Ok(None);
+                    }
                     spectra.push(convert(spectrum, file_id));
                 }
             }
@@ -119,11 +154,11 @@ pub fn read(
             error
         );
     }
-    Ok(VendorRead {
+    Ok(Some(VendorRead {
         spectra,
         unreadable,
         report,
-    })
+    }))
 }
 
 /// Whether a native id is that of a combined ion mobility spectrum: `merged=`
@@ -238,7 +273,7 @@ fn failure_kind(error: &rawbridge::Error) -> String {
 /// The MSn spectra of a read that are profile data. Sage searches centroided
 /// MSn spectra only (a profile MS2 spectrum stops the search), and
 /// rawbridge's adapters return what the vendor file stores, as msconvert does
-/// without `peakPicking`, unless [`VendorConfig::peak_picking`] is set.
+/// without `peakPicking`, when [`VendorConfig::peak_picking`] is false.
 pub fn profile_msn(spectra: &[RawSpectrum]) -> usize {
     spectra
         .iter()

@@ -437,16 +437,33 @@ fn a_scan_without_stored_centroids_is_counted_or_centroided() {
     assert!(!report.notes.iter().any(|n| n.contains("profile only")));
 }
 
+/// The run log names a file with scans centroided from their profile, not one
+/// whose profile scans are returned with the centroids they store.
+#[test]
+fn only_scans_without_stored_centroids_are_told_as_centroided() {
+    let mut settings = rawbridge::Settings::default();
+    settings.peak_picking.enabled = true;
+    for (name, picked) in [("IT-HCD-SPS.raw", 1), ("Angiotensin_325-CID.raw", 0)] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/thermo")
+            .join(name);
+        let run = rawbridge::open_with(path, &settings).unwrap();
+        let count = run.spectra().filter(|s| was_picked(s.as_ref().unwrap()));
+        assert_eq!(count.count(), picked, "{name}");
+    }
+}
+
 /// Peak picking leaves scans with stored centroids as they are.
 #[test]
 fn peak_picking_keeps_stored_centroids() {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/thermo/Angiotensin_325-CID.raw");
-    let off = ThermoRawReader::with_file_id(0).parse(&path, true).unwrap();
-    let on = ThermoRawReader::with_file_id(0)
-        .set_peak_picking(true)
+    let off = ThermoRawReader::with_file_id(0)
+        .set_peak_picking(false)
         .parse(&path, true)
         .unwrap();
+    // On by default.
+    let on = ThermoRawReader::with_file_id(0).parse(&path, true).unwrap();
     assert_eq!(on.len(), off.len());
     for (on, off) in on.iter().zip(&off) {
         assert_eq!((&on.mz, &on.intensity), (&off.mz, &off.intensity));
