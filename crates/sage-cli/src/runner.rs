@@ -215,6 +215,9 @@ pub struct Runner {
     /// Spectra read by the prefilter, kept for the search so each file is
     /// read and processed once.
     retained_spectra: std::sync::Mutex<RetainedSpectra>,
+    /// Searched MS2 spectra kept for the post-FDR pass, so it does not read
+    /// the files again.
+    post_fdr_spectra: std::sync::Mutex<PostFdrSpectra>,
     /// Search-time mass corrections selected for each searched file.
     mass_recalibration: std::sync::Mutex<Vec<MassRecalibrationFileStats>>,
     /// Quality-control scans of each file's raw spectra, by file id.
@@ -238,6 +241,18 @@ pub(crate) type SpectrumBatch = (Vec<ProcessedSpectrum>, Vec<ProcessedSpectrum>)
 pub(crate) struct RetainedSpectra {
     batch_size: usize,
     batches: Vec<Option<SpectrumBatch>>,
+}
+
+/// Most memory, in bytes, the spectra kept for the post-FDR pass may take. A
+/// file batch that would exceed it is read again instead.
+const POST_FDR_SPECTRA_BYTES: u64 = 1 << 30;
+
+/// The searched spectra with a PSM, by file batch, each with its occurrence
+/// (see [`spectrum_id_occurrences`]).
+#[derive(Default)]
+struct PostFdrSpectra {
+    bytes: u64,
+    batches: HashMap<usize, Vec<(ProcessedSpectrum, usize)>>,
 }
 
 /// A single localized modification site for one PSM, used to build the
@@ -668,6 +683,7 @@ impl Runner {
                         events: events.clone(),
                         cancellation: cancellation.clone(),
                         retained_spectra: Default::default(),
+                        post_fdr_spectra: Default::default(),
                         mass_recalibration: Default::default(),
                         file_qc: file_qc.clone(),
                         custom_cleavages: None,
@@ -783,6 +799,7 @@ impl Runner {
             events,
             cancellation,
             retained_spectra: std::sync::Mutex::new(retained_spectra),
+            post_fdr_spectra: Default::default(),
             mass_recalibration: Default::default(),
             file_qc,
             custom_cleavages: custom_cleavage_sites,

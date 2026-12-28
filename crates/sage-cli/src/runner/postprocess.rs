@@ -1,9 +1,17 @@
 use super::*;
 
 impl Runner {
-    /// Re-read only the MS2 files needed for post-FDR work. Detailed matched
-    /// fragments and PTM localization share this pass so enabling both does
-    /// not double the input I/O.
+    /// Whether the settings can ask for a post-FDR pass.
+    pub(super) fn post_fdr_pass_enabled(&self) -> bool {
+        self.parameters.annotate_matches
+            || self.parameters.ptm_localization.enabled
+            || self.parameters.spectral_library.enabled
+    }
+
+    /// Annotate and localize the PSMs that passed FDR, on the spectra the
+    /// search kept. Only the files of a batch that was not kept are read
+    /// again. Detailed matched fragments and PTM localization share this pass
+    /// so enabling both does not double the input I/O.
     ///
     /// `spectrum_occurrences` maps final `psm_id` to the zero-based occurrence
     /// of the PSM's spectrum ID within its file; PSMs absent from the map come
@@ -136,6 +144,9 @@ impl Runner {
         let start = Instant::now();
         let mut annotations = Vec::with_capacity(expected_annotations);
         let mut localizations = Vec::new();
+        let mut kept =
+            std::mem::take(&mut *self.post_fdr_spectra.lock().expect("post-FDR spectra lock"))
+                .batches;
 
         for (chunk_idx, chunk) in self.parameters.mzml_paths.chunks(batch_size).enumerate() {
             self.cancellation.check()?;
@@ -145,14 +156,22 @@ impl Runner {
                 continue;
             }
 
-            let spectra = self
-                .read_processed_spectra_with_ms1(chunk, chunk_idx, batch_size, false, false)?
-                .1;
-            let occurrences = spectrum_id_occurrences(&spectra);
+            let spectra = match kept.remove(&chunk_idx) {
+                Some(spectra) => spectra,
+                None => {
+                    let spectra = self
+                        .read_processed_spectra_with_ms1(
+                            chunk, chunk_idx, batch_size, false, false,
+                        )?
+                        .1;
+                    let occurrences = spectrum_id_occurrences(&spectra);
+                    spectra.into_iter().zip(occurrences).collect()
+                }
+            };
             let results = spectra
                 .par_iter()
-                .zip(occurrences.par_iter())
-                .filter_map(|(spectrum, &occurrence)| {
+                .filter_map(|(spectrum, occurrence)| {
+                    let occurrence = *occurrence;
                     let spectrum_work = work
                         .get(&(spectrum.file_id, occurrence))?
                         .get(spectrum.id.as_str())?;
@@ -335,3 +354,7 @@ impl Runner {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/runner/postprocess.rs"]
+mod test;

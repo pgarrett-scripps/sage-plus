@@ -619,7 +619,7 @@ impl Runner {
         mut ms1_spectra: Vec<ProcessedSpectrum>,
         features: Vec<Feature>,
         repeated_spectrum_psms: HashMap<usize, usize>,
-    ) -> SageResults {
+    ) -> (SageResults, Vec<ProcessedSpectrum>) {
         release_unread_ms1_columns(&mut ms1_spectra);
         let quant = self
             .parameters
@@ -635,12 +635,13 @@ impl Runner {
             })
             .unwrap_or_default();
 
-        SageResults {
+        let results = SageResults {
             features,
             quant,
             ms1: ms1_spectra,
             repeated_spectrum_psms,
-        }
+        };
+        (results, msn_spectra)
     }
 
     /// Whether this run reads MS1 peaks for quantification, which every
@@ -692,7 +693,56 @@ impl Runner {
         } else {
             self.search_processed_spectra(scorer, &spectra.1)
         };
-        Ok(self.complete_features(spectra.1, spectra.0, features, repeated_spectrum_psms))
+        let (ms1_spectra, msn_spectra) = spectra;
+        let (results, msn_spectra) =
+            self.complete_features(msn_spectra, ms1_spectra, features, repeated_spectrum_psms);
+        self.keep_post_fdr_spectra(chunk_idx, msn_spectra, &results.features);
+        Ok(results)
+    }
+
+    /// Keep the spectra with a PSM for the post-FDR pass, when one will run
+    /// and they fit the budget and `max_memory_gb`. A batch not kept is read
+    /// again.
+    fn keep_post_fdr_spectra(
+        &self,
+        chunk_idx: usize,
+        msn_spectra: Vec<ProcessedSpectrum>,
+        features: &[Feature],
+    ) {
+        if !self.post_fdr_pass_enabled() {
+            return;
+        }
+        let matched = features
+            .iter()
+            .map(|feature| (feature.file_id, feature.spec_id.as_str()))
+            .collect::<HashSet<_>>();
+        let occurrences = spectrum_id_occurrences(&msn_spectra);
+        let kept = msn_spectra
+            .into_iter()
+            .zip(occurrences)
+            .filter(|(spectrum, _)| matched.contains(&(spectrum.file_id, spectrum.id.as_str())))
+            .map(|(mut spectrum, occurrence)| {
+                spectrum.masses.shrink_to_fit();
+                spectrum.intensities.shrink_to_fit();
+                spectrum.charges.shrink_to_fit();
+                spectrum.charge_is_known.shrink_to_fit();
+                spectrum.mobilities.shrink_to_fit();
+                (spectrum, occurrence)
+            })
+            .collect::<Vec<_>>();
+        let bytes = kept
+            .iter()
+            .map(|(spectrum, _)| super::prefilter::spectrum_bytes(spectrum))
+            .fold(0u64, u64::saturating_add);
+        // The spectra are in memory already: what has to fit beside them is
+        // the next batch, taken to be as large.
+        let fits = MemoryLimits::from_gib(self.parameters.max_memory_gb)
+            .is_ok_and(|limits| limits.estimate_fits(bytes));
+        let mut spectra = self.post_fdr_spectra.lock().expect("post-FDR spectra lock");
+        if fits && spectra.bytes.saturating_add(bytes) <= POST_FDR_SPECTRA_BYTES {
+            spectra.bytes += bytes;
+            spectra.batches.insert(chunk_idx, kept);
+        }
     }
 
     /// Take the prefilter's spectra for this file batch. Spectra retained

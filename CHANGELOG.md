@@ -74,6 +74,11 @@ entries are retained below for provenance.
   gains each file's precursor isolation purity (`isolation`, optional). Search outputs are
   unchanged.
 
+### Changed
+- Waters, SCIEX, Agilent, Bruker BAF and Shimadzu files are decoded on every thread instead of one, and
+  the post-FDR pass (matched fragments, PTM localization, spectral library) uses spectra kept from the
+  search, up to 1 GiB, instead of reading every file again. Results are unchanged.
+
 ### Fixed
 - Ultraviolet spectra of a diode array detector (electromagnetic radiation, emission and absorption
   spectra) are left out of the search. An mzML or mzMLb file with such spectra, as msconvert writes

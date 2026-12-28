@@ -241,7 +241,7 @@ impl Runner {
 }
 
 /// Approximate heap and inline size of a processed spectrum.
-fn spectrum_bytes(spectrum: &ProcessedSpectrum) -> u64 {
+pub(super) fn spectrum_bytes(spectrum: &ProcessedSpectrum) -> u64 {
     (std::mem::size_of::<ProcessedSpectrum>()
         + spectrum.id.capacity()
         + spectrum.precursors.capacity() * std::mem::size_of::<sage_core::spectrum::Precursor>()

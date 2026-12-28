@@ -1455,7 +1455,7 @@ Retention-time alignment and prediction are separate features. Alignment runs wh
 - **protein_grouping**: Boolean. Group proteins by IDPicker parsimony before protein-group FDR (default: true). See [Protein inference](#protein-inference).
 - **protein_grouping_peptide_fdr**: Float from 0 to 1. Peptide q-value below which peptides seed the first grouping pass (default: 0.01).
 - **record_input_hashes**: Boolean. Record the SHA-256 of every local spectrum file in the output provenance (default: false). It reads each file once more, at about 0.36 GB/s per core. The FASTA and other database files are always hashed. See [Output provenance](#output-provenance).
-- **annotate_matches**: Boolean. Write `matched_fragments.sage.parquet` for PSMs passing `output_filter.psm_q_value` (default: false). Detailed annotations are reconstructed in a batched post-FDR MS2 pass rather than allocated for every candidate during scoring. When PTM localization is also enabled, both operations share the same spectrum reread. Chimera ranks replay preceding-rank peak removal before annotation.
+- **annotate_matches**: Boolean. Write `matched_fragments.sage.parquet` for PSMs passing `output_filter.psm_q_value` (default: false). Detailed annotations are reconstructed in a batched post-FDR MS2 pass rather than allocated for every candidate during scoring. When PTM localization is also enabled, both operations share the same pass. It uses the searched spectra that have a PSM, kept in memory up to 1 GiB (about 100 MB for a file of 60,000 MS2 spectra) and within `max_memory_gb`; the files of a batch that does not fit are read again. Chimera ranks replay preceding-rank peak removal before annotation.
 - **spectral_library**: Object. Build an empirical library from confident target PSMs. See [Empirical Spectral Libraries](#empirical-spectral-libraries).
 - **output_filter.psm_q_value**: Float from 0 to 1. Maximum spectrum-level PSM q-value written to `results.sage.parquet` and `matched_fragments.sage.parquet` (default: 0.1). The boundary is inclusive. Set it to `1.0` to retain every scored PSM. This is an output-only filter: scoring, FDR estimation, LFQ, PTM localization, `.pin` output, and the HTML report continue to use their existing inputs and thresholds. Target and decoy PSMs that pass the threshold are retained so downstream target-decoy analyses remain possible.
 - **max_memory_gb**: Number. Abort the search if Sage's measured (resident) memory reaches this many GiB. Zero disables this limit (default: disabled). It also sizes the prefilter's streamed digest and spectrum batches.
@@ -1592,7 +1592,7 @@ For the selected spectrum, Sage retains matched fragments at or above
 in theoretical-m/z order. Intensities are normalized to the most intense retained candidate
 peak. Detailed annotations are reconstructed in the same deferred MS2 pass used by matched-ion
 output and PTM localization, so enabling more than one of these features does not add a separate
-spectrum reread.
+pass over the spectra.
 
 Available formats are:
 
