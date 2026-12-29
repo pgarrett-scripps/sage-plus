@@ -1,5 +1,12 @@
 use super::*;
 
+fn dia_frame(frame: u64, window_group: u32) -> DiaFrameMsMsInfo {
+    let mut row = DiaFrameMsMsInfo::default();
+    row.frame = frame;
+    row.window_group = window_group;
+    row
+}
+
 #[test]
 fn group_and_sum_merges_equal_tof_indices() {
     let (tofs, ints) = group_and_sum(vec![5, 3, 5, 1], vec![1, 2, 3, 4]);
@@ -68,10 +75,7 @@ fn window_splitting_takes_the_windows_a_piece_overlaps() {
             IsolationWindow::from_center(437.5, 25.0, 40.0),
         ],
     };
-    let frames = [DiaFrameMsMsInfo {
-        frame: 7,
-        window_group: 1,
-    }];
+    let frames = [dia_frame(7, 1)];
     // Unsplit, the piece is the group's whole range and both windows.
     let slices = dia_slices(
         &frames,
@@ -111,10 +115,7 @@ fn a_window_piece_over_a_gap_between_windows_is_left_out() {
             IsolationWindow::from_center(437.5, 25.0, 40.0),
         ],
     };
-    let frames = [DiaFrameMsMsInfo {
-        frame: 7,
-        window_group: 1,
-    }];
+    let frames = [dia_frame(7, 1)];
     let pieces = Expansion::UniformScan { span: 50, step: 50 };
     let slices = dia_slices(&frames, &[group], false, pieces, &mobility).unwrap();
     assert!(!slices.is_empty());

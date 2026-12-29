@@ -74,7 +74,7 @@ impl ThermoRawReader {
         // file's retention-time span, and the gradient bins over it, from the
         // scans it is given, so the spectrum is kept with its metadata and
         // without peaks.
-        settings.thermo.decode_ms1 = requires_ms1;
+        settings.decode_ms1 = requires_ms1;
         settings.peak_picking.enabled = self.peak_picking;
         let run = rawbridge::open_with(path, &settings)?;
         if run.format() != rawbridge::Format::Thermo {
@@ -86,31 +86,26 @@ impl ThermoRawReader {
         }
 
         let mut spectra = Vec::with_capacity(run.len());
-        let mut tally = crate::vendor::Tally::default();
+        let mut failed = Vec::new();
         let mut unsearchable = 0usize;
-        let mut picked = false;
         for index in 0..run.len() {
             match run.get(index) {
                 Ok(spectrum) => {
-                    tally.ok(&spectrum);
-                    picked |= self.peak_picking && was_picked(&spectrum);
                     let spectrum = self.convert(spectrum);
                     if spectrum.ms_level == 2 && spectrum.precursors.is_empty() {
                         unsearchable += 1;
                     }
                     spectra.push(spectrum);
                 }
-                Err(error) => {
-                    // The scan index says which level failed.
-                    let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
-                    tally.failed(level, error);
-                }
+                Err(error) => failed.push((index, error)),
             }
         }
 
-        let report = tally.report(run.read_report());
-        let unreadable = tally.unreadable;
-        let skipped = tally.skipped;
+        let crate::vendor::VendorOutcome {
+            report,
+            unreadable,
+            skipped,
+        } = crate::vendor::outcome(&run, failed);
         if report.metadata_only > 0 {
             log::debug!(
                 "{}: {} MS1 scans were not decoded; this search reads only MS2",
@@ -134,7 +129,7 @@ impl ThermoRawReader {
                 path.display()
             );
         }
-        if picked {
+        if report.centroided > 0 {
             log::info!(
                 "{}: scans stored as a profile only, without centroids, are centroided as \
                  msconvert's `peakPicking false 1-` filter does (`vendor_config.peak_picking`)",
@@ -242,14 +237,6 @@ impl ThermoRawReader {
             ..Default::default()
         })
     }
-}
-
-/// Whether a scan shows that the picker centroided it. rawbridge does not say
-/// so; the picker keeps zeros between most of the peaks it finds, and centroids
-/// a file stores have none. A picked scan without zeros is not recognised, so
-/// this tells whether a file has such scans, not how many.
-fn was_picked(spectrum: &rawbridge::Spectrum) -> bool {
-    spectrum.intensity.contains(&0.0)
 }
 
 /// Record a scan that could not be decoded: how many failed, and the first

@@ -18,12 +18,11 @@ fn buffer(peaks: Vec<ImsPeak>) -> PeakBuffer {
 
 #[test]
 fn scan_slice_takes_the_scan_range_and_rejects_short_frames() {
-    let frame = Frame {
-        id: 7,
-        scan_offsets: vec![0, 2, 2, 5],
-        tof_indices: vec![10, 11, 12, 13, 14],
-        intensities: vec![1, 2, 3, 4, 5],
-    };
+    let mut frame = Frame::default();
+    frame.id = 7;
+    frame.scan_offsets = vec![0, 2, 2, 5];
+    frame.tof_indices = vec![10, 11, 12, 13, 14];
+    frame.intensities = vec![1, 2, 3, 4, 5];
     assert_eq!(
         scan_slice(&frame, 1, 3).unwrap(),
         (&[12u32, 13, 14][..], &[3u32, 4, 5][..])

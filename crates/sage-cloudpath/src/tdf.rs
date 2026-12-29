@@ -509,7 +509,7 @@ impl TdfReader {
             AcquisitionType::DiaPasef => {
                 self.read_dia_spectra(path, file_id, &reader, &mz_scale, &scale, config.ms2)?
             }
-            AcquisitionType::Unknown => {
+            _ => {
                 return Err(crate::Error::Unsupported(format!(
                     "{}: the acquisition is neither ddaPASEF nor diaPASEF",
                     path.display()
@@ -698,12 +698,11 @@ impl TdfReader {
         ms2: BrukerSpectrumConfig,
     ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
         let start = std::time::Instant::now();
-        let merging = PrecursorMerging {
-            smoothing_window: ms2.spectrum_processing_params.smoothing_window,
-            centroiding_window: ms2.spectrum_processing_params.centroiding_window,
-            // The search has no use for the mobility of single MS2 peaks.
-            ion_mobility: false,
-        };
+        let mut merging = PrecursorMerging::default();
+        merging.smoothing_window = ms2.spectrum_processing_params.smoothing_window;
+        merging.centroiding_window = ms2.spectrum_processing_params.centroiding_window;
+        // The search has no use for the mobility of single MS2 peaks.
+        merging.ion_mobility = false;
         let merged = reader.precursor_spectra(merging)?;
         let dropped = Dropped::default();
         let spectra: Vec<RawSpectrum> = (0..merged.len())

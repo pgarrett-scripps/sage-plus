@@ -344,15 +344,8 @@ fn peak_picking_centroids_a_profile_vendor_file() {
     let off = read(&path, 0, true, AS_STORED).unwrap();
     assert!(profile_msn(&off.spectra) > 0);
     let on = read(&path, 0, true, VendorConfig::default()).unwrap();
-    // The spectra the picker's own read gives, from the first one on.
-    let picked = read_with(&path, 0, true, VendorConfig { peak_picking: true }, false)
-        .unwrap()
-        .unwrap();
-    assert_eq!(on.report, picked.report);
-    for (on, picked) in on.spectra.iter().zip(&picked.spectra) {
-        assert_eq!((&on.id, &on.mz), (&picked.id, &picked.mz));
-        assert_eq!(on.intensity, picked.intensity);
-    }
+    assert_eq!(off.report.centroided, 0);
+    assert!(on.report.centroided >= profile_msn(&off.spectra));
     assert_eq!(on.spectra.len(), off.spectra.len());
     assert_eq!(profile_msn(&on.spectra), 0);
     assert!(on
@@ -371,27 +364,17 @@ fn peak_picking_centroids_a_profile_vendor_file() {
     assert_eq!(spectra.len(), off.spectra.len());
 }
 
-/// A file is read again with the picker only when it holds profile spectra; one
-/// of centroid spectra is read as with peak picking off, report included.
+/// The picker leaves a file of centroid spectra as it is read without it.
 #[test]
-fn a_file_of_centroid_spectra_does_not_meet_the_picker() {
-    let stored = |name: &str| {
-        let path = fixture("Waters", name)?;
-        Some((read_with(&path, 0, true, AS_STORED, true).unwrap(), path))
+fn a_file_of_centroid_spectra_is_not_picked() {
+    let Some(path) = fixture("Waters", "QC_LCMS2-2_23_268-1-1.raw") else {
+        return;
     };
-    if let Some((read, _)) = stored("Minimal_DDA.raw") {
-        assert!(read.is_none(), "profile spectra");
-    }
-    if let Some((_, path)) = stored("QC_LCMS2-2_23_268-1-1.raw") {
-        let on = read(&path, 0, true, VendorConfig::default()).unwrap();
-        let off = read(&path, 0, true, AS_STORED).unwrap();
-        assert_eq!(on.report, off.report);
-        assert_eq!(on.spectra.len(), off.spectra.len());
-        for (on, off) in on.spectra.iter().zip(&off.spectra) {
-            assert_eq!((&on.id, &on.mz), (&off.id, &off.mz));
-            assert_eq!(on.intensity, off.intensity);
-        }
-    }
+    let on = read(&path, 0, true, VendorConfig::default()).unwrap();
+    let off = read(&path, 0, true, AS_STORED).unwrap();
+    assert!(!on.spectra.is_empty());
+    assert_eq!(on.report.centroided, 0);
+    assert_eq!(format!("{:?}", on.spectra), format!("{:?}", off.spectra));
 }
 
 #[test]
@@ -469,53 +452,57 @@ fn decode_error(index: usize) -> rawbridge::Error {
 /// first failure; one spectrum read is enough to go on.
 #[test]
 fn a_read_where_every_spectrum_failed_names_the_first_failure() {
-    let mut tally = Tally::default();
-    tally.failed(Some(2), decode_error(3));
-    tally.failed(None, decode_error(7));
-    let message = all_failed(0, &tally.skipped).unwrap();
+    let failed = [(Some(2), decode_error(3)), (None, decode_error(7))];
+    let (_, skipped) = left_out(failed.into_iter());
+    let message = all_failed(0, &skipped).unwrap();
     assert!(message.contains("all 2 spectra failed"), "{message}");
     assert!(message.contains("bad block at 3"), "{message}");
-    assert_eq!(all_failed(1, &tally.skipped), None);
+    assert_eq!(all_failed(1, &skipped), None);
     assert_eq!(all_failed(0, &None), None);
 }
 
-/// Each spectrum is counted once, whatever rawbridge was asked for it.
+/// Failed spectra count at their MS level, as MS2 without one, and not at all
+/// at level 0, where a diode array's spectra are.
 #[test]
-fn the_tally_counts_each_spectrum_once() {
-    let mut tally = Tally::default();
-    let mut ms1 = Spectrum::default();
-    ms1.ms_level = 1;
-    ms1.metadata_only = true;
-    tally.ok(&ms1);
-    ms1.metadata_only = false;
-    tally.ok(&ms1);
-    tally.ok(&ms2(rawbridge::Precursor::default()));
-    tally.failed(Some(1), decode_error(4));
-    tally.failed(Some(2), decode_error(5));
-    tally.failed(None, decode_error(6));
-    // rawbridge's own counts, inflated by a second call, are replaced.
-    let mut inflated = rawbridge::ReadReport::default();
-    inflated.spectra = 6;
-    inflated.read = 9;
-    inflated.metadata_only = 9;
-    inflated.by_ms_level = [(1, 9), (2, 9)].into_iter().collect();
-    inflated.failed = 9;
-    inflated.dropped_peaks = 2;
-    let report = tally.report(inflated);
-    assert_eq!(
-        (report.read, report.metadata_only, report.failed),
-        (2, 1, 3)
-    );
-    assert_eq!(report.by_ms_level, [(1, 2), (2, 1)].into_iter().collect());
-    assert_eq!(report.msn_without_precursor_mz, 1);
-    assert_eq!(report.failures.values().sum::<usize>(), 3);
-    assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
-    // What only rawbridge knows is kept.
-    assert_eq!((report.spectra, report.dropped_peaks), (6, 2));
-    assert_eq!(
-        tally.unreadable,
-        crate::UnreadableSpectra { ms1: 1, ms2: 2 }
-    );
+fn failed_spectra_count_at_their_ms_level() {
+    let levels = [Some(0), Some(1), Some(2), Some(3), None];
+    let failed = levels.into_iter().zip(0..);
+    let (unreadable, skipped) = left_out(failed.map(|(level, index)| (level, decode_error(index))));
+    assert_eq!(unreadable, crate::UnreadableSpectra { ms1: 1, ms2: 3 });
+    let (count, first) = skipped.unwrap();
+    assert_eq!(count, 4);
+    assert!(first.to_string().contains("bad block at 1"), "{first}");
+}
+
+/// The report counts a scan whose peaks cannot be read as failed, although
+/// its metadata, read afterwards for its MS level, can be.
+#[test]
+fn a_scan_with_unreadable_peaks_is_reported_as_failed() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/thermo/Angiotensin_325-CID.raw");
+    let bytes = std::fs::read(source).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("damaged.raw");
+    // Overwrite one block after the other until one held the peaks of a scan.
+    let damaged = (0..bytes.len()).step_by(256).find_map(|start| {
+        let mut bytes = bytes.clone();
+        let end = (start + 256).min(bytes.len());
+        bytes[start..end].fill(0xff);
+        std::fs::write(&path, &bytes).unwrap();
+        let run = rawbridge::open(&path).ok()?;
+        (0..run.len())
+            .any(|i| run.get_metadata(i).is_ok() && run.get(i).is_err())
+            .then_some(run.len())
+    });
+    let scans = damaged.expect("no block holds the peaks of a scan");
+    let read = crate::thermoraw::ThermoRawReader::with_file_id(0)
+        .parse_counted(&path, true)
+        .unwrap();
+    let failed = scans - read.spectra.len();
+    assert!(failed > 0);
+    assert_eq!(read.report.failed, failed);
+    assert_eq!(read.report.failures.values().sum::<usize>(), failed);
+    assert_eq!(read.unreadable.ms1 + read.unreadable.ms2, failed);
 }
 
 /// On a real file, a search that reads only MS2 still counts every MS2
@@ -538,78 +525,39 @@ fn an_ms2_only_read_reports_each_ms2_spectrum_once() {
     }
 }
 
-/// A spectrum of MS level 0 is a diode array's: left out and counted as not a
-/// mass spectrum, whether or not it could be decoded.
+/// Spectra of MS level 0 are a diode array's: counted apart, not as read. The
+/// warnings are sorted, whichever thread met them first.
 #[test]
-fn spectra_of_ms_level_0_are_left_out_and_counted_apart() {
-    let mut tally = Tally::default();
-    let mut ultraviolet = Spectrum::default();
-    ultraviolet.ms_level = 0;
-    ultraviolet.mz = vec![210.0, 211.2];
-    ultraviolet.intensity = vec![1.0, 2.0];
-    assert!(!tally.ok(&ultraviolet));
-    ultraviolet.metadata_only = true;
-    assert!(!tally.ok(&ultraviolet));
-    tally.failed(Some(0), decode_error(3));
-    assert!(tally.ok(&ms2(rawbridge::Precursor::default())));
-
-    let mut from_rawbridge = rawbridge::ReadReport::default();
-    from_rawbridge.spectra = 4;
-    from_rawbridge.excluded.insert("SRM scans".into(), 5);
-    let report = tally.report(from_rawbridge);
+fn spectra_of_ms_level_0_are_counted_apart() {
+    let mut report = rawbridge::ReadReport::default();
+    report.spectra = 6;
+    report.read = 5;
+    report.metadata_only = 1;
+    report.by_ms_level = [(0, 3), (1, 1), (2, 2)].into_iter().collect();
+    report.excluded.insert("SRM scans".into(), 5);
+    let notes = |notes: [&str; 4]| notes.map(String::from).to_vec();
+    report.notes = notes(["how it was read", "warning: b", "warning: a", "picker"]);
+    let without = |mut report: rawbridge::ReadReport| {
+        report.by_ms_level.remove(&0);
+        mass_spectra_only(report)
+    };
     assert_eq!(
-        (report.read, report.metadata_only, report.failed),
-        (1, 0, 0)
+        without(report.clone()).excluded,
+        [("SRM scans".into(), 5)].into_iter().collect()
     );
-    assert_eq!(report.by_ms_level, [(2, 1)].into_iter().collect());
-    assert!(report.failures.is_empty() && tally.skipped.is_none());
-    assert_eq!(tally.unreadable, crate::UnreadableSpectra::default());
+    let report = mass_spectra_only(report);
+    assert_eq!((report.read, report.metadata_only), (2, 1));
+    assert_eq!(report.by_ms_level, [(1, 1), (2, 2)].into_iter().collect());
     assert_eq!(
         report.excluded,
         [(NOT_MASS_SPECTRA.into(), 3), ("SRM scans".into(), 5)]
             .into_iter()
             .collect()
     );
-
-    // Without one, the report has no entry for them.
-    assert!(Tally::default()
-        .report(rawbridge::ReadReport::default())
-        .excluded
-        .is_empty());
-}
-
-/// Counts taken spectrum by spectrum on several threads and merged in file
-/// order are those of one count over the file, the first error included.
-#[test]
-fn merged_tallies_count_as_one() {
-    let count = |tally: &mut Tally, index: usize| match index % 5 {
-        0 => {
-            let mut ms1 = Spectrum::default();
-            ms1.ms_level = 1;
-            ms1.metadata_only = true;
-            tally.ok(&ms1);
-        }
-        1 => tally.failed(Some((index % 3) as u8), decode_error(index)),
-        _ => {
-            tally.ok(&ms2(rawbridge::Precursor::default()));
-        }
-    };
-    let (mut whole, mut merged) = (Tally::default(), Tally::default());
-    for index in 0..60 {
-        count(&mut whole, index);
-        let mut one = Tally::default();
-        count(&mut one, index);
-        merged.merge(one);
-    }
-    let report = |tally: &Tally| tally.report(rawbridge::ReadReport::default());
-    assert_eq!(report(&merged), report(&whole));
-    assert_eq!(merged.unreadable, whole.unreadable);
-    let first = |tally: &Tally| {
-        let (failed, error) = tally.skipped.as_ref().unwrap();
-        (*failed, error.to_string())
-    };
-    assert_eq!(first(&merged), first(&whole));
-    assert!(report(&whole).failed > 1 && report(&whole).msn_without_precursor_mz > 0);
+    assert_eq!(
+        report.notes,
+        notes(["how it was read", "picker", "warning: a", "warning: b"])
+    );
 }
 
 /// A read gives the same spectra in the same order on one thread and on many.

@@ -448,8 +448,8 @@ fn only_scans_without_stored_centroids_are_told_as_centroided() {
             .join("tests/data/thermo")
             .join(name);
         let run = rawbridge::open_with(path, &settings).unwrap();
-        let count = run.spectra().filter(|s| was_picked(s.as_ref().unwrap()));
-        assert_eq!(count.count(), picked, "{name}");
+        assert!(run.spectra().all(|s| s.is_ok()));
+        assert_eq!(run.read_report().centroided, picked, "{name}");
     }
 }
 

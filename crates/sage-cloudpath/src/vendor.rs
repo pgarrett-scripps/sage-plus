@@ -48,11 +48,6 @@ impl VendorConfig {
     }
 }
 
-/// Spectra decoded in parallel before the results are taken in file order: a
-/// read that stops at the first profile spectrum decodes at most this many too
-/// many.
-const DECODE_BATCH: usize = 512;
-
 /// The spectra of a vendor file, the spectra left out, and how rawbridge
 /// read it.
 pub struct VendorRead {
@@ -70,77 +65,25 @@ pub fn read(
     requires_ms1: bool,
     config: VendorConfig,
 ) -> Result<VendorRead, rawbridge::Error> {
-    // The reader does not say which spectra it centroided. The file is read as
-    // it is stored first, and again with the picker from its first profile
-    // spectrum on, so a file of centroid spectra never meets the picker.
-    if config.peak_picking {
-        let stored = VendorConfig {
-            peak_picking: false,
-        };
-        if let Some(read) = read_with(path, file_id, requires_ms1, stored, true)? {
-            return Ok(read);
-        }
-        log::info!(
-            "{}: spectra stored as profile data are centroided as msconvert's \
-             `peakPicking false 1-` filter does (`vendor_config.peak_picking`)",
-            path.display()
-        );
-    }
-    let read = read_with(path, file_id, requires_ms1, config, false)?;
-    Ok(read.expect("only a read that looks for profile spectra stops at one"))
-}
-
-/// [`read`] under exactly `config`. With `stop_at_profile`, `None` when a
-/// decoded spectrum is profile data.
-fn read_with(
-    path: &Path,
-    file_id: usize,
-    requires_ms1: bool,
-    config: VendorConfig,
-    stop_at_profile: bool,
-) -> Result<Option<VendorRead>, rawbridge::Error> {
-    let run = rawbridge::open_with(path, &config.settings())?;
-    let mut spectra = Vec::with_capacity(run.len());
-    let mut tally = Tally::default();
-    let notes_at_open = run.read_report().notes.len();
+    let mut settings = config.settings();
+    settings.decode_ms1 = requires_ms1;
+    let run = rawbridge::open_with(path, &settings)?;
     // Decoding, not the disk, takes the time of a read, so spectra are decoded
-    // on every thread; they are counted and kept in file order.
-    let decode = |index: usize| {
-        let read = if requires_ms1 {
-            run.get(index)
-        } else {
-            run.get_metadata(index).and_then(|meta| {
-                if meta.ms_level <= 1 {
-                    Ok(meta)
-                } else {
-                    run.get(index)
-                }
-            })
-        };
-        let mut counted = Tally::default();
-        let mut profile = false;
-        let spectrum = match read {
-            Ok(spectrum) => counted.ok(&spectrum).then(|| {
-                profile = !spectrum.centroided && !spectrum.metadata_only;
-                convert(spectrum, file_id)
-            }),
-            Err(error) => {
-                let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
-                counted.failed(level, error);
-                None
-            }
-        };
-        (spectrum, profile, counted)
-    };
-    for start in (0..run.len()).step_by(DECODE_BATCH) {
-        let end = (start + DECODE_BATCH).min(run.len());
-        let batch = (start..end).into_par_iter().map(decode).collect::<Vec<_>>();
-        for (spectrum, profile, counted) in batch {
-            if stop_at_profile && profile {
-                return Ok(None);
-            }
-            tally.merge(counted);
-            spectra.extend(spectrum);
+    // on every thread and kept in file order.
+    let decoded = (0..run.len())
+        .into_par_iter()
+        .map(|index| match run.get(index) {
+            Ok(spectrum) if spectrum.ms_level == 0 => Ok(None),
+            Ok(spectrum) => Ok(Some(convert(spectrum, file_id))),
+            Err(error) => Err((index, error)),
+        })
+        .collect::<Vec<_>>();
+    let mut spectra = Vec::with_capacity(run.len());
+    let mut failed = Vec::new();
+    for spectrum in decoded {
+        match spectrum {
+            Ok(spectrum) => spectra.extend(spectrum),
+            Err(failure) => failed.push(failure),
         }
     }
     let combined = spectra.iter().filter(|s| is_combined(&s.id)).count();
@@ -152,12 +95,18 @@ fn read_with(
             spectra.len()
         );
     }
-    let mut report = tally.report(run.read_report());
-    // The reader notes a warning when a thread first meets it: sorted, so the
-    // report does not depend on the threads.
-    report.notes[notes_at_open..].sort();
-    let unreadable = tally.unreadable;
-    let skipped = tally.skipped;
+    let VendorOutcome {
+        report,
+        unreadable,
+        skipped,
+    } = outcome(&run, failed);
+    if report.centroided > 0 {
+        log::info!(
+            "{}: spectra stored as profile data are centroided as msconvert's \
+             `peakPicking false 1-` filter does (`vendor_config.peak_picking`)",
+            path.display()
+        );
+    }
     if let Some(message) = all_failed(spectra.len(), &skipped) {
         return Err(rawbridge::Error::Reader {
             path: path.to_path_buf(),
@@ -174,11 +123,11 @@ fn read_with(
             error
         );
     }
-    Ok(Some(VendorRead {
+    Ok(VendorRead {
         spectra,
         unreadable,
         report,
-    }))
+    })
 }
 
 /// Whether a native id is that of a combined ion mobility spectrum: `merged=`
@@ -203,21 +152,11 @@ pub(crate) fn all_failed(
     }
 }
 
-/// What a read returned, counted by Sage. rawbridge's report counts every
-/// call, and the reader calls twice for some spectra (the metadata that
-/// decides whether to decode the peaks, and the MS level of a spectrum that
-/// failed), so the counts of spectra are Sage's own, one per spectrum.
-#[derive(Default)]
-pub(crate) struct Tally {
-    read: usize,
-    metadata_only: usize,
-    by_ms_level: std::collections::BTreeMap<u8, usize>,
-    msn_without_precursor_mz: usize,
-    /// Spectra of MS level 0, left out of the search.
-    not_mass_spectra: usize,
-    failures: std::collections::BTreeMap<String, usize>,
+/// How a read went.
+pub(crate) struct VendorOutcome {
+    pub(crate) report: rawbridge::ReadReport,
     pub(crate) unreadable: crate::UnreadableSpectra,
-    /// How many spectra failed, and the first error.
+    /// How many mass spectra failed, and the first error.
     pub(crate) skipped: Option<(usize, rawbridge::Error)>,
 }
 
@@ -225,89 +164,59 @@ pub(crate) struct Tally {
 pub(crate) const NOT_MASS_SPECTRA: &str =
     "not mass spectra (MS level 0, such as ultraviolet spectra)";
 
-impl Tally {
-    /// Count a spectrum that was read, and say whether it is a mass spectrum.
-    /// One of MS level 0 (a diode array's ultraviolet spectrum) holds
-    /// wavelengths, not m/z, and is left out.
-    pub(crate) fn ok(&mut self, spectrum: &rawbridge::Spectrum) -> bool {
-        if spectrum.ms_level == 0 {
-            self.not_mass_spectra += 1;
-            return false;
-        }
-        if spectrum.metadata_only {
-            self.metadata_only += 1;
-        } else {
-            self.read += 1;
-        }
-        *self.by_ms_level.entry(spectrum.ms_level).or_default() += 1;
-        if spectrum.ms_level > 1 && spectrum.precursors.iter().all(|p| p.selected_mz.is_none()) {
-            self.msn_without_precursor_mz += 1;
-        }
-        true
-    }
-
-    /// A spectrum that failed to decode, at its MS level when the scan index
-    /// gives it; one without counts as MS2, the level a search reads. One of
-    /// MS level 0 is no loss to the search and is left out as if it were read.
-    pub(crate) fn failed(&mut self, ms_level: Option<u8>, error: rawbridge::Error) {
-        match ms_level {
-            Some(0) => {
-                self.not_mass_spectra += 1;
-                return;
-            }
-            Some(1) => self.unreadable.ms1 += 1,
-            _ => self.unreadable.ms2 += 1,
-        }
-        *self.failures.entry(failure_kind(&error)).or_default() += 1;
-        crate::thermoraw::note_skipped(&mut self.skipped, error);
-    }
-
-    /// Add the counts of spectra that come later in the file.
-    fn merge(&mut self, later: Self) {
-        self.read += later.read;
-        self.metadata_only += later.metadata_only;
-        for (level, count) in later.by_ms_level {
-            *self.by_ms_level.entry(level).or_default() += count;
-        }
-        self.msn_without_precursor_mz += later.msn_without_precursor_mz;
-        self.not_mass_spectra += later.not_mass_spectra;
-        for (kind, count) in later.failures {
-            *self.failures.entry(kind).or_default() += count;
-        }
-        self.unreadable.ms1 += later.unreadable.ms1;
-        self.unreadable.ms2 += later.unreadable.ms2;
-        self.skipped = match (self.skipped.take(), later.skipped) {
-            (Some((failed, first)), Some((more, _))) => Some((failed + more, first)),
-            (first, later) => first.or(later),
-        };
-    }
-
-    /// rawbridge's report with the counts of spectra replaced by these.
-    pub(crate) fn report(&self, mut report: rawbridge::ReadReport) -> rawbridge::ReadReport {
-        report.read = self.read;
-        report.metadata_only = self.metadata_only;
-        report.by_ms_level = self.by_ms_level.clone();
-        report.msn_without_precursor_mz = self.msn_without_precursor_mz;
-        report.failed = self.skipped.as_ref().map_or(0, |(failed, _)| *failed);
-        report.failures = self.failures.clone();
-        if self.not_mass_spectra > 0 {
-            report
-                .excluded
-                .insert(NOT_MASS_SPECTRA.into(), self.not_mass_spectra);
-        }
-        report
+/// The outcome of reading every spectrum of `run`, of which those in `failed`
+/// (index and error, in file order) could not be read.
+pub(crate) fn outcome(
+    run: &rawbridge::Run,
+    failed: Vec<(usize, rawbridge::Error)>,
+) -> VendorOutcome {
+    // Before the levels are asked for: a spectrum whose metadata can be read
+    // no longer counts as failed.
+    let report = mass_spectra_only(run.read_report());
+    let levels = failed.into_iter().map(|(index, error)| {
+        let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
+        (level, error)
+    });
+    let (unreadable, skipped) = left_out(levels);
+    VendorOutcome {
+        report,
+        unreadable,
+        skipped,
     }
 }
 
-/// A failure message with its numbers masked, so failures of one kind count
-/// together, as rawbridge's report keys them.
-fn failure_kind(error: &rawbridge::Error) -> String {
-    error
-        .to_string()
-        .chars()
-        .map(|c| if c.is_ascii_digit() { '#' } else { c })
-        .take(200)
-        .collect()
+/// Count the failed spectra at their MS level when the scan index gives it;
+/// one without counts as MS2, the level a search reads. One of MS level 0 is
+/// no loss to the search.
+fn left_out(
+    failed: impl Iterator<Item = (Option<u8>, rawbridge::Error)>,
+) -> (crate::UnreadableSpectra, Option<(usize, rawbridge::Error)>) {
+    let mut unreadable = crate::UnreadableSpectra::default();
+    let mut skipped = None;
+    for (level, error) in failed {
+        match level {
+            Some(0) => continue,
+            Some(1) => unreadable.ms1 += 1,
+            _ => unreadable.ms2 += 1,
+        }
+        crate::thermoraw::note_skipped(&mut skipped, error);
+    }
+    (unreadable, skipped)
+}
+
+/// rawbridge's report as Sage states it. Spectra of MS level 0 (a diode
+/// array's ultraviolet spectra) hold wavelengths, not m/z: they are left out
+/// of the search and counted under `excluded`. The warnings come last and
+/// sorted, as their order depends on the threads.
+fn mass_spectra_only(mut report: rawbridge::ReadReport) -> rawbridge::ReadReport {
+    if let Some(count) = report.by_ms_level.remove(&0) {
+        report.read = report.read.saturating_sub(count);
+        report.excluded.insert(NOT_MASS_SPECTRA.into(), count);
+    }
+    report
+        .notes
+        .sort_by_key(|note| note.starts_with("warning: ").then(|| note.clone()));
+    report
 }
 
 /// The MSn spectra of a read that are profile data. Sage searches centroided
