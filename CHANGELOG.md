@@ -30,7 +30,7 @@ entries are retained below for provenance.
   `"vendor_config": {"peak_picking": false}` reads spectra as stored and refuses a file whose
   MS2 spectra are profile data; `results.json` always records the setting. Each vendor spectrum carries the mass analyzer msconvert reports for it, so precursor
   purity QC and mass-calibration groups apply to TOF and Orbitrap vendor data as to their mzML. `run-summary.json` gains `qc.acquisition.files[].read_report` for
-  each file rawbridge read (spectra read and by MS level, failures by kind, dropped peaks, MSn
+  each file rawbridge read (spectra read and by MS level, spectra centroided, failures by kind, dropped peaks, MSn
   without a precursor m/z, scans excluded and why); additive, the schema version is unchanged.
 - `findings.json` (default on, `"findings": false` turns it off): coded checks of the finished
   run, each with the number measured, the threshold, evidence paths into the output files and,
