@@ -693,3 +693,33 @@ fn a_run_read_twice_is_warned_about_once() {
     let warned = ["a.d", "b.d", "a.d"].map(|run| first_time(&seen, Path::new(run)));
     assert_eq!(warned, [true, true, false]);
 }
+
+#[test]
+fn a_linear_mobility_scale_needs_no_mobility_calibration() {
+    let directory = tempfile::tempdir().unwrap();
+    for file in ["analysis.tdf", "analysis.tdf_bin"] {
+        std::fs::copy(
+            fixture("recalibrated_dda.d").join(file),
+            directory.path().join(file),
+        )
+        .unwrap();
+    }
+    let read = || {
+        let config = BrukerProcessingConfig {
+            ion_mobility_scale: BrukerMobilityScale::Linear,
+            ..BrukerProcessingConfig::default()
+        };
+        TdfReader
+            .parse_counted(directory.path(), 0, config, false)
+            .unwrap()
+    };
+    let (supported, _) = read();
+    assert!(!supported.is_empty());
+    let database = rusqlite::Connection::open(directory.path().join("analysis.tdf")).unwrap();
+    database
+        .execute("UPDATE TimsCalibration SET ModelType = 9", [])
+        .unwrap();
+    let (spectra, unreadable) = read();
+    assert_eq!(unreadable.ms2, 0);
+    assert_eq!(spectra.len(), supported.len());
+}
