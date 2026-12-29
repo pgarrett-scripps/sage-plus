@@ -396,11 +396,8 @@ fn a_file_of_centroid_spectra_does_not_meet_the_picker() {
 
 #[test]
 fn peak_picking_is_on_by_default_and_maps_to_msconvert_local_maximum() {
-    let mut combined = rawbridge::Settings::default();
-    combined.waters.combine_ion_mobility_spectra = true;
-    combined.agilent.combine_ion_mobility_spectra = true;
-    combined.mobilion.combine_ion_mobility_spectra = true;
-    assert_eq!(AS_STORED.settings(), combined);
+    assert_eq!(AS_STORED.settings(), rawbridge::Settings::default());
+    assert!(AS_STORED.settings().combine_ion_mobility_spectra);
     let on = VendorConfig::default().settings();
     assert_eq!(
         on.peak_picking.msconvert_filter().as_deref(),
@@ -422,7 +419,8 @@ fn ion_mobility_scans_are_combined_and_other_files_unchanged() {
             .collect::<Vec<_>>()
     };
     let settings = AS_STORED.settings();
-    let msconvert_default = rawbridge::Settings::default();
+    let mut msconvert_default = rawbridge::Settings::default();
+    msconvert_default.combine_ion_mobility_spectra = false;
     if let Some(path) = fixture("Waters", "HDDDA_Short_noLM.raw") {
         let bins = open(&path, &msconvert_default);
         let combined = open(&path, &settings);

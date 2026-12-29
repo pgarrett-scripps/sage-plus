@@ -37,15 +37,12 @@ impl Default for VendorConfig {
 }
 
 impl VendorConfig {
-    /// The rawbridge settings these choices apply. Ion mobility scans are always
-    /// combined, as they are for timsTOF: msconvert's default, one spectrum per
-    /// drift bin, spreads the fragments of a precursor over up to 200 spectra.
+    /// The rawbridge settings these choices apply. Ion mobility scans are combined,
+    /// rawbridge's default: msconvert's, one spectrum per drift bin, spreads the
+    /// fragments of a precursor over up to 200 spectra.
     pub fn settings(&self) -> rawbridge::Settings {
         let mut settings = rawbridge::Settings::default();
         settings.peak_picking.enabled = self.peak_picking;
-        settings.waters.combine_ion_mobility_spectra = true;
-        settings.agilent.combine_ion_mobility_spectra = true;
-        settings.mobilion.combine_ion_mobility_spectra = true;
         settings
     }
 }
