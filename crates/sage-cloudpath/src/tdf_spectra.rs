@@ -1,21 +1,18 @@
 //! MS2 spectrum assembly for Bruker TDF input.
 //!
-//! rawbridge's timsTOF reader (formerly `sage-plus-tdf`) only reads frames and metadata tables. Everything here
-//! reproduces the spectrum reader of timsrust 0.6.6 (`timsrust-tdf`), which
+//! rawbridge's timsTOF reader (formerly `sage-plus-tdf`) reads frames and metadata tables, and merges the
+//! ddaPASEF spectra of a precursor over its frames (`TdfReader::precursor_spectra`). Everything here
+//! reproduces the diaPASEF part of the spectrum reader of timsrust 0.6.6 (`timsrust-tdf`), which
 //! Sage Plus used through Beta 16, so search results do not change with the
 //! reader:
 //!
-//! - ddaPASEF: one spectrum per precursor, merging the precursor's
-//!   `PasefFrameMsMsInfo` scan ranges across frames.
 //! - diaPASEF: one spectrum per (frame, window split), with the window groups of
 //!   `DiaFrameMsMsWindows` expanded by `bruker_config.ms2.frame_splitting_params`.
 //!
 //! Each spectrum's TOF indices are summed per index, smoothed and centroided in
 //! integer TOF space, exactly as timsrust does.
 
-use rawbridge::bruker::tdf::{
-    DiaFrameMsMsInfo, DiaFrameMsMsWindow, LinearMobilityScale, PasefFrameMsMsInfo,
-};
+use rawbridge::bruker::tdf::{DiaFrameMsMsInfo, DiaFrameMsMsWindow, LinearMobilityScale};
 
 /// A quadrupole isolation window: timsrust's `IsolationWindow`, with the same
 /// floating-point operations so derived centers and widths match bit for bit.
@@ -127,26 +124,6 @@ pub fn process(
     let (tofs, intensities) = group_and_sum(tof_indices, intensities);
     let intensities = smooth(&tofs, &intensities, smoothing_window);
     centroid(&tofs, &intensities, centroiding_window)
-}
-
-/// ddaPASEF spectra: the `PasefFrameMsMsInfo` row indices of each precursor,
-/// in precursor order and, within a precursor, in table order. Rows without a
-/// precursor are left out.
-pub fn dda_groups(rows: &[PasefFrameMsMsInfo]) -> Vec<(u64, Vec<usize>)> {
-    let mut order: Vec<(u64, usize)> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| row.precursor.map(|precursor| (precursor, index)))
-        .collect();
-    order.sort_by_key(|&(precursor, _)| precursor);
-    let mut groups: Vec<(u64, Vec<usize>)> = Vec::new();
-    for (precursor, index) in order {
-        match groups.last_mut() {
-            Some((last, indices)) if *last == precursor => indices.push(index),
-            _ => groups.push((precursor, vec![index])),
-        }
-    }
-    groups
 }
 
 /// The isolation windows of one diaPASEF window group, sorted by first scan.

@@ -4,7 +4,7 @@ use crate::tims_mobility::{
     analysis_tdf, BrukerMobilityScale, LinearMobilityScale, MobilityCalibration,
     RecalibratedMobility,
 };
-use rawbridge::bruker::tdf::{AcquisitionType, Frame, LinearMzScale, MzModel};
+use rawbridge::bruker::tdf::{AcquisitionType, Frame, LinearMzScale, MzModel, PrecursorMerging};
 use rayon::prelude::*;
 use sage_core::{
     mass::Tolerance,
@@ -698,23 +698,19 @@ impl TdfReader {
         ms2: BrukerSpectrumConfig,
     ) -> Result<(Vec<RawSpectrum>, usize), crate::Error> {
         let start = std::time::Instant::now();
-        let rows = reader.pasef_frame_msms_info()?;
-        // timsrust paired the n-th spectrum with the n-th Precursors row; pairing by
-        // Id is the same when every precursor has PASEF rows, and correct otherwise.
-        let precursors: HashMap<u64, rawbridge::bruker::tdf::Precursor> = reader
-            .precursors()?
-            .into_iter()
-            .map(|precursor| (precursor.id, precursor))
-            .collect();
-        let processing = ms2.spectrum_processing_params;
+        let merging = PrecursorMerging {
+            smoothing_window: ms2.spectrum_processing_params.smoothing_window,
+            centroiding_window: ms2.spectrum_processing_params.centroiding_window,
+        };
+        let merged = reader.precursor_spectra(merging)?;
         let dropped = Dropped::default();
-        let spectra: Vec<RawSpectrum> = tdf_spectra::dda_groups(&rows)
-            .par_iter()
-            .filter_map(|(id, indices)| {
+        let spectra: Vec<RawSpectrum> = (0..merged.len())
+            .into_par_iter()
+            .filter_map(|index| {
                 let spectrum = (|| {
-                    let precursor = precursors
-                        .get(id)
-                        .ok_or_else(|| format!("precursor {id} is not in Precursors"))?;
+                    let spectrum = merged.get(index).map_err(|e| e.to_string())?;
+                    let precursor = &spectrum.precursor;
+                    let id = precursor.id;
                     let parent = precursor
                         .parent
                         .ok_or_else(|| format!("precursor {id} has no Parent frame"))?;
@@ -725,35 +721,13 @@ impl TdfReader {
                         .frame(parent)
                         .ok_or_else(|| format!("precursor {id}: unknown Parent frame {parent}"))?
                         .retention_time_seconds;
-                    let mut tofs = Vec::new();
-                    let mut intensities = Vec::new();
-                    let mut frames = Vec::new();
-                    let mut last = &rows[indices[0]];
-                    for &index in indices {
-                        let row = &rows[index];
-                        last = row;
-                        let frame = reader.read_frame(row.frame).map_err(|e| e.to_string())?;
-                        if frame.intensities.is_empty() {
-                            continue;
-                        }
-                        let (t, i) = scan_slice(
-                            &frame,
-                            row.scan_num_begin as usize,
-                            row.scan_num_end as usize,
-                        )?;
-                        frames.push(row.frame);
-                        tofs.extend_from_slice(t);
-                        intensities.extend(i.iter().map(|&x| u64::from(x)));
-                    }
-                    let (tofs, intensities) = tdf_spectra::process(
-                        tofs,
-                        intensities,
-                        processing.smoothing_window,
-                        processing.centroiding_window,
-                    );
+                    let last = spectrum
+                        .windows
+                        .last()
+                        .ok_or_else(|| format!("precursor {id} was not isolated"))?;
                     let scan = scan as u32;
                     let inverse_ion_mobility =
-                        scale.precursor(*id as usize, parent as usize, scan)?;
+                        scale.precursor(id as usize, parent as usize, scan)?;
                     let mz = dda_precursor_mz(precursor.monoisotopic_mz, last.isolation_mz);
                     let precursor = Precursor {
                         mz: mz_scale.recorded(parent, mz)? as f32,
@@ -777,8 +751,8 @@ impl TdfReader {
                         precursor,
                         rt,
                         window,
-                        mz_scale.spectrum(&frames, &tofs)?,
-                        &intensities,
+                        mz_scale.spectrum(&spectrum.frames, &spectrum.tof_indices)?,
+                        &spectrum.intensities,
                     ))
                 })();
                 spectrum.map_err(|why| dropped.drop_spectrum(why)).ok()
