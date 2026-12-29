@@ -695,7 +695,6 @@ fn a_run_read_twice_is_warned_about_once() {
 }
 
 #[test]
-#[ignore = "rawbridge's precursor_spectra needs the mobility model of every frame"]
 fn a_linear_mobility_scale_needs_no_mobility_calibration() {
     let directory = tempfile::tempdir().unwrap();
     for file in ["analysis.tdf", "analysis.tdf_bin"] {

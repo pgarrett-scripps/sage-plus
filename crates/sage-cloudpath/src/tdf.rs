@@ -701,6 +701,8 @@ impl TdfReader {
         let merging = PrecursorMerging {
             smoothing_window: ms2.spectrum_processing_params.smoothing_window,
             centroiding_window: ms2.spectrum_processing_params.centroiding_window,
+            // The search has no use for the mobility of single MS2 peaks.
+            ion_mobility: false,
         };
         let merged = reader.precursor_spectra(merging)?;
         let dropped = Dropped::default();
