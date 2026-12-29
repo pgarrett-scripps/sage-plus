@@ -577,3 +577,67 @@ fn spectra_of_ms_level_0_are_left_out_and_counted_apart() {
         .excluded
         .is_empty());
 }
+
+/// Counts taken spectrum by spectrum on several threads and merged in file
+/// order are those of one count over the file, the first error included.
+#[test]
+fn merged_tallies_count_as_one() {
+    let count = |tally: &mut Tally, index: usize| match index % 5 {
+        0 => {
+            let mut ms1 = Spectrum::default();
+            ms1.ms_level = 1;
+            ms1.metadata_only = true;
+            tally.ok(&ms1);
+        }
+        1 => tally.failed(Some((index % 3) as u8), decode_error(index)),
+        _ => {
+            tally.ok(&ms2(rawbridge::Precursor::default()));
+        }
+    };
+    let (mut whole, mut merged) = (Tally::default(), Tally::default());
+    for index in 0..60 {
+        count(&mut whole, index);
+        let mut one = Tally::default();
+        count(&mut one, index);
+        merged.merge(one);
+    }
+    let report = |tally: &Tally| tally.report(rawbridge::ReadReport::default());
+    assert_eq!(report(&merged), report(&whole));
+    assert_eq!(merged.unreadable, whole.unreadable);
+    let first = |tally: &Tally| {
+        let (failed, error) = tally.skipped.as_ref().unwrap();
+        (*failed, error.to_string())
+    };
+    assert_eq!(first(&merged), first(&whole));
+    assert!(report(&whole).failed > 1 && report(&whole).msn_without_precursor_mz > 0);
+}
+
+/// A read gives the same spectra in the same order on one thread and on many.
+#[test]
+fn threads_do_not_change_a_read() {
+    for (vendor, name) in [
+        ("Waters", "Minimal_DDA.raw"),
+        ("Waters", "HDDDA_Short_noLM.raw"),
+        ("Agilent", "RS080806_APCI_PIscan_CE35.d"),
+        ("Shimadzu", "10nmol_Negative_MS_ID_ON_055.lcd"),
+    ] {
+        let Some(path) = fixture(vendor, name) else {
+            continue;
+        };
+        let on = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| read(&path, 0, true, VendorConfig::default()).unwrap())
+        };
+        let (one, many) = (on(1), on(8));
+        assert!(!one.spectra.is_empty());
+        assert_eq!(
+            format!("{:?}", one.spectra),
+            format!("{:?}", many.spectra),
+            "{name}"
+        );
+        assert_eq!(one.report, many.report, "{name}");
+    }
+}

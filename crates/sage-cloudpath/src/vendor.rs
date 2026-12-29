@@ -5,6 +5,7 @@
 //! carries what an mzML written by msconvert would: Sage maps it as its mzML
 //! reader maps such a file.
 
+use rayon::prelude::*;
 use sage_core::{
     mass::Tolerance,
     spectrum::{
@@ -46,6 +47,11 @@ impl VendorConfig {
         settings
     }
 }
+
+/// Spectra decoded in parallel before the results are taken in file order: a
+/// read that stops at the first profile spectrum decodes at most this many too
+/// many.
+const DECODE_BATCH: usize = 512;
 
 /// The spectra of a vendor file, the spectra left out, and how rawbridge
 /// read it.
@@ -96,7 +102,10 @@ fn read_with(
     let run = rawbridge::open_with(path, &config.settings())?;
     let mut spectra = Vec::with_capacity(run.len());
     let mut tally = Tally::default();
-    for index in 0..run.len() {
+    let notes_at_open = run.read_report().notes.len();
+    // Decoding, not the disk, takes the time of a read, so spectra are decoded
+    // on every thread; they are counted and kept in file order.
+    let decode = |index: usize| {
         let read = if requires_ms1 {
             run.get(index)
         } else {
@@ -108,19 +117,30 @@ fn read_with(
                 }
             })
         };
-        match read {
-            Ok(spectrum) => {
-                if tally.ok(&spectrum) {
-                    if stop_at_profile && !spectrum.centroided && !spectrum.metadata_only {
-                        return Ok(None);
-                    }
-                    spectra.push(convert(spectrum, file_id));
-                }
-            }
+        let mut counted = Tally::default();
+        let mut profile = false;
+        let spectrum = match read {
+            Ok(spectrum) => counted.ok(&spectrum).then(|| {
+                profile = !spectrum.centroided && !spectrum.metadata_only;
+                convert(spectrum, file_id)
+            }),
             Err(error) => {
                 let level = run.get_metadata(index).map(|meta| meta.ms_level).ok();
-                tally.failed(level, error);
+                counted.failed(level, error);
+                None
             }
+        };
+        (spectrum, profile, counted)
+    };
+    for start in (0..run.len()).step_by(DECODE_BATCH) {
+        let end = (start + DECODE_BATCH).min(run.len());
+        let batch = (start..end).into_par_iter().map(decode).collect::<Vec<_>>();
+        for (spectrum, profile, counted) in batch {
+            if stop_at_profile && profile {
+                return Ok(None);
+            }
+            tally.merge(counted);
+            spectra.extend(spectrum);
         }
     }
     let combined = spectra.iter().filter(|s| is_combined(&s.id)).count();
@@ -132,7 +152,10 @@ fn read_with(
             spectra.len()
         );
     }
-    let report = tally.report(run.read_report());
+    let mut report = tally.report(run.read_report());
+    // The reader notes a warning when a thread first meets it: sorted, so the
+    // report does not depend on the threads.
+    report.notes[notes_at_open..].sort();
     let unreadable = tally.unreadable;
     let skipped = tally.skipped;
     if let Some(message) = all_failed(spectra.len(), &skipped) {
@@ -237,6 +260,26 @@ impl Tally {
         }
         *self.failures.entry(failure_kind(&error)).or_default() += 1;
         crate::thermoraw::note_skipped(&mut self.skipped, error);
+    }
+
+    /// Add the counts of spectra that come later in the file.
+    fn merge(&mut self, later: Self) {
+        self.read += later.read;
+        self.metadata_only += later.metadata_only;
+        for (level, count) in later.by_ms_level {
+            *self.by_ms_level.entry(level).or_default() += count;
+        }
+        self.msn_without_precursor_mz += later.msn_without_precursor_mz;
+        self.not_mass_spectra += later.not_mass_spectra;
+        for (kind, count) in later.failures {
+            *self.failures.entry(kind).or_default() += count;
+        }
+        self.unreadable.ms1 += later.unreadable.ms1;
+        self.unreadable.ms2 += later.unreadable.ms2;
+        self.skipped = match (self.skipped.take(), later.skipped) {
+            (Some((failed, first)), Some((more, _))) => Some((failed + more, first)),
+            (first, later) => first.or(later),
+        };
     }
 
     /// rawbridge's report with the counts of spectra replaced by these.
